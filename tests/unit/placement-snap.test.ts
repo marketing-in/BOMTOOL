@@ -90,6 +90,41 @@ describe("lining the file up with the copper", () => {
   });
 });
 
+describe("a placement file that is another board's", () => {
+  it("is not shifted onto a dense board's pads just because some offset puts its points near copper", () => {
+    // Rows of header pins at 2.54 mm: seven points on a 5 mm grid come near pads at many offsets, on no chip land.
+    const top: CopperPad[] = [];
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 12; j++) top.push(pad(40 + i * 2.54, 100 + j * 2.54, 1.7, 1.7, { shape: "round", hole: 1 }));
+    const body0603 = { kind: "chip", length: 1.6, width: 0.8, pins: 2 };
+    const parts: SnapIn[] = [];
+    for (let i = 0; i < 6; i++) parts.push({ refDes: `R${i + 1}`, x: 10 + (i % 3) * 5, y: 10 + Math.floor(i / 3) * 5, rotation: 0, side: "TOP", body: body0603 });
+    parts.push({ refDes: "U1", x: 25, y: 20, rotation: 0, side: "TOP", body: { kind: "power", length: 6.5, width: 3.5, pins: 4 } });
+    const s = snapPlacements(parts, { top, bottom: [] });
+    expect(s.registration).toMatchObject({ dx: 0, dy: 0 });
+    expect(s.parts.filter((p) => p.how === "off-copper").length).toBe(7);
+  });
+});
+
+describe("parts nobody sized", () => {
+  it("centres a one-pin part on the large pad its point is on the edge of", () => {
+    const top = [pad(14.8, 13.1, 3.5, 2)];
+    const s = snapPlacements([{ refDes: "E1", x: 14.83, y: 14.3, rotation: 90, side: "TOP", body: { kind: "generic", length: 3, width: 3, pins: 1 } }], { top, bottom: [] });
+    expect(s.parts[0]).toMatchObject({ how: "pads", x: 14.8, y: 13.1 });
+  });
+
+  it("puts a two-pad part placed on its pin 1 half-way to its other pad, however wide its land", () => {
+    // A battery clip: two 3 × 4 mm pads 8 mm apart, the file's point on the upper one.
+    const bottom = [pad(15.2, 9.5, 3, 4), pad(15.2, 1.5, 3, 4)];
+    const clip: SnapIn = { refDes: "BT1", x: 15.2, y: 9.48, rotation: 90, side: "BOTTOM", body: { kind: "generic", length: 3, width: 3, pins: 2 } };
+    const s = snapPlacements([clip], { top: [], bottom });
+    expect(s.parts[0]).toMatchObject({ how: "pads", turned: false });
+    expect(near(s.parts[0].x, 15.2) && near(s.parts[0].y, 5.5)).toBe(true);
+    // A third alike pad in the row: which two are the part's cannot be told, so it stays where the file put it.
+    const row = snapPlacements([clip], { top: [], bottom: [...bottom, pad(15.2, -6.5, 3, 4)] });
+    expect(row.parts[0].how).toBe("kept");
+  });
+});
+
 describe("each part onto its own pads", () => {
   it("moves a pin-1 point to the middle of its pads, learning which way pin 2 lies", () => {
     const top: CopperPad[] = [];

@@ -14,7 +14,17 @@ import { expandRefDes } from "@/lib/refdes";
 type Db = PrismaClient;
 type Layer = { type: string; side: string; svg: string };
 
+/**
+ * Which aligner made an alignment. Raise it when the aligner gets better: a board aligned by an older one (or never,
+ * before Phase 44) is aligned once more the next time it is looked at, so a saved BoM gets the better placing without
+ * being uploaded again. 2: a file is no longer shifted onto pads that are not its parts' lands; one-pin parts and
+ * wide two-pad parts placed on pin 1 are centred.
+ */
+export const ALIGNER = 2;
+
 export type Alignment = {
+  /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
+  version?: number;
   dx: number;
   dy: number;
   checked: number;
@@ -40,13 +50,12 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
   // Nothing a file placed (no placements, or only parts placed on their pads from the silkscreen): the drawings,
   // megabytes of them, are not fetched at all.
   if (!(await db.placement.count({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }))) return null;
-  const rows = await db.$queryRaw<{ source: string; layers: Layer[] | null }[]>`
-    SELECT source,
-      (SELECT jsonb_agg(jsonb_build_object('type', l->>'type', 'side', l->>'side', 'svg', l->>'svg')) FROM jsonb_array_elements(artwork->'layers') l
-        WHERE (l->>'type' IN ('copper', 'soldermask') AND l->>'side' IN ('top', 'bottom')) OR l->>'type' = 'drill') AS layers
-    FROM "BoardModel" WHERE "revisionId" = ${revisionId} LIMIT 1`;
-  const board = rows[0];
-  if (!board || board.source !== "gerber" || !board.layers?.length) return null;
+  // One plain read, the layers picked here: picking them in SQL makes the database unpack the whole artwork per
+  // expression, and a small one (Neon) runs out of memory on a large board.
+  const row = await db.boardModel.findUnique({ where: { revisionId }, select: { source: true, artwork: true, alignment: true, updatedAt: true } });
+  const all = ((row?.artwork as { layers?: Layer[] } | null)?.layers ?? []) as Layer[];
+  const board = row ? { source: row.source, layers: all.filter((l) => ((l.type === "copper" || l.type === "soldermask") && (l.side === "top" || l.side === "bottom")) || l.type === "drill") } : null;
+  if (!board || board.source !== "gerber" || !board.layers.length) return null;
   const [placements, lines, packages] = await Promise.all([
     // Parts placed from the silkscreen and the pads (Phase 45) already sit on their footprint's centre: not touched.
     db.placement.findMany({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }),
@@ -106,6 +115,7 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
       WHERE t.id = v.id`;
   }
   const alignment: Alignment = {
+    version: ALIGNER,
     ...res.registration,
     prior: res.prior,
     counts: {
@@ -117,6 +127,24 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     },
     at: new Date().toISOString(),
   };
-  await db.boardModel.update({ where: { revisionId }, data: { alignment: alignment as unknown as Prisma.InputJsonValue } });
+  // Beside whatever else the board's alignment holds (a silkscreen reading's note). The board's own date is kept: it
+  // is the version its split drawings are cached under (src/server/board-art.ts), and the drawings have not changed.
+  await db.boardModel.update({ where: { revisionId }, data: { alignment: { ...record(row?.alignment), ...alignment } as unknown as Prisma.InputJsonValue, updatedAt: row?.updatedAt } });
   return alignment;
+}
+
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/**
+ * Aligns a board's file-placed parts when the current aligner has not done so yet: boards saved before Phase 44, and
+ * boards aligned by an older aligner. Cheap when there is nothing to do (two small reads), so every page of a BoM
+ * may ask. A board that cannot be aligned (no pads) is marked, so its drawings are not read again on every view.
+ */
+export async function ensureAligned(db: Db, revisionId: string): Promise<void> {
+  const board = await db.boardModel.findUnique({ where: { revisionId }, select: { source: true, alignment: true, updatedAt: true } });
+  if (!board || board.source !== "gerber") return;
+  const kept = record(board.alignment);
+  if (kept.version === ALIGNER) return;
+  if (!(await db.placement.count({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }))) return;
+  if (!(await alignPlacements(db, revisionId))) await db.boardModel.update({ where: { revisionId }, data: { alignment: { ...kept, version: ALIGNER } as unknown as Prisma.InputJsonValue, updatedAt: board.updatedAt } });
 }

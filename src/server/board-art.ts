@@ -35,7 +35,10 @@ export const fullArtwork = cache(async (revisionId: string): Promise<BoardArtwor
 });
 
 const version = (updatedAt: Date) => new Date(updatedAt).getTime();
-const slimKey = (revisionId: string, v: number) => `board-slim:${revisionId}:${v}`;
+// "slim2": the slim artwork now carries each large drawing's head (its frame), for the layer-by-layer picture.
+const slimKey = (revisionId: string, v: number) => `board-slim2:${revisionId}:${v}`;
+/** As much of a drawing as says where it sits and how large it is (its root tag). */
+export const SVG_HEAD = 600;
 const pieceKey = (revisionId: string, v: number, piece: string) => `board-art:${revisionId}:${v}:${piece}`;
 const big = (svg: string | null | undefined): svg is string => !!svg && svg.length > INLINE_SVG;
 
@@ -75,7 +78,7 @@ export async function slimArtwork(revisionId: string): Promise<BoardArtwork | nu
     box: full.box ?? null,
     top: big(full.top) ? at("part=top") : (full.top ?? null),
     bottom: big(full.bottom) ? at("part=bottom") : (full.bottom ?? null),
-    layers: layers.map((l, i) => ({ ...l, svg: big(l.svg) ? at(`part=layer&i=${i}`) : l.svg })),
+    layers: layers.map((l, i) => (big(l.svg) ? { ...l, svg: at(`part=layer&i=${i}`), head: l.svg.slice(0, SVG_HEAD) } : l)),
   };
   await store?.set(key, slim, TTL).catch(() => undefined);
   return remember(key, slim);

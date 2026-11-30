@@ -409,7 +409,8 @@ describe("storing them for a BoM", () => {
     const lines = [{ id: "l1", refDes: "R1", rawMpn: null, rawDescription: RES.description, rawPackage: "0805", dnp: false, part: null }, { id: "l2", refDes: "C2, U3", rawMpn: null, rawDescription: null, rawPackage: null, dnp: true, part: null }];
     const db = {
       boardModel: {
-        findUnique: async () => ({ source: start.source ?? "gerber", alignment: state.alignment }),
+        // The drawings are one plain read of the artwork; everything else asks for the source and the alignment.
+        findUnique: async ({ select }: { select?: { artwork?: boolean } } = {}) => (select?.artwork ? (state.reads++, { artwork: { layers } }) : { source: start.source ?? "gerber", alignment: state.alignment }),
         update: async ({ data }: { data: { alignment: unknown } }) => void (state.alignment = data.alignment),
       },
       placement: {
@@ -418,7 +419,6 @@ describe("storing them for a BoM", () => {
         createMany: async ({ data }: { data: Row[] }) => void state.placements.push(...data),
       },
       bomLine: { findMany: async () => lines },
-      $queryRaw: async () => (state.reads++, [{ layers }]),
       $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
     };
     return { db: db as unknown as Parameters<typeof placeFromSilkscreen>[0], state };

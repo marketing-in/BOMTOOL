@@ -96,12 +96,11 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     return null;
   }
 
-  // One query for the drawings it reads, as the pad alignment does: the whole artwork is many megabytes.
-  const rows = await db.$queryRaw<{ layers: Layer[] | null }[]>`
-    SELECT (SELECT jsonb_agg(jsonb_build_object('type', l->>'type', 'side', l->>'side', 'svg', l->>'svg')) FROM jsonb_array_elements(artwork->'layers') l
-        WHERE (l->>'type' IN ('copper', 'soldermask', 'silkscreen') AND l->>'side' IN ('top', 'bottom')) OR l->>'type' = 'drill') AS layers
-    FROM "BoardModel" WHERE "revisionId" = ${revisionId} LIMIT 1`;
-  const layers = rows[0]?.layers ?? [];
+  // One plain read, the layers picked here, as the pad alignment does: picking them in SQL makes the database unpack
+  // the whole artwork per expression, and a small one (Neon) runs out of memory on a large board.
+  const row = await db.boardModel.findUnique({ where: { revisionId }, select: { artwork: true } });
+  const all = ((row?.artwork as { layers?: Layer[] } | null)?.layers ?? []) as Layer[];
+  const layers = all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill");
   // The customer's own words first: a part we matched to the line may still be our guess.
   const res = placeFromLayers(
     layers,

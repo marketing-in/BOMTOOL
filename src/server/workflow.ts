@@ -11,6 +11,15 @@ import { findMismatches, mismatchNote, type Mismatches } from "@/lib/bom/mismatc
 import { silkRunOf } from "@/server/placement-silk";
 import { getCache } from "@/server/sourcing/cache";
 import { boardHead, fullArtwork, slimArtwork } from "@/server/board-art";
+import { ensureAligned } from "@/server/placement-align";
+
+/**
+ * The board's file-placed parts on their pads by the current aligner, once per request: asked before anything reads
+ * the placements, so the footprint check, the mismatches and the pictures all see the parts where they really sit.
+ */
+export const alignedOnce = cache(async (revisionId: string): Promise<void> => {
+  await ensureAligned(db, revisionId).catch((e) => console.error(`Aligning placements of ${revisionId} failed:`, e));
+});
 
 /**
  * Where the board's Gerber drawing sits in the placements' own frame, without loading the drawing itself (it is
@@ -63,6 +72,7 @@ async function boardPads(revisionId: string): Promise<{ box: { x: number; y: num
  * kept with the board, against every placement. Null when the board was not made from Gerbers (nothing to compare).
  */
 export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | null> => {
+  await alignedOnce(revisionId);
   const placements = await db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, padLength: true, padWidth: true, copper: true } });
   if (!placements.length) return null;
   const b = await boardPads(revisionId);
@@ -88,6 +98,7 @@ export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | 
 
 /** The BoM against the board: every designator's package and value against the footprint and value placed under it. */
 export const footprintMatchFor = cache(async (revisionId: string): Promise<FootprintMatch> => {
+  await alignedOnce(revisionId);
   const [lines, placements] = await Promise.all([
     db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, refDes: true, rawPackage: true, rawMpn: true, rawValue: true, rawDescription: true, customerPartNumber: true, dnp: true, needsReview: true, partId: true, part: { select: { mpn: true, package: { select: { name: true } } } } } }),
     db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, value: true, copper: true, snap: true } }),

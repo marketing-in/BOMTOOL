@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EMS Sourcing Platform — Architecture and Workflow</title>
+<style>
+  @page { size: A4 landscape; margin: 0; }
+  :root {
+    --ink: #17231d; --muted: #5d6b64; --faint: #8a958f; --line: #d8ddd6; --paper: #f5f3ec; --card: #ffffff;
+    --green: #0f6b4f; --green-2: #2f8a6b; --green-soft: #e2efe8;
+    --amber: #b9740f; --amber-soft: #fbefd6; --red: #b3372f; --red-soft: #f8e0dc;
+    --eng: #77599f; --eng-soft: #ece6f4; --fac: #bd6236; --fac-soft: #f7e7dd; --stone: #ebe8df;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--paper); color: var(--ink); font-family: "Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 297mm; height: 210mm; padding: 13mm 15mm 11mm; position: relative; overflow: hidden; page-break-after: always; background: var(--paper); display: flex; flex-direction: column; }
+  .page:last-child { page-break-after: auto; }
+  .eyebrow { font-size: 8.5pt; letter-spacing: .14em; text-transform: uppercase; color: var(--green); font-weight: 600; }
+  h1 { font-size: 23pt; line-height: 1.12; margin: 2mm 0 1.5mm; font-weight: 600; letter-spacing: -.01em; }
+  .lede { font-size: 10.5pt; color: var(--muted); max-width: 205mm; margin: 0 0 5mm; line-height: 1.4; }
+  .foot { position: absolute; left: 15mm; right: 15mm; bottom: 6mm; display: flex; justify-content: space-between; font-size: 7.5pt; color: var(--faint); }
+  .grow { flex: 1; min-height: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 3mm; padding: 3.5mm 4mm; }
+  .card h3 { margin: 0 0 1.5mm; font-size: 10.5pt; font-weight: 600; }
+  .card p, .card li { font-size: 8.6pt; line-height: 1.38; color: var(--muted); margin: 0; }
+  .card ul { margin: 0; padding-left: 3.6mm; }
+  .card li + li { margin-top: .7mm; }
+  .cols { display: grid; gap: 4mm; }
+  .c2 { grid-template-columns: 1fr 1fr; } .c3 { grid-template-columns: repeat(3, 1fr); } .c4 { grid-template-columns: repeat(4, 1fr); } .c5 { grid-template-columns: repeat(5, 1fr); }
+  .chip { display: inline-block; font-size: 7.6pt; padding: .7mm 2.2mm; border-radius: 10mm; background: var(--stone); color: var(--ink); margin: 0 1mm 1mm 0; white-space: nowrap; }
+  .chip.g { background: var(--green-soft); color: var(--green); } .chip.a { background: var(--amber-soft); color: var(--amber); } .chip.r { background: var(--red-soft); color: var(--red); }
+  .chip.e { background: var(--eng-soft); color: var(--eng); } .chip.f { background: var(--fac-soft); color: var(--fac); }
+  .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 7.6pt; color: var(--muted); }
+  .num { font-size: 21pt; font-weight: 600; letter-spacing: -.02em; line-height: 1; }
+  .num small { display: block; font-size: 7.8pt; font-weight: 500; color: var(--muted); letter-spacing: 0; margin-top: 1.4mm; }
+  .dot { display: inline-block; width: 2.2mm; height: 2.2mm; border-radius: 50%; margin-right: 1.4mm; vertical-align: baseline; }
+
+  /* Flow rows */
+  .flow { display: flex; align-items: stretch; gap: 0; }
+  .step { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 2.6mm; padding: 2.6mm 2.8mm; min-width: 0; }
+  .step b { display: block; font-size: 8.8pt; font-weight: 600; margin-bottom: .8mm; }
+  .step span { display: block; font-size: 7.5pt; line-height: 1.32; color: var(--muted); }
+  .step .mono { margin-top: 1mm; font-size: 6.8pt; color: var(--faint); }
+  .arr { flex: 0 0 5.5mm; display: grid; place-items: center; color: var(--faint); }
+  .arr svg { width: 4.4mm; height: 4.4mm; }
+  .lane { border-radius: 3.4mm; padding: 3mm 3mm 3mm 3mm; }
+  .lane > .tag { font-size: 7.6pt; letter-spacing: .1em; text-transform: uppercase; font-weight: 600; margin-bottom: 2mm; }
+  .band { border-radius: 3.2mm; padding: 2.8mm 3.4mm; display: grid; grid-template-columns: 31mm 1fr; gap: 3mm; align-items: center; }
+  .band .t { font-size: 8.2pt; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  .band .t small { display: block; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); font-size: 7.2pt; margin-top: .8mm; line-height: 1.3; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 1.6mm; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 2mm; padding: 1.5mm 2.4mm; font-size: 7.9pt; line-height: 1.25; }
+  .tile small { display: block; color: var(--faint); font-size: 6.7pt; }
+  .down { text-align: center; color: var(--faint); height: 3.6mm; line-height: 3.6mm; font-size: 8pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.2pt; }
+  th { text-align: left; font-weight: 600; font-size: 7.4pt; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); padding: 1.4mm 2mm; border-bottom: 1px solid var(--line); }
+  td { padding: 1.7mm 2mm; border-bottom: 1px solid var(--stone); vertical-align: top; line-height: 1.32; }
+  tr:last-child td { border-bottom: 0; }
+  .bar { height: 3.2mm; border-radius: 2mm; background: var(--green); }
+</style>
+</head>
+<body>
+
+<!-- 1 · Cover -->
+<section class="page" style="padding:0; flex-direction:row;">
+  <div style="flex: 0 0 150mm; padding: 22mm 14mm 14mm 18mm; display:flex; flex-direction:column;">
+    <div class="eyebrow">Architecture and workflow · 30 November 2026</div>
+    <h1 style="font-size:34pt; margin-top:9mm;">EMS Sourcing<br>Intelligence Platform</h1>
+    <p class="lede" style="font-size:12pt; max-width:110mm; margin-top:3mm;">How the platform is built, how a customer's BoM moves through it, and what each part of the system does. For the factory's purchasing, engineering, planning, stores and quality teams.</p>
+    <div class="grow"></div>
+    <div class="cols c4" style="gap:6mm; margin-bottom:8mm;">
+      <div class="num">66<small>screens</small></div>
+      <div class="num">49<small>data tables</small></div>
+      <div class="num">48<small>build phases</small></div>
+      <div class="num">5<small>distributor links</small></div>
+    </div>
+    <div style="font-size:8pt; color:var(--faint);">In-house platform · 4 assembly lines · PCB → PCBA → box-build</div>
+  </div>
+  <div style="flex:1; background: var(--green); position:relative; overflow:hidden;">
+    <div style="position:absolute; inset: 44mm 0 46mm 12mm; border-radius: 4mm 0 0 4mm; overflow:hidden; background:#eef0ea; box-shadow: 0 6mm 16mm rgba(0,0,0,.25);">
+      <img src="board-3d.png" alt="The 3D view of an assembled demo board" style="position:absolute; width: 285mm; left:-60mm; top:-64mm;">
+    </div>
+    <div style="position:absolute; left:12mm; bottom:36mm; color:#cfe5da; font-size:8pt;">The 3D board view, drawn from a demo board's Gerbers and BoM</div>
+  </div>
+</section>
+
+<!-- 2 · At a glance -->
+<section class="page">
+  <div class="eyebrow">1 · The platform at a glance</div>
+  <h1>One place to read a BoM, check the board, and source every part</h1>
+  <p class="lede">A customer sends a bill of materials and board files. The platform reads both, checks them against each other and against our machines, finds every part in our stock first and at distributors next, and ends in a quote.</p>
+  <div class="cols c3 grow" style="align-content:start;">
+    <div class="card" style="border-top: 1.2mm solid var(--eng);">
+      <h3><span class="dot" style="background:var(--eng)"></span>Engineering</h3>
+      <p style="margin-bottom:2mm;">Understand the product before it is built.</p>
+      <span class="chip e">PCB / PCBA viewer</span><span class="chip e">BoM validation</span><span class="chip e">Reverse engineering</span><span class="chip e">Directory</span><span class="chip e">Component dictionary</span><span class="chip e">Knowledge</span><span class="chip e">Compliance</span>
+    </div>
+    <div class="card" style="border-top: 1.2mm solid var(--green);">
+      <h3><span class="dot" style="background:var(--green)"></span>Supply</h3>
+      <p style="margin-bottom:2mm;">From an uploaded BoM to parts on order.</p>
+      <span class="chip g">BoMs</span><span class="chip g">Upload BoM &amp; Gerbers</span><span class="chip g">Parts catalogue</span><span class="chip g">Sourcing &amp; RFQ</span><span class="chip g">Inventory</span>
+    </div>
+    <div class="card" style="border-top: 1.2mm solid var(--fac);">
+      <h3><span class="dot" style="background:var(--fac)"></span>Factory</h3>
+      <p style="margin-bottom:2mm;">Run the four lines and keep them fed.</p>
+      <span class="chip f">Operations</span><span class="chip f">Work orders</span><span class="chip f">Schedule</span><span class="chip f">Lines &amp; machines</span><span class="chip f">Alerts</span>
+    </div>
+    <div class="card" style="grid-column: span 2;">
+      <h3>Who signs in</h3>
+      <p style="margin-bottom:2mm;">Seven roles, each with its own permissions. Every change is written to an audit log.</p>
+      <span class="chip">Admin</span><span class="chip">Purchasing</span><span class="chip">Engineering</span><span class="chip">Planning</span><span class="chip">Stores</span><span class="chip">Quality</span><span class="chip">Viewer</span>
+    </div>
+    <div class="card">
+      <h3>Money</h3>
+      <p>Prices in INR by default, with USD and EUR beside them at live exchange rates. Quotes show GST and an import-duty estimate.</p>
+    </div>
+    <div class="card" style="grid-column: span 3; display:grid; grid-template-columns: repeat(6, 1fr); gap: 4mm; align-items:end;">
+      <div class="num">81k<small>lines of TypeScript in the app</small></div>
+      <div class="num">66<small>screens, 10 file and data routes</small></div>
+      <div class="num">49<small>database tables</small></div>
+      <div class="num">53<small>knowledge files (15k lines)</small></div>
+      <div class="num">85<small>test files: 68 logic, 17 browser</small></div>
+      <div class="num">18<small>database migrations</small></div>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>2</span></div>
+</section>
+
+<!-- 3 · System architecture -->
+<section class="page">
+  <div class="eyebrow">2 · System architecture</div>
+  <h1>Five layers, one application</h1>
+  <p class="lede" style="margin-bottom:3.5mm;">Screens and server run as a single Next.js application. The rules live in plain, tested functions; what the platform knows about electronics lives in versioned data files; everything else is stored in one PostgreSQL database.</p>
+  <div class="grow" style="display:flex; flex-direction:column;">
+    <div class="band" style="background: var(--stone);">
+      <div class="t">People<small>Browser or factory-floor tablet, light or dark</small></div>
+      <div class="tiles"><span class="tile">Purchasing</span><span class="tile">Engineering / NPI</span><span class="tile">Planning</span><span class="tile">Stores</span><span class="tile">Quality</span><span class="tile">Admin</span></div>
+    </div>
+    <div class="down">▼</div>
+    <div class="band" style="background: var(--green-soft);">
+      <div class="t" style="color:var(--green)">Screens<small>Next.js 15 App Router · React 19 · Tailwind · shadcn/ui</small></div>
+      <div class="tiles">
+        <span class="tile">66 pages in three areas<small>Engineering · Supply · Factory</small></span>
+        <span class="tile">3D board, box and line views<small>three.js · react-three-fiber</small></span>
+        <span class="tile">Large BoM grids<small>TanStack Table</small></span>
+        <span class="tile">Charts<small>Recharts</small></span>
+        <span class="tile">BoM and Gerber upload<small>SheetJS · Papaparse · zip · rar</small></span>
+      </div>
+    </div>
+    <div class="down">▼</div>
+    <div class="band" style="background: #dcebe3;">
+      <div class="t" style="color:var(--green)">Server<small>Server actions and route handlers in the same app</small></div>
+      <div class="tiles">
+        <span class="tile">Sign-in and roles<small>NextAuth · permissions</small></span>
+        <span class="tile">BoM pipeline<small>map · scrub · match · score</small></span>
+        <span class="tile">Board<small>draw Gerbers · place parts · check fit</small></span>
+        <span class="tile">Sourcing<small>adapters · refresh · lookup</small></span>
+        <span class="tile">Jobs<small>in-process, or BullMQ + Redis</small></span>
+        <span class="tile">Ask Claude<small>answers from the platform's own data</small></span>
+      </div>
+    </div>
+    <div class="down">▼</div>
+    <div class="cols c2" style="gap:3mm;">
+      <div class="band" style="background: var(--eng-soft); grid-template-columns: 27mm 1fr;">
+        <div class="t" style="color:var(--eng)">Rules<small>src/lib · 126 files · no database, no screen</small></div>
+        <div class="tiles"><span class="tile">BoM checks</span><span class="tile">Footprint match</span><span class="tile">Placement on pads</span><span class="tile">Part risk</span><span class="tile">Pricing, landed cost</span><span class="tile">Feasibility gates</span><span class="tile">Line fit, route</span></div>
+      </div>
+      <div class="band" style="background: var(--fac-soft); grid-template-columns: 27mm 1fr;">
+        <div class="t" style="color:var(--fac)">Knowledge<small>src/knowledge · 53 versioned data files</small></div>
+        <div class="tiles"><span class="tile">Packages, part bodies</span><span class="tile">Distributor part numbers</span><span class="tile">Machines, processes</span><span class="tile">PCB, PCBA, box-build</span><span class="tile">Component dictionary</span></div>
+      </div>
+    </div>
+    <div class="down">▼</div>
+    <div class="band" style="background: var(--card); border: 1px solid var(--line);">
+      <div class="t">Data and outside services<small>Keys only in .env; every distributor has a mock that works without keys</small></div>
+      <div class="tiles">
+        <span class="tile">PostgreSQL · Prisma<small>49 tables</small></span>
+        <span class="tile">Shared cache table<small>distributor answers · split board drawings · pads</small></span>
+        <span class="tile">Distributors<small>Digi-Key · Mouser · element14 · LCSC · Nexar · mock</small></span>
+        <span class="tile">Exchange rates<small>refreshed every 12 hours</small></span>
+        <span class="tile">Claude API<small>for Ask Claude</small></span>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>3</span></div>
+</section>
+
+<!-- 4 · BoM journey -->
+<section class="page">
+  <div class="eyebrow">3 · Workflow</div>
+  <h1>A BoM's journey in seven steps</h1>
+  <p class="lede">Every BoM shows the same seven steps down its left side. A green tick means done, an amber dot means something needs a decision, and a red banner stops the step that depends on it.</p>
+  <div class="flow" style="margin-bottom:4mm;">
+    <div class="step" style="border-top:1.2mm solid var(--green);"><b>1 · BoM</b><span>Spreadsheet read, columns recognised, lines cleaned, parts matched to the catalogue.</span><span class="mono">/boms/…</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--green);"><b>2 · Gerber</b><span>Board files opened and drawn layer by layer; size and layer count measured.</span><span class="mono">/board</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--amber);"><b>3 · Footprint &amp; mismatch</b><span>Each designator's package against the copper under it; the BoM against itself.</span><span class="mono">/match · /mismatch</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--fac);"><b>4 · Line possible</b><span>The board and its parts against the machines on our lines; the process route.</span><span class="mono">/lines · /route</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--eng);"><b>5 · Bare board</b><span>The bare PCB: material, finish, layers and its cost.</span><span class="mono">/build/board</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--eng);"><b>6 · Components</b><span>Where every line is bought, from our stock outward.</span><span class="mono">/build/parts</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--green);"><b>7 · Estimate &amp; quote</b><span>Gated sign-off, then the customer's quote, ready to print.</span><span class="mono">/feasibility · /build/quote</span></div>
+  </div>
+  <div class="cols c2 grow" style="align-content:start;">
+    <div class="card">
+      <h3>What stops a BoM</h3>
+      <table>
+        <tr><td style="width:34mm"><span class="chip r">Red</span> Step 3</td><td>The BoM and the board disagree on a footprint or value, or the Gerbers are another board's. The machine check waits.</td></tr>
+        <tr><td><span class="chip a">Amber</span> Step 1</td><td>Lines with no matched part, or a match that is only our suggestion and needs a person to confirm.</td></tr>
+        <tr><td><span class="chip a">Amber</span> Step 4</td><td>A part or board dimension outside what a machine on the chosen line can handle.</td></tr>
+        <tr><td><span class="chip g">Green</span> Step 7</td><td>All feasibility gates signed; a quote can be issued.</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Four views open at any step</h3>
+      <table>
+        <tr><td style="width:30mm"><b>Analysis</b></td><td>Readiness verdict, prioritised actions, where the money goes.</td></tr>
+        <tr><td><b>Supply chain</b></td><td>Each part's sources by tier, lead times and risks.</td></tr>
+        <tr><td><b>3D view</b></td><td>Bare board, layers, assembled board and box-build; parts coloured by risk.</td></tr>
+        <tr><td><b>Validation</b></td><td>Every finding as a flag a reviewer accepts or prohibits, with a reason.</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>4</span></div>
+</section>
+
+<!-- 5 · Upload pipeline -->
+<section class="page">
+  <div class="eyebrow">4 · Workflow</div>
+  <h1>What happens when files are uploaded</h1>
+  <p class="lede" style="margin-bottom:3.5mm;">The BoM and the board files travel two separate paths and meet at the footprint check. Nothing in the customer's file is replaced: a part the customer names is never swapped for another, only suggested beside it.</p>
+  <div class="lane" style="background: var(--green-soft); margin-bottom:3mm;">
+    <div class="tag" style="color:var(--green)">The BoM file · .xlsx, .csv or a whole job pack</div>
+    <div class="flow">
+      <div class="step"><b>Read</b><span>Find the BoM sheet and its header row.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Map columns</b><span>Part number, maker, footprint, designators, quantity, distributor number. A saved template is reused.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Clean lines</b><span>Part numbers normalised, maker spellings resolved, designator lists expanded, not-fitted parts marked.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Match parts</b><span>Exact, then normalised. A near match is offered as a suggestion only.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Look up</b><span>Part numbers not in our catalogue are searched at each distributor and added with offers and lifecycle.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Check and score</b><span>Part number against description and package; distributor numbers; risk per line.</span></div>
+    </div>
+  </div>
+  <div class="lane" style="background: var(--fac-soft); margin-bottom:3mm;">
+    <div class="tag" style="color:var(--fac)">The board files · Gerbers and drills in a .zip, a .rar or loose, with a pick-and-place file when there is one</div>
+    <div class="flow">
+      <div class="step"><b>Open</b><span>Zip and RAR archives unpacked under size limits.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Name the layers</b><span>Copper, mask, silkscreen, paste, drill and outline, from file names and contents.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Draw</b><span>One drawing per layer plus the finished top and bottom faces.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Store and split</b><span>Drawings kept with the board, then split once into the cache so pages load only what they show.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Read the pads</b><span>Copper the solder mask opens over, with sizes; via rings left out.</span></div>
+      <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="step"><b>Place the parts</b><span>From the pick-and-place file, or read off the silkscreen when there is none.</span></div>
+    </div>
+  </div>
+  <div class="down" style="height:4mm;">▼ &nbsp; both paths meet &nbsp; ▼</div>
+  <div class="flow" style="align-items:stretch;">
+    <div class="step" style="flex:1.4; border:1.5px solid var(--amber); background: var(--amber-soft);"><b>Footprint &amp; mismatch</b><span>Every designator on the BoM against the part placed under it on the board: package, value, pad count, and whether the placements sit on this board at all.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step"><b>3D board</b><span>The customer's own artwork with every part on its pads.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step"><b>Machine check</b><span>Each process step against the machines on our lines.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step"><b>Sourcing</b><span>Stock, offers and landed cost per line.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step"><b>Quote</b><span>Board, components, assembly and box in one price.</span></div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>5</span></div>
+</section>
+
+<!-- 6 · Placement -->
+<section class="page">
+  <div class="eyebrow">5 · Board and placement</div>
+  <h1>How every part gets onto its own pads</h1>
+  <p class="lede" style="margin-bottom:3.5mm;">A part is drawn where the copper says it sits, not only where a file says. Three sources can place parts; one check then says whether the placements and the Gerbers belong together.</p>
+  <div class="cols c3" style="margin-bottom:3.5mm;">
+    <div class="card" style="border-top:1.2mm solid var(--green);">
+      <h3>A · Pick-and-place file</h3>
+      <ul>
+        <li>The whole file is lined up with the copper. A shift is believed only when the chips come to rest on chip lands of their own size.</li>
+        <li>Each part is centred on its land pattern, and turned when its pads lie across it.</li>
+        <li>The land is named from the pads: 0402, SOT-23, QFN-24 and so on.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--fac);">
+      <h3>B · No file: the silkscreen</h3>
+      <ul>
+        <li>Designators are read off the silkscreen lettering.</li>
+        <li>Each is paired with the footprint on the copper beside it, using what the BoM line says the part is.</li>
+        <li>Parts are made on their pads, so they are not moved again.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--eng);">
+      <h3>C · Parts read from the Gerbers</h3>
+      <ul>
+        <li>Used for a quick look at Gerbers with no BoM.</li>
+        <li>Component data in the files when present, otherwise the silkscreen and pads.</li>
+        <li>A BoM made from a quick look keeps these parts.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="flow" style="margin-bottom:3.5mm;">
+    <div class="step" style="flex:0 0 46mm; background:var(--stone); border-color:var(--stone);"><b>The fit check</b><span>Placements against the board outline and the pads on their side.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="background:var(--green-soft); border-color:var(--green-soft);"><b style="color:var(--green)">Green</b><span>Every placement sits on the board and on copper.</span></div>
+    <div class="arr"></div>
+    <div class="step" style="background:var(--amber-soft); border-color:var(--amber-soft);"><b style="color:var(--amber)">Amber</b><span>A few placements miss; each is listed as its own mismatch.</span></div>
+    <div class="arr"></div>
+    <div class="step" style="background:var(--red-soft); border-color:var(--red-soft);"><b style="color:var(--red)">Red</b><span>More than a third miss: the Gerbers or the placement file are another board's.</span></div>
+  </div>
+  <div class="card grow">
+    <h3>Board audit, 30 November 2026 · every board on file, after the aligner update</h3>
+    <table>
+      <tr><th style="width:62mm">Board</th><th style="width:25mm">Parts</th><th style="width:36mm">Placed from</th><th>Result</th><th style="width:19mm">Fit</th></tr>
+      <tr><td>Demo gateway board · 100 × 80 mm, 4 layers</td><td>76</td><td>Pick-and-place file</td><td>All 76 centred on their pads.</td><td><span class="chip g">Green</span></td></tr>
+      <tr><td>Sensor board · 17 × 15 mm, 2 layers (saved 7 times)</td><td>20</td><td>Pick-and-place file, points on pin 1</td><td>19 centred on pads; the not-fitted alternate inductor stays at its centre. The battery clip and antenna pad, off-centre before, now sit on their lands. Five copies had never been aligned.</td><td><span class="chip g">Green</span></td></tr>
+      <tr><td>Power board · 188 × 123 mm, 4 layers</td><td>139</td><td>Silkscreen, no file</td><td>139 of 139 designators placed on their footprints.</td><td><span class="chip g">Green</span></td></tr>
+      <tr><td>140 × 140 mm, 8-layer board with the sample BoM</td><td>7</td><td>Sample placement list</td><td>The list is not this board's. Before, it was shifted 46 × 116 mm onto connector pins and shown as aligned; now it is reported.</td><td><span class="chip r">Red</span></td></tr>
+      <tr><td>80 × 85 mm, 2-layer board with the sensor board's BoM</td><td>20</td><td>The sensor board's file</td><td>All 20 lie outside this board. Reported, no longer partly force-fitted.</td><td><span class="chip r">Red</span></td></tr>
+    </table>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>6</span></div>
+</section>
+
+<!-- 7 · Sourcing -->
+<section class="page">
+  <div class="eyebrow">6 · Sourcing and price</div>
+  <h1>Our stock first, then distributors, then the market</h1>
+  <p class="lede">Every line of a BoM is covered in a fixed order. Distributor answers are cached and refreshed in the background, so opening a BoM does not spend the daily search limits.</p>
+  <div class="cols" style="grid-template-columns: 78mm 1fr; gap:5mm;" >
+    <div style="display:flex; flex-direction:column; gap:2.2mm;">
+      <div class="card" style="background:var(--green); border-color:var(--green);"><h3 style="color:#fff;">1 · Our stock</h3><p style="color:#d5e9df;">Stores and consigned material, with reservations and moisture-sensitivity tracking.</p></div>
+      <div class="card" style="background:var(--green-2); border-color:var(--green-2); margin: 0 5mm;"><h3 style="color:#fff;">2 · Authorised distributors</h3><p style="color:#e0f0e8;">Digi-Key, Mouser, element14, LCSC, and Nexar for the wider market view.</p></div>
+      <div class="card" style="background:var(--amber-soft); border-color:var(--amber-soft); margin: 0 10mm;"><h3 style="color:var(--amber);">3 · Marketplace</h3><p>Customers' excess, then brokers. Broker stock is never counted as safe: it needs inspection and test.</p></div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:3mm;">
+      <div class="flow">
+        <div class="step"><b>Adapter</b><span>One per distributor behind the same interface, each with a mock.</span></div>
+        <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="step"><b>Cache</b><span>Scheduled runs accept answers up to 6 hours old; a buyer's refresh, 15 minutes.</span></div>
+        <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="step"><b>Offers</b><span>Stock, price breaks, minimum order, lead time; price history kept.</span></div>
+        <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="step"><b>Landed cost</b><span>Freight, import duty by HSN code and GST, in INR.</span></div>
+        <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="step"><b>Cart → RFQ → PO</b><span>Requests to suppliers, their quotes, a purchase-order draft.</span></div>
+      </div>
+      <div class="cols c2">
+        <div class="card">
+          <h3>Background jobs</h3>
+          <table>
+            <tr><td style="width:30mm" class="mono">refresh.hot</td><td>Parts on live BoMs, carts and RFQs, every few hours.</td></tr>
+            <tr><td class="mono">refresh.full</td><td>The whole catalogue, nightly at 02:00 IST.</td></tr>
+            <tr><td class="mono">fx.refresh</td><td>Exchange rates, every 12 hours.</td></tr>
+            <tr><td class="mono">bom.lookup</td><td>A new BoM's unknown part numbers at the distributors.</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3>Part risk, 0 to 100</h3>
+          <p style="margin-bottom:2mm;">Higher is safer. One bad factor cannot hide behind good ones.</p>
+          <div style="display:grid; grid-template-columns: 30mm 1fr 9mm; gap: 1.3mm 2mm; align-items:center; font-size:8pt;">
+            <span>Lifecycle</span><div class="bar" style="width:100%"></div><span>25%</span>
+            <span>Supply</span><div class="bar" style="width:80%"></div><span>20%</span>
+            <span>Lead time</span><div class="bar" style="width:40%; background:var(--green-2)"></div><span>10%</span>
+            <span>Alternates</span><div class="bar" style="width:40%; background:var(--green-2)"></div><span>10%</span>
+            <span>Counterfeit</span><div class="bar" style="width:40%; background:var(--green-2)"></div><span>10%</span>
+            <span>Compliance</span><div class="bar" style="width:40%; background:var(--green-2)"></div><span>10%</span>
+            <span>Age</span><div class="bar" style="width:40%; background:var(--green-2)"></div><span>10%</span>
+            <span>Price trend</span><div class="bar" style="width:20%; background:var(--faint)"></div><span>5%</span>
+          </div>
+          <p style="margin-top:2mm;"><span class="chip g">70 and above</span><span class="chip a">40 to 69</span><span class="chip r">below 40</span></p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>7</span></div>
+</section>
+
+<!-- 8 · Data model -->
+<section class="page">
+  <div class="eyebrow">7 · Data</div>
+  <h1>49 tables in ten groups</h1>
+  <p class="lede">One PostgreSQL database holds everything. A BoM revision is the hub: its lines point to catalogue parts, its board holds the drawings and placements, and buying, quoting and production all hang from it.</p>
+  <div class="cols c5 grow" style="align-content:start; gap:3mm;">
+    <div class="card" style="border-top:1.2mm solid var(--green);"><h3>Customers and BoMs</h3><p style="margin-bottom:1.6mm;">The hub.</p><span class="chip g">Customer</span><span class="chip g">Project</span><span class="chip g">Bom</span><span class="chip g">BomRevision</span><span class="chip g">BomLine</span><span class="chip g">BomLineMatch</span><span class="chip g">ValidationCall</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--fac);"><h3>Board</h3><p style="margin-bottom:1.6mm;">Drawings, measurements, where parts sit.</p><span class="chip f">BoardModel</span><span class="chip f">Placement</span><span class="chip f">BoardPreview</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--eng);"><h3>Catalogue</h3><p style="margin-bottom:1.6mm;">Parts and what is known about them.</p><span class="chip e">Part</span><span class="chip e">Manufacturer</span><span class="chip e">ManufacturerAlias</span><span class="chip e">Category</span><span class="chip e">Package</span><span class="chip e">Parameter</span><span class="chip e">PartParameter</span><span class="chip e">Alternate</span><span class="chip e">CompetitorMaker</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--green);"><h3>Market</h3><p style="margin-bottom:1.6mm;">Who sells it, at what price.</p><span class="chip g">Supplier</span><span class="chip g">Offer</span><span class="chip g">PriceHistory</span><span class="chip g">HsnDutyRate</span><span class="chip g">SourcingEvent</span><span class="chip g">ApiCache</span><span class="chip g">JobRun</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--fac);"><h3>Stock</h3><p style="margin-bottom:1.6mm;">What we hold.</p><span class="chip f">Warehouse</span><span class="chip f">InventoryLot</span><span class="chip f">StockMovement</span><span class="chip f">Reservation</span><span class="chip f">ExcessListing</span><span class="chip f">Consumable</span></div>
+    <div class="card" style="grid-column: span 2; border-top:1.2mm solid var(--green);"><h3>Buying</h3><p style="margin-bottom:1.6mm;">From a cart to a purchase order.</p><span class="chip g">Cart</span><span class="chip g">CartItem</span><span class="chip g">Rfq</span><span class="chip g">RfqLine</span><span class="chip g">Quote</span><span class="chip g">QuoteLine</span><span class="chip g">PurchaseOrderDraft</span><span class="chip g">PurchaseOrderLine</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--eng);"><h3>Selling</h3><p style="margin-bottom:1.6mm;">What the customer gets.</p><span class="chip e">FeasibilityReview</span><span class="chip e">CustomerQuote</span></div>
+    <div class="card" style="border-top:1.2mm solid var(--fac);"><h3>Factory</h3><p style="margin-bottom:1.6mm;">Lines and jobs.</p><span class="chip f">Line</span><span class="chip f">Machine</span><span class="chip f">WorkOrder</span></div>
+    <div class="card"><h3>People and knowledge</h3><p style="margin-bottom:1.6mm;">Who did what.</p><span class="chip">User</span><span class="chip">AuditLog</span><span class="chip">Message</span><span class="chip">KnowledgeArticle</span></div>
+    <div class="card" style="grid-column: span 5; background:var(--stone); border-color:var(--stone);">
+      <h3>The large-board rule</h3>
+      <p>A board's drawings are stored as one value, and a large board's run to tens of megabytes. The database unpacks the whole value for any read of part of it, so the drawings are read whole at most once per board version and split into the shared cache: a slim copy for pages and one entry per large drawing. Pages, the layer view, the pads and both placement steps read from there.</p>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>8</span></div>
+</section>
+
+<!-- 9 · Code map -->
+<section class="page">
+  <div class="eyebrow">8 · Code</div>
+  <h1>Where things live</h1>
+  <p class="lede">The same split everywhere: a screen asks the server, the server reads the database and calls a rule, and the rule is a plain function with a test. Nothing about electronics is typed into a screen.</p>
+  <div class="cols" style="grid-template-columns: 1.15fr 1fr; gap:5mm;">
+    <div class="card">
+      <h3>Size by folder, lines of TypeScript</h3>
+      <div style="display:grid; grid-template-columns: 36mm 1fr 16mm; gap: 2.6mm 3mm; align-items:center; font-size:8.6pt; margin-top:2mm;">
+        <span><b>src/components</b><br><span class="mono">167 files · screens' parts</span></span><div class="bar" style="width:100%; height:5mm;"></div><span>23,081</span>
+        <span><b>src/lib</b><br><span class="mono">126 files · rules</span></span><div class="bar" style="width:98.4%; height:5mm; background:var(--eng)"></div><span>22,701</span>
+        <span><b>src/knowledge</b><br><span class="mono">53 files · data</span></span><div class="bar" style="width:65.5%; height:5mm; background:var(--fac)"></div><span>15,107</span>
+        <span><b>src/app</b><br><span class="mono">116 files · pages, routes</span></span><div class="bar" style="width:57.2%; height:5mm; background:var(--green-2)"></div><span>13,211</span>
+        <span><b>src/server</b><br><span class="mono">58 files · database, jobs</span></span><div class="bar" style="width:32.3%; height:5mm; background:var(--faint)"></div><span>7,453</span>
+      </div>
+      <p style="margin-top:3.5mm;">Also: <span class="mono">prisma/</span> schema, 18 migrations and seed data · <span class="mono">scripts/</span> 17 command-line tools · <span class="mono">tests/</span> 68 logic and 17 browser test files · <span class="mono">docs/plans/</span> one plan per phase.</p>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:3mm;">
+      <div class="card">
+        <h3>Rules by subject, in src/lib</h3>
+        <table>
+          <tr><td style="width:24mm" class="mono">board/</td><td>Gerber layers, pads, placement, footprints, 3D bodies, box fit · 34 files</td></tr>
+          <tr><td class="mono">bom/</td><td>Reading, columns, cleaning, matching, line checks, analysis · 24 files</td></tr>
+          <tr><td class="mono">ops/</td><td>Lines, machines, process route, scheduling · 11 files</td></tr>
+          <tr><td class="mono">costing/ feasibility/</td><td>Quote build-up and the sign-off gates · 16 files</td></tr>
+          <tr><td class="mono">assistant/</td><td>What Ask Claude may read, and how it cites it · 8 files</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <h3>House rules</h3>
+        <ul>
+          <li>A plan is written before each phase, and tests with it.</li>
+          <li>Every distributor sits behind an adapter with a mock that needs no keys.</li>
+          <li>Keys are read from <span class="mono">.env</span>, never written into code.</li>
+          <li>Customer files, designators and part lists never go into the code or its tests.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>9</span></div>
+</section>
+
+<!-- 10 · Run & deploy -->
+<section class="page">
+  <div class="eyebrow">9 · Running it</div>
+  <h1>From a laptop to the live site</h1>
+  <p class="lede">The same code runs in two places. A push to the main branch on GitHub builds and publishes the live site by itself.</p>
+  <div class="flow" style="margin-bottom:5mm;">
+    <div class="step" style="border-top:1.2mm solid var(--eng);"><b>Laptop</b><span><span class="mono" style="color:var(--ink)">npm start</span> opens the last build at once, rebuilds in the background after an edit, then switches over. Its own PostgreSQL runs from a folder in the project.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--ink);"><b>GitHub</b><span>Every working step is a commit on the main branch. Tests and the type check run before a push.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--green);"><b>Vercel</b><span>Builds each push in two to three minutes and serves it from Singapore. The RAR reader ships with every server function.</span></div>
+    <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="step" style="border-top:1.2mm solid var(--fac);"><b>Neon PostgreSQL</b><span>The live database, in the Singapore region. Schema changes are applied to it before the code that needs them goes live.</span></div>
+  </div>
+  <div class="cols c3 grow" style="align-content:start;">
+    <div class="card" style="background:var(--green-soft); border-color:var(--green-soft);">
+      <h3 style="color:var(--green)">Use the main address</h3>
+      <p><b style="color:var(--ink)">bomtool-two.vercel.app</b> always shows the newest version. A link with a code in its name is one frozen build and never receives later fixes.</p>
+    </div>
+    <div class="card">
+      <h3>Order of a release</h3>
+      <ul><li>Database changes first.</li><li>Then the push that uses them.</li><li>Then a look at the live pages and the server log.</li></ul>
+    </div>
+    <div class="card">
+      <h3>What can run without keys</h3>
+      <p>Everything. With no distributor keys the simulated market answers, and offers are marked as simulated. Ask Claude falls back to a built-in reply without an API key.</p>
+    </div>
+    <div class="card" style="grid-column: span 3;">
+      <h3>Jobs in the two places</h3>
+      <p>Background jobs run inside the app by default. With Redis and BullMQ switched on they move to a separate worker, which is how the Docker Compose setup (PostgreSQL, Redis, Meilisearch, app, worker) is wired. Part search runs on PostgreSQL today; the Meilisearch container is provisioned and not yet used by the code.</p>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>10</span></div>
+</section>
+
+<!-- 11 · Skills -->
+<section class="page">
+  <div class="eyebrow">10 · Skills report</div>
+  <h1>The five skills the project works with</h1>
+  <p class="lede">A skill is a written working method that Claude follows for one kind of task. Two were written for this project and live in its repository; three are general skills installed for it.</p>
+  <div class="cols c3 grow" style="align-content:start;">
+    <div class="card" style="border-top:1.2mm solid var(--green);">
+      <span class="chip g">Project skill</span>
+      <h3 style="margin-top:1.5mm;">bom-verification</h3>
+      <p style="margin-bottom:2mm;">Verifies a customer's BoM and its Gerbers the way the platform does, and finds the traps a verification BoM hides.</p>
+      <ul>
+        <li><b>Run with</b> <span class="mono">scripts/verify-bom.ts</span>: no database, nothing sent anywhere.</li>
+        <li><b>Gives</b> the columns as read, findings red first, the board's placements against the BoM, and knowledge gaps.</li>
+        <li><b>Then</b> each gap becomes a knowledge entry with its own test.</li>
+        <li><b>Built in</b> Phase 47.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--green);">
+      <span class="chip g">Project skill</span>
+      <h3 style="margin-top:1.5mm;">ems-part-analysis</h3>
+      <p style="margin-bottom:2mm;">Deep analysis of one part or a whole BoM from the platform's own data.</p>
+      <ul>
+        <li><b>Run with</b> <span class="mono">npm run analyse -- part | bom</span>: reads the database only.</li>
+        <li><b>Gives</b> a one-line verdict, numbered actions, availability by tier, risk factors, cost drivers and links into the app.</li>
+        <li><b>Rule</b> never invent stock, prices, lead times or lifecycle; say when an offer is simulated.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--eng);">
+      <span class="chip e">Design skill</span>
+      <h3 style="margin-top:1.5mm;">impeccable</h3>
+      <p style="margin-bottom:2mm;">Design direction and craft: plan, critique, audit, polish, distill, adapt.</p>
+      <ul>
+        <li><b>Used for</b> the full redesign and whole-site UI test (Phases 31 and 32) and the simpler, low-text UI (Phase 48).</li>
+        <li><b>Brings</b> a quality floor, a check of each page as it renders, and rules for screens people work in all day.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--fac);">
+      <span class="chip f">3D skill</span>
+      <h3 style="margin-top:1.5mm;">factory-3d-plant</h3>
+      <p style="margin-bottom:2mm;">Turns machine lists and line sheets into detailed 3D production lines.</p>
+      <ul>
+        <li><b>Used for</b> the Lines page, where each line is drawn with the real make and model of its machines from the plant's reference documents (Phase 38).</li>
+        <li><b>Rules</b> every machine exactly once, missing machines shown as outlines, data copied as given, checked by screenshot.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--eng);">
+      <span class="chip e">Design reference</span>
+      <h3 style="margin-top:1.5mm;">ui-ux-pro-max</h3>
+      <p style="margin-bottom:2mm;">A searchable library of interface styles, palettes, font pairings, UX guidelines and chart types.</p>
+      <ul>
+        <li><b>Role</b> a reference to look things up in during design work. No phase rests on it alone.</li>
+      </ul>
+    </div>
+    <div class="card" style="background:var(--stone); border-color:var(--stone);">
+      <h3>How the skills fit the workflow</h3>
+      <table>
+        <tr><td style="width:36mm">A new customer BoM</td><td><b>bom-verification</b></td></tr>
+        <tr><td>Is it safe to buy or quote?</td><td><b>ems-part-analysis</b></td></tr>
+        <tr><td>A screen feels heavy</td><td><b>impeccable</b></td></tr>
+        <tr><td>A line or machine changes</td><td><b>factory-3d-plant</b></td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>11</span></div>
+</section>
+
+<!-- 12 · History -->
+<section class="page">
+  <div class="eyebrow">11 · History and state</div>
+  <h1>48 phases, and what changed today</h1>
+  <p class="lede">Each phase has a written plan in <span class="mono">docs/plans</span>. Grouped by theme, with their phase numbers.</p>
+  <div class="cols c4" style="gap:3mm; margin-bottom:4mm;">
+    <div class="card"><h3>Foundation</h3><p>Setup, BoM upload and matching, live distributor links, landed cost, cart to PO.</p><p class="mono" style="margin-top:1.5mm;">0 · 1 · 2 · 6</p></div>
+    <div class="card"><h3>Knowledge</h3><p>The electronics knowledge engine, component and machine dictionary, directories.</p><p class="mono" style="margin-top:1.5mm;">3 · 7 · 8 · 34</p></div>
+    <div class="card"><h3>Boards in 3D</h3><p>Real artwork, layers, components from Gerbers, box-build, parts on their pads, placement without a file.</p><p class="mono" style="margin-top:1.5mm;">4 · 11 · 14 · 21 · 27 · 30 · 43 · 44 · 45</p></div>
+    <div class="card"><h3>Factory</h3><p>Lines, work orders, inventory, the running SMT line in 3D, our real machines.</p><p class="mono" style="margin-top:1.5mm;">5 · 12 · 19 · 23 · 33 · 38</p></div>
+    <div class="card"><h3>Process and quote</h3><p>Build and quote step by step, feasibility gates, ranking, one process in order, seven steps.</p><p class="mono" style="margin-top:1.5mm;">10 · 13 · 15 · 16 · 20 · 24 · 36 · 39</p></div>
+    <div class="card"><h3>Customers' real files</h3><p>Job packs, every page of a BoM file, RAR archives, the validation tool, verification BoMs.</p><p class="mono" style="margin-top:1.5mm;">29 · 37 · 41 · 46 · 47</p></div>
+    <div class="card"><h3>Look and feel</h3><p>The client's brand, picture-first screens, the full redesign, a simpler low-text UI.</p><p class="mono" style="margin-top:1.5mm;">18 · 25 · 26 · 28 · 31 · 32 · 35 · 40 · 48</p></div>
+    <div class="card"><h3>AI, speed, hosting</h3><p>Ask Claude, faster start and pages, the app online on Vercel and Neon.</p><p class="mono" style="margin-top:1.5mm;">9 · 17 · 42</p></div>
+  </div>
+  <div class="cols c2 grow" style="align-content:start;">
+    <div class="card" style="border-top:1.2mm solid var(--green);">
+      <h3>Phase 49 · today</h3>
+      <ul>
+        <li>A placement file is no longer shifted onto a board it does not belong to; the mismatch is reported instead.</li>
+        <li>One-pin parts and wide two-pad parts placed on pin 1 are centred on their lands.</li>
+        <li>Every saved board is re-placed by the new aligner the first time any of its pages is opened.</li>
+        <li>The layer-by-layer view and both placement steps read a large board's drawings whole and once, the same safe way the pages already do.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:1.2mm solid var(--amber);">
+      <h3>Open points</h3>
+      <ul>
+        <li>The two boards marked red on page 6 need their own Gerbers or their own pick-and-place file.</li>
+        <li>The sensor board is saved seven times; six copies can be deleted.</li>
+        <li>Live prices need each distributor's API key in the settings; without one, that distributor's offers are simulated and marked so.</li>
+        <li>The first 3D view of a very large board is slow once after upload while its drawings are split.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>12</span></div>
+</section>
+
+</body>
+</html>

@@ -24,7 +24,8 @@ type Db = PrismaClient;
 export type BoardArtwork = {
   top: string | null;
   bottom: string | null;
-  layers: { key: string; type: LayerInfo["type"]; side: LayerInfo["side"]; index?: number; svg: string }[];
+  /** `head`: the start of a large drawing, kept when `svg` is only its address (src/server/board-art.ts). */
+  layers: { key: string; type: LayerInfo["type"]; side: LayerInfo["side"]; index?: number; svg: string; head?: string }[];
   /** Board bounding box in mm (Gerber coordinates). */
   box: { x: number; y: number; w: number; h: number } | null;
 };

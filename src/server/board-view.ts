@@ -3,7 +3,6 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
 import { bodyFor, bodyForLine, bodyFromCopper, headerOnCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
-import { alignPlacements } from "@/server/placement-align";
 import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
 import { bodyOnLand, landWords } from "@/lib/board/place-from-silk";
 import { bodyFromFootprint, kindForLine, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
@@ -25,6 +24,7 @@ import { webUrl } from "@/server/sourcing/normalise";
 import type { BoardArtwork } from "@/server/board";
 import type { ViewerData, ViewerPart, ViewerRouteStep } from "@/components/viewer/types";
 import { slimArtwork } from "@/server/board-art";
+import { alignedOnce } from "@/server/workflow";
 
 type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
 
@@ -48,13 +48,11 @@ export async function viewerDataWithAnalysis(
   const a = await analyseRevision(db, revisionId, currency);
   if (!a) return null;
   const rev = a.revision;
-  // One count, by how each placement was made, decides both.
-  const made = await db.placement.groupBy({ by: ["snap"], where: { revisionId }, _count: { _all: true } });
-  // Boards saved before Phase 44: put their parts on their pads once, the first time they are looked at.
-  if (made.some((m) => m.snap === null)) await alignPlacements(db, revisionId).catch((e) => console.error(`Aligning placements of ${revisionId} failed:`, e));
+  // Boards saved before Phase 44, or aligned by an older aligner: their parts on their pads, once.
+  await alignedOnce(revisionId);
   // Boards with Gerbers and no file that places their parts (Phase 45): read them off the silkscreen and the pads,
   // once — the board remembers it was read, so one with nothing to read is not read again on every view.
-  else if (!made.length) await placeFromBoard(db, revisionId, { once: true });
+  if (!(await db.placement.count({ where: { revisionId } }))) await placeFromBoard(db, revisionId, { once: true });
   const [board, placements, packages, alternates, lines] = await Promise.all([
     // The drawings separately (src/server/board-art.ts): a large board's run to tens of megabytes.
     db.boardModel.findUnique({ where: { revisionId }, omit: { artwork: true } }),

@@ -136,7 +136,37 @@ export function registerPlacements(parts: SnapIn[], pads: CopperPads): Registrat
   const clearlyBetter = best.n >= before + Math.max(3, Math.ceil(usable.length * 0.15)) && best.n >= usable.length * 0.4;
   if (!clearlyBetter) return none;
   const fine = fineOffset(sample, ix, best.dx, best.dy);
+  // A pad within reach is not proof: on a dense board a handful of points lands near copper at some offset whatever
+  // the file is. The chips must come to rest on chip lands of their own size — or the file is another board's.
+  const chips = usable.filter(chipLike);
+  if (chips.length >= 3) {
+    const landed = chips.filter((p) => onOwnLand(p, sidePads(ix, p), fine.dx, fine.dy)).length;
+    if (landed < Math.max(3, Math.ceil(chips.length * 0.5))) return none;
+  } else if (usable.length < 6) return none;
   return { dx: r3(fine.dx), dy: r3(fine.dy), checked: usable.length, before, after: Math.max(best.n, count(fine.dx, fine.dy)) };
+}
+
+/** A two-terminal chip (resistor, capacitor, moulded diode) whose size is known. */
+const chipLike = (p: SnapIn) => !!p.body && (p.body.kind === "chip" || p.body.kind === "molded") && (p.body.pins || 2) <= 2 && p.body.length > 0;
+
+/**
+ * Is a chip's point, moved by the offset, on a land of its own size: two alike pads about as far apart as the chip is
+ * long, the point on one of them (pin 1) or half-way between them (the centre)?
+ */
+function onOwnLand(p: SnapIn, pads: Index, dx: number, dy: number): boolean {
+  const x = p.x + dx, y = p.y + dy;
+  const L = p.body!.length;
+  const near = pads.near(x, y, L * 1.3 + 0.8);
+  const at = (q: { x: number; y: number }) => Math.hypot(q.x - x, q.y - y) <= 0.4;
+  for (let i = 0; i < near.length; i++)
+    for (let j = i + 1; j < near.length; j++) {
+      const a = near[i], b = near[j];
+      if (!samePad(a, b)) continue;
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < 0.55 * L || d > 1.3 * L + 0.3) continue;
+      if (at(a) || at(b) || at({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) return true;
+    }
+  return false;
 }
 
 /**
@@ -365,6 +395,33 @@ function bestFit(p: SnapIn, pads: Index, prior: PinSide, taken?: Set<CopperPad>)
   // A lone pad is only a land pattern for a one-pad part.
   if (!b || b.matched.length < Math.min(2, want ?? 2)) return null;
   return b;
+}
+
+/** A body nobody sized: none, or the 3 × 3 mm guess for a footprint name we cannot read ("TPMS_BAT-1"). */
+const unsized = (b: SnapBody | null | undefined) => !b || !(b.length > 0) || (b.kind === "generic" && b.length === 3 && b.width === 3);
+
+/**
+ * A two-pad part nobody sized, placed on its pin 1 (a battery clip, a large inductor): its land is wider than any
+ * window we would guess. The one pad alike the pad under the point, in line with it and with no third alike pad
+ * about, is its other pad; the part sits half-way. Null when there is none, or more than one to choose from.
+ */
+function widePair(p: SnapIn, pads: Index, taken: Set<CopperPad>): Candidate | null {
+  if (!unsized(p.body) || (p.body?.pins ?? 2) > 2) return null;
+  const anchor = padUnder(pads.near(p.x, p.y, 10).filter((q) => !taken.has(q)), p.x, p.y);
+  if (!anchor) return null;
+  const size = Math.max(anchor.w, anchor.h);
+  const reach = Math.max(6, 4 * size);
+  const far = (q: CopperPad) => Math.hypot(q.x - anchor.x, q.y - anchor.y);
+  const alike = pads.near(anchor.x, anchor.y, reach * 2.3).filter((q) => q !== anchor && samePad(anchor, q)).sort((a, b) => far(a) - far(b));
+  const partner = alike[0];
+  if (!partner || taken.has(partner) || far(partner) > reach || far(partner) < size * 0.9) return null;
+  // In line with it, along the board's x or y: the two pads of one part.
+  const tol = 0.1 + 0.03 * far(partner);
+  if (Math.abs(partner.x - anchor.x) > tol && Math.abs(partner.y - anchor.y) > tol) return null;
+  // A row of alike pads (the next one a pitch further on) is a connector or several parts: not ours to pair up.
+  if (alike[1] && far(alike[1]) < far(partner) * 2.2) return null;
+  const axis = Math.atan2(partner.y - anchor.y, partner.x - anchor.x) - (p.rotation * Math.PI) / 180;
+  return { c: { x: (anchor.x + partner.x) / 2, y: (anchor.y + partner.y) / 2 }, turn: Math.abs(Math.cos(axis)) >= 0.7 ? 0 : 90, matched: [anchor, partner], score: 0, anchor };
 }
 
 // ───────────────────────────── Reading the copper ─────────────────────────────
@@ -617,7 +674,9 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
     }
     // A one-pin part (test point, battery contact, solder ring) is its pad: the one under the point or right by it.
     if (p.body?.pins === 1) {
-      const q = own.near(p.x, p.y, 1).filter((x) => !taken.has(x)).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+      // Its pad: the one the point is on (a large pad's middle is far from a point near its edge) or right by.
+      const on = (q: CopperPad) => (Math.abs(q.x - p.x) <= q.w / 2 + 0.5 && Math.abs(q.y - p.y) <= q.h / 2 + 0.5) || Math.hypot(q.x - p.x, q.y - p.y) <= 1;
+      const q = own.near(p.x, p.y, 10).filter((x) => !taken.has(x) && on(x)).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
       if (!q) {
         out[i] = keep(p, "kept");
         continue;
@@ -626,7 +685,7 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
       out[i] = { refDes: p.refDes, x: r3(q.x), y: r3(q.y), rotation: norm(p.rotation), how: "pads", moved: r3(Math.hypot(q.x - p.x, q.y - p.y)), turned: false, copper: readCopper([q]) };
       continue;
     }
-    const fit = bestFit(p, own, prior[p.side], taken);
+    const fit = bestFit(p, own, prior[p.side], taken) ?? widePair(p, own, taken);
     if (!fit) {
       out[i] = keep(p, "kept");
       continue;

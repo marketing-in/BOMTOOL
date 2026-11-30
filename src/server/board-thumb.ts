@@ -6,6 +6,7 @@ import { bodyFromFootprint, kindForLine, squareUp } from "@/lib/board/find-parts
 import { buildSheets, layerPlace, type Sheet } from "@/lib/board/layer-place";
 import { expandRefDes } from "@/lib/refdes";
 import { boardFrameFor } from "@/server/workflow";
+import { slimArtwork, SVG_HEAD } from "@/server/board-art";
 
 /** A placed part as the small board picture needs it: where it sits and what its body looks like from above. */
 export type ThumbPart = { refDes: string; x: number; y: number; rotation: number; side: "TOP" | "BOTTOM"; body: BodySpec; dnp: boolean; /** What is printed on the body. */ mark: string | null };
@@ -64,23 +65,20 @@ export type BoardStack = {
 
 /**
  * The board of one BoM revision pulled apart, layer by layer (Phase 27): the sheets top to bottom, each with the
- * address and place of its layer drawings, and the placed parts. Only the first few hundred characters of each
- * drawing are read here (its frame); the drawings themselves are fetched by the picture as images.
+ * address and place of its layer drawings, and the placed parts. Only the head of each drawing is used here (its
+ * frame, kept with the slim artwork); the drawings themselves are fetched by the picture as images.
  */
 export const boardStackFor = cache(async (revisionId: string): Promise<BoardStack | null> => {
-  const [board, thumb, meta, layers] = await Promise.all([
+  const [board, thumb, art] = await Promise.all([
     db.boardModel.findUnique({ where: { revisionId }, select: { source: true, widthMm: true, heightMm: true, thicknessMm: true, layerCount: true, finish: true, maskColor: true } }),
     boardThumbFor(revisionId).catch(() => null),
-    db.$queryRaw<{ box: { x: number; y: number; w: number; h: number } | null; has_top: boolean | null; has_bottom: boolean | null }[]>`
-      SELECT artwork->'box' AS box, jsonb_typeof(artwork->'top') = 'string' AS has_top, jsonb_typeof(artwork->'bottom') = 'string' AS has_bottom
-      FROM "BoardModel" WHERE "revisionId" = ${revisionId} LIMIT 1`.catch(() => []),
-    db.$queryRaw<{ key: string; type: string; side: string; index: string | null; head: string | null }[]>`
-      SELECT l->>'key' AS key, l->>'type' AS type, l->>'side' AS side, l->>'index' AS index, left(l->>'svg', 600) AS head
-      FROM "BoardModel" b, jsonb_array_elements(CASE WHEN jsonb_typeof(b.artwork->'layers') = 'array' THEN b.artwork->'layers' ELSE '[]'::jsonb END) AS l
-      WHERE b."revisionId" = ${revisionId}`.catch(() => []),
+    // The slim artwork (src/server/board-art.ts): asking the database for parts of the drawings unpacks all of
+    // them each time, and a small database runs out of memory on a large board.
+    slimArtwork(revisionId).catch(() => null),
   ]);
   if (!board) return null;
-  const box = meta[0]?.box ?? { x: 0, y: 0, w: board.widthMm, h: board.heightMm };
+  const layers = (art?.layers ?? []).map((l) => ({ key: l.key, type: l.type as string, side: l.side as string, index: l.index ?? null, head: l.head ?? l.svg?.slice(0, SVG_HEAD) ?? null }));
+  const box = art?.box ?? { x: 0, y: 0, w: board.widthMm, h: board.heightMm };
   const frame = { width: box.w, height: box.h, origin: { x: box.x, y: box.y } };
   // A drawing with nothing in it (an empty silkscreen file) has no size: leave it out.
   // (The attribute after a space: every drawing also carries stroke-width="0".)
@@ -91,7 +89,7 @@ export const boardStackFor = cache(async (revisionId: string): Promise<BoardStac
     thicknessMm: board.thicknessMm,
     maskColor: board.maskColor,
     finish: board.finish,
-    layers: drawn.map((l) => ({ key: l.key, type: l.type, side: l.side, index: l.index === null || l.index === "" ? null : Number(l.index) })),
+    layers: drawn.map((l) => ({ key: l.key, type: l.type, side: l.side, index: l.index })),
   }).map((s): StackSheet => ({
     ...s,
     images: s.draw.map((d) => ({ href: `/boms/${revisionId}/picture?layer=${encodeURIComponent(d.layer)}&color=${d.color}`, ...layerPlace(head.get(d.layer) ?? "", frame) })),
@@ -103,7 +101,7 @@ export const boardStackFor = cache(async (revisionId: string): Promise<BoardStac
     layerCount: board.layerCount,
     gerbers: board.source === "gerber" && drawn.length > 0,
     maskColor: board.maskColor,
-    faces: { top: !!meta[0]?.has_top, bottom: !!meta[0]?.has_bottom },
+    faces: { top: !!art?.top, bottom: !!art?.bottom },
     sheets,
     parts: thumb?.parts ?? [],
   };
