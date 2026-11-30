@@ -35,9 +35,9 @@ const SOURCE_SHORT: Record<FoundParts["source"], string> = {
 const SOURCE: Record<FoundParts["source"], string> = {
   "component-layer": "Read from the component layer in the Gerbers — designators, values and part numbers as the designer set them.",
   placement: "Read from the pick-and-place file and placed on the Gerber pads.",
-  "pad-designators": "Read from the designators on the Gerber pads (X2). Values and part numbers aren't in Gerbers — you choose the parts when you quote.",
-  silkscreen: "Read from the designators printed on the silkscreen, each tied to the pads it stands at. A part with no designator printed is numbered here. Gerbers carry no values or part numbers — you choose the parts when you quote.",
-  guessed: "Guessed from the pads, drills and silkscreen: designators are numbered here, and Gerbers carry no values or part numbers — you choose the parts when you quote.",
+  "pad-designators": "Read from the designators on the Gerber pads (X2). Values and part numbers aren't in Gerbers — you choose the parts in the BoM.",
+  silkscreen: "Read from the designators printed on the silkscreen, each tied to the pads it stands at. A part with no designator printed is numbered here. Gerbers carry no values or part numbers — you choose the parts in the BoM.",
+  guessed: "Guessed from the pads, drills and silkscreen: designators are numbered here, and Gerbers carry no values or part numbers — you choose the parts in the BoM.",
   none: "No components could be read from these files.",
 };
 
@@ -88,7 +88,7 @@ export default async function QuickLookBoardPage({ params }: { params: Promise<{
           <>
           {can(user.role, "bom.write") ? <DeleteQuickLookButton id={id} name={data.title} after="/viewer" /> : null}
           <Link href={`/boms/new?board=${id}`} className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:brightness-110">
-            {parts.length ? "Quote this board →" : "Add the BoM — quote the whole product →"}
+            {parts.length ? "Estimate this board →" : "Add the BoM — estimate the whole product →"}
           </Link>
           </>
         }
@@ -177,7 +177,7 @@ export default async function QuickLookBoardPage({ params }: { params: Promise<{
                               <span className={cn("text-muted-foreground", fit.inStock && "text-risk-green")}> · {fit.inStock} in our stores</span>
                             </>
                           ) : (
-                            <span className="text-muted-foreground">None yet — search when you quote</span>
+                            <span className="text-muted-foreground">None yet — search in the BoM</span>
                           )}
                         </td>
                       </tr>

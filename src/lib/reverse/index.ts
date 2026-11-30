@@ -260,7 +260,7 @@ export function reverseEngineer(input: ReverseInput): ReverseReport {
   else if (mostlyGuessed) {
     title = "Not enough to tell yet";
     why.push(`${plural(guessed, "part")} of ${fitted.length.toLocaleString("en-IN")} were read off the Gerber pads: the footprints and positions are real, but no values or part numbers are in the files.`);
-    why.push("Choose the parts in Build & quote → Components, or upload the customer's BoM. The product can be named once its chips have part numbers.");
+    why.push("Choose the parts in step 6, Components, or upload the customer's BoM. The product can be named once its chips have part numbers.");
   }
   else if (cpu && radios.length && (has("ethernet") || has("rs485") || has("can") || has("rs232"))) {
     title = "Wireless gateway or protocol bridge";

@@ -57,7 +57,7 @@ export const TOUR: TourChapter[] = [
         title: "Quick look at Gerbers",
         who: "Engineering",
         what: "Drop the Gerber and drill files with no BoM at all: the board appears in 3D with the components read off it, joints, paste and bare-board prices.",
-        tryIt: ["Upload samples/board/GW-200", "Press “Quote this board” to turn it into a BoM"],
+        tryIt: ["Upload samples/board/GW-200", "Press “Estimate this board” to turn it into a BoM"],
         href: "/viewer/new",
         menu: "1 Engineering → PCB / PCBA viewer",
       },
@@ -108,7 +108,7 @@ export const TOUR: TourChapter[] = [
   },
   {
     key: "quote",
-    title: "3 · Quote it",
+    title: "3 · Price it",
     summary: "The bare board is step 5, components step 6 and the price step 7.",
     stops: [
       {
@@ -129,15 +129,6 @@ export const TOUR: TourChapter[] = [
         href: "/boms/{bom}/build/parts",
         menu: "2 Supply → a BoM → 6 · Components",
       },
-      {
-        key: "build-quote",
-        title: "The quote",
-        who: "Sales, purchasing",
-        what: "Price per board and per lot at up to four quantities, with conversion cost from the process route, NRE, margin and GST. Issue a numbered quote or export Excel.",
-        tryIt: ["Change the quantities", "Open the print preview"],
-        href: "/boms/{bom}/build/quote",
-        menu: "2 Supply → a BoM → 7 · Estimate & quote → Quote",
-      },
     ],
   },
   {
@@ -152,7 +143,7 @@ export const TOUR: TourChapter[] = [
         what: "The answer on top beside the customer's own board. Our lines are drawn as lanes of station icons and the whole process as a chain of steps — tap one to see its machine. Nine gates are signed in order; pins, paste, shifts and cost are folded underneath.",
         tryIt: ["Tap a station that is amber to read why", "Open “Solder paste and solder” to find the paste per board and per panel"],
         href: "/boms/{bom}/feasibility",
-        menu: "2 Supply → a BoM → 7 · Estimate & quote; line fit in 4 · Line possible",
+        menu: "2 Supply → a BoM → 7 · Estimate; line fit in 4 · Line possible",
       },
       {
         key: "route",

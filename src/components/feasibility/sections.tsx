@@ -279,7 +279,7 @@ export function ShiftsFold({ f }: P) {
   );
 }
 
-export function CostFold({ f, m, id }: P) {
+export function CostFold({ f, m }: P) {
   const consumables = f.facts.cost.pastePerBoard;
   const groups = GROUP_ORDER.filter((g) => f.quote.byGroup[g] > 0);
   const segs: Seg[] = groups.map((g) => ({ key: g, label: GROUP_LABEL[g], value: f.quote.byGroup[g], color: `var(--cost-${GROUP_ORDER.indexOf(g) + 1})`, text: m.unit(f.quote.byGroup[g]) }));
@@ -299,11 +299,6 @@ export function CostFold({ f, m, id }: P) {
         <Fact label={`GST ${f.build.rates.gstPct} %`} value={m.whole(f.quote.gst)} />
         <Fact label="Total to the client" value={m.whole(f.quote.total)} />
       </dl>
-      <p className="border-t px-4 py-2.5 text-xs">
-        <Link href={`/boms/${id}/build/quote`} className="inline-flex items-center gap-1 font-medium underline decoration-border hover:decoration-foreground">
-          Build &amp; quote <ArrowRight className="size-3" aria-hidden />
-        </Link>
-      </p>
     </Fold>
   );
 }
@@ -526,7 +521,7 @@ export function ExpensesFold({ f, m }: P) {
       {f.expenses.length > 1 ? (
         <div className="overflow-x-auto border-t">
           <table className="w-full min-w-[640px] text-sm">
-            <caption className="px-4 pt-3 pb-1 text-left text-xs text-muted-foreground">The same product at each quoted quantity</caption>
+            <caption className="px-4 pt-3 pb-1 text-left text-xs text-muted-foreground">The same product at each build quantity</caption>
             <thead className="text-left text-xs text-muted-foreground">
               <tr className="border-b">
                 <th className="px-4 py-2 font-normal">Quantity</th>

@@ -16,7 +16,7 @@ import { effectiveCapability } from "@/lib/ops/machines";
 
 /**
  * "Can we build it?" (Phase 15) for one BoM revision at one quantity: joints, paste, shifts and cost gathered from
- * Build & quote, the process route and our lines, judged gate by gate, with the review's sign-offs.
+ * the build's costing, the process route and our lines, judged gate by gate, with the review's sign-offs.
  */
 
 const CHIPS = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "2512"];

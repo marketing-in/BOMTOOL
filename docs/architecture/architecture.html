@@ -88,7 +88,7 @@
 <section class="page">
   <div class="eyebrow">1 · The platform at a glance</div>
   <h1>One place to read a BoM, check the board, and source every part</h1>
-  <p class="lede">A customer sends a bill of materials and board files. The platform reads both, checks them against each other and against our machines, finds every part in our stock first and at distributors next, and ends in a quote.</p>
+  <p class="lede">A customer sends a bill of materials and board files. The platform reads both, checks them against each other and against our machines, finds every part in our stock first and at distributors next, and ends in a priced estimate.</p>
   <div class="cols c3 grow" style="align-content:start;">
     <div class="card" style="border-top: 1.2mm solid var(--eng);">
       <h3><span class="dot" style="background:var(--eng)"></span>Engineering</h3>
@@ -112,7 +112,7 @@
     </div>
     <div class="card">
       <h3>Money</h3>
-      <p>Prices in INR by default, with USD and EUR beside them at live exchange rates. Quotes show GST and an import-duty estimate.</p>
+      <p>Prices in INR by default, with USD and EUR beside them at live exchange rates. Estimates show GST and an import-duty estimate.</p>
     </div>
     <div class="card" style="grid-column: span 3; display:grid; grid-template-columns: repeat(6, 1fr); gap: 4mm; align-items:end;">
       <div class="num">81k<small>lines of TypeScript in the app</small></div>
@@ -203,7 +203,7 @@
     <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <div class="step" style="border-top:1.2mm solid var(--eng);"><b>6 · Components</b><span>Where every line is bought, from our stock outward.</span><span class="mono">/build/parts</span></div>
     <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <div class="step" style="border-top:1.2mm solid var(--green);"><b>7 · Estimate &amp; quote</b><span>Gated sign-off, then the customer's quote, ready to print.</span><span class="mono">/feasibility · /build/quote</span></div>
+    <div class="step" style="border-top:1.2mm solid var(--green);"><b>7 · Estimate</b><span>Can we build it, the price of a board, and the gated sign-off.</span><span class="mono">/feasibility</span></div>
   </div>
   <div class="cols c2 grow" style="align-content:start;">
     <div class="card">
@@ -212,7 +212,7 @@
         <tr><td style="width:34mm"><span class="chip r">Red</span> Step 3</td><td>The BoM and the board disagree on a footprint or value, or the Gerbers are another board's. The machine check waits.</td></tr>
         <tr><td><span class="chip a">Amber</span> Step 1</td><td>Lines with no matched part, or a match that is only our suggestion and needs a person to confirm.</td></tr>
         <tr><td><span class="chip a">Amber</span> Step 4</td><td>A part or board dimension outside what a machine on the chosen line can handle.</td></tr>
-        <tr><td><span class="chip g">Green</span> Step 7</td><td>All feasibility gates signed; a quote can be issued.</td></tr>
+        <tr><td><span class="chip g">Green</span> Step 7</td><td>All feasibility gates signed.</td></tr>
       </table>
     </div>
     <div class="card">
@@ -275,7 +275,7 @@
     <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <div class="step"><b>Sourcing</b><span>Stock, offers and landed cost per line.</span></div>
     <div class="arr"><svg viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <div class="step"><b>Quote</b><span>Board, components, assembly and box in one price.</span></div>
+    <div class="step"><b>Estimate</b><span>Board, components, assembly and box in one price.</span></div>
   </div>
   <div class="foot"><span>EMS Sourcing Intelligence Platform · Architecture and workflow</span><span>5</span></div>
 </section>
@@ -392,7 +392,7 @@
 <section class="page">
   <div class="eyebrow">7 · Data</div>
   <h1>49 tables in ten groups</h1>
-  <p class="lede">One PostgreSQL database holds everything. A BoM revision is the hub: its lines point to catalogue parts, its board holds the drawings and placements, and buying, quoting and production all hang from it.</p>
+  <p class="lede">One PostgreSQL database holds everything. A BoM revision is the hub: its lines point to catalogue parts, its board holds the drawings and placements, and buying, costing and production all hang from it.</p>
   <div class="cols c5 grow" style="align-content:start; gap:3mm;">
     <div class="card" style="border-top:1.2mm solid var(--green);"><h3>Customers and BoMs</h3><p style="margin-bottom:1.6mm;">The hub.</p><span class="chip g">Customer</span><span class="chip g">Project</span><span class="chip g">Bom</span><span class="chip g">BomRevision</span><span class="chip g">BomLine</span><span class="chip g">BomLineMatch</span><span class="chip g">ValidationCall</span></div>
     <div class="card" style="border-top:1.2mm solid var(--fac);"><h3>Board</h3><p style="margin-bottom:1.6mm;">Drawings, measurements, where parts sit.</p><span class="chip f">BoardModel</span><span class="chip f">Placement</span><span class="chip f">BoardPreview</span></div>
@@ -435,7 +435,7 @@
           <tr><td style="width:24mm" class="mono">board/</td><td>Gerber layers, pads, placement, footprints, 3D bodies, box fit · 34 files</td></tr>
           <tr><td class="mono">bom/</td><td>Reading, columns, cleaning, matching, line checks, analysis · 24 files</td></tr>
           <tr><td class="mono">ops/</td><td>Lines, machines, process route, scheduling · 11 files</td></tr>
-          <tr><td class="mono">costing/ feasibility/</td><td>Quote build-up and the sign-off gates · 16 files</td></tr>
+          <tr><td class="mono">costing/ feasibility/</td><td>Cost build-up and the sign-off gates · 16 files</td></tr>
           <tr><td class="mono">assistant/</td><td>What Ask Claude may read, and how it cites it · 8 files</td></tr>
         </table>
       </div>

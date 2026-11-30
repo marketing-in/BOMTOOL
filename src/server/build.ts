@@ -28,7 +28,7 @@ import { estimatePaste } from "@/lib/feasibility/paste";
 import { compareStrategies, isStrategy, type OrderKey } from "@/lib/costing/strategy";
 
 /**
- * Build & quote (Phase 13): everything the four steps show for one BoM revision — the bare-board options and their
+ * The build (Phase 13; the customer quotation was removed in Phase 53): everything the build steps show for one BoM revision — the bare-board options and their
  * prices per quantity, each line's cost and chosen source, the boxes that fit, the process cost and the quote.
  * All money in INR; pages convert for display.
  */

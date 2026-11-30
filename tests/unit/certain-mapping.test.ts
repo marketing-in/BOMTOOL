@@ -249,6 +249,6 @@ describe("after the footprint match", () => {
     expect(at).toMatchObject({ key: "footprint", n: 3 });
     const order: string[] = [];
     for (let step: typeof at | null = at; step; step = neighbours(step).next) order.push(`${step.n}. ${step.label}`);
-    expect(order).toEqual(["3. Footprint & mismatch", "4. Line possible", "5. Bare board", "6. Components", "7. Estimate & quote"]);
+    expect(order).toEqual(["3. Footprint & mismatch", "4. Line possible", "5. Bare board", "6. Components", "7. Estimate"]);
   });
 });

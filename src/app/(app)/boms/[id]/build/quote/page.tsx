@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { sectionHref } from "@/lib/bom/workflow";
 
-/** The quote now lives on its step's page: this address opens it there. */
-export default async function Moved({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  redirect(sectionHref((await params).id, "quote", await searchParams));
+/** The customer quotation was removed (Phase 53): its old address opens the estimate. */
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  redirect(sectionHref((await params).id, "feasibility"));
 }

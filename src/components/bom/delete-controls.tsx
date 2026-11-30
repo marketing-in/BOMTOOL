@@ -44,7 +44,7 @@ export function DeleteRevisionDialog({ revisionId, impact, open, onOpenChange }:
         {impact.issuedQuotes ? (
           <p className="flex items-start gap-2 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-3 py-2 text-sm">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-risk-amber" aria-hidden />
-            Quotes already sent to the client are deleted too. Print or save them first if you need a record.
+            Quotes issued to the client earlier are deleted too.
           </p>
         ) : null}
         {blocked ? (
@@ -172,7 +172,7 @@ export function RemoveBoardFilesButton({ revisionId }: { revisionId: string }) {
       title="Remove the board files?"
       body={
         <>
-          <p>The Gerbers, the board drawn from them and every part position are deleted. The BoM lines, sources and quotes stay.</p>
+          <p>The Gerbers, the board drawn from them and every part position are deleted. The BoM lines and their sources stay.</p>
         </>
       }
       confirmLabel="Remove board files"

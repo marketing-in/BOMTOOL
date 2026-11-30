@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { sectionHref } from "@/lib/bom/workflow";
-import { Banknote, Check, ChevronRight, CircleAlert, Clock, Droplet, Grid3x3, Lock, TriangleAlert } from "lucide-react";
+import { Banknote, Check, ChevronRight, CircleAlert, Clock, Droplet, Grid3x3, Lock, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { getDisplayCurrency } from "@/lib/prefs";
@@ -14,7 +14,9 @@ import { RestartReview } from "@/components/feasibility/gate-sign";
 import { Gate, GateStepper } from "@/components/feasibility/gates";
 import { ConsumablesFold, CostFold, ExpensesFold, JointsFold, PasteFold, ShiftsFold, SmtLineFold } from "@/components/feasibility/sections";
 import { grams, n0, n1 } from "@/components/feasibility/format";
+import { QuantitiesForm, RatesForm } from "@/components/build/build-forms";
 import { moneyIn, qtyLabel } from "@/components/build/format";
+import { Fold } from "@/components/viz/fold";
 import { cn } from "@/lib/utils";
 import { lineFitFor, processCheckFor } from "@/server/lines";
 import { workflowFor } from "@/server/workflow";
@@ -31,9 +33,10 @@ const TONE: Record<Level, { text: string; bar: string }> = {
 };
 
 /**
- * Step 7, section 1 — "Can we build it?" (Phase 25: picture first). The answer on top with the customer's own board beside it,
+ * Step 7 — "Can we build it?" (Phase 25: picture first). The answer on top with the customer's own board beside it,
  * then our machines as lanes, the process as a chain of icons, the nine gates as one row, and every table of
- * figures folded under its headline number.
+ * figures folded under its headline number. The build quantities and the plant rates the figures are worked out from
+ * are set here too, under the last fold (they sat with the customer quotation until it was removed, Phase 53).
  */
 export default async function EstimateSection({ id, searchParams }: { id: string; searchParams: { qty?: string } }) {
   const user = await requireUser();
@@ -46,6 +49,7 @@ export default async function EstimateSection({ id, searchParams }: { id: string
   const role = user.role;
   const canSign = can(role, "bom.write") || can(role, "workorder.write") || can(role, "compliance.write");
   const canWaive = role === "ADMIN" || role === "QUALITY";
+  const edit = can(role, "bom.write");
   const v = f.verdict;
   const tone = TONE[v.level];
   const j = f.joints;
@@ -195,6 +199,12 @@ export default async function EstimateSection({ id, searchParams }: { id: string
         <SmtLineFold {...p} />
         <ConsumablesFold {...p} />
         <ExpensesFold {...p} />
+        <Fold id="rates" icon={SlidersHorizontal} title="Quantities and rates" note="Line rate, labour, test, margin, NRE" figure={f.quantities.map(qtyLabel).join(" · ")}>
+          <div className="space-y-5 px-4 py-4">
+            <QuantitiesForm revisionId={id} quantities={f.quantities} disabled={!edit} />
+            <RatesForm revisionId={id} rates={f.build.rates} disabled={!edit} />
+          </div>
+        </Fold>
       </section>
     </div>
   );

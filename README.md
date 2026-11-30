@@ -16,12 +16,12 @@ exploded, X-ray) with the box-build kit checked against the BoM; follow the manu
 step on our lines with the parts each step handles lit up; drop any Gerbers for a quick look; and read a
 deep-analysis report that says whether a BoM is ready to build and what to do first.
 
-**Build & quote** turns an uploaded BoM (with or without its Gerbers) into a customer quote in four steps: the bare
+**The build** turns an uploaded BoM (with or without its Gerbers) into a priced estimate in four steps: the bare
 board (fabs and online quick-turn services with landed prices per quantity, or the fab's own quote), each
 component's source (our stock → partners → distributors → marketplace, alternates, risk, graphs, datasheet), the box
 (seven box types, catalogue boxes by tier, boxes made to fit) and the price — per board and per lot at up to four
-quantities, with conversion cost from the product's own process route on our lines, NRE, margin and GST — then a
-numbered, printable client quote and an Excel costing ([Phase 13](docs/plans/phase-13.md)). Gerbers alone are enough
+quantities, with conversion cost from the product's own process route on our lines, NRE, margin and GST
+([Phase 13](docs/plans/phase-13.md); the numbered client quote was removed in [Phase 53](docs/plans/phase-53.md)). Gerbers alone are enough
 to start: a quick look reads the components off the board — component layer, pick-and-place file, pad designators,
 or guessed from the pads with circuitflow's guesser — and *Quote this board* turns them into a BoM whose footprints
 you then give parts ([Phase 14](docs/plans/phase-14.md)). `samples/board/` has GW-200 (Altium-style, no designators)

@@ -4,14 +4,13 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { CURRENCIES } from "@/lib/currency";
 import { BOX_COST, DEFAULT_RATES, type Rates } from "@/data/costing";
 import { ENCLOSURES } from "@/lib/board/enclosures";
 import { parseQuantities, readRates } from "@/lib/costing/quote";
 import { scoreRevision, type LinePin } from "@/server/bom-pipeline";
 import { STRATEGY, type OrderKey } from "@/lib/costing/strategy";
 import { expandRefDes } from "@/lib/refdes";
-import { STRATEGY_FIELD, ensureDraft, getBuild, type BoardChoice, type BoxChoice } from "@/server/build";
+import { STRATEGY_FIELD, ensureDraft, type BoardChoice, type BoxChoice } from "@/server/build";
 import { importMarketResult } from "@/server/sourcing/market";
 
 export type BuildResult = { error?: string; message?: string } | undefined;
@@ -64,7 +63,7 @@ export async function choosePart(revisionId: string, lineId: string, partId: str
   const all = expandRefDes(line.refDes);
   const pick = refs?.length ? [...new Set(refs)] : all;
   if (refs?.length && !pick.every((r) => all.includes(r))) return { error: "Those designators aren't on this line." };
-  const reason = `Chosen in Build & quote by ${user.name ?? user.email}`;
+  const reason = `Chosen in Components by ${user.name ?? user.email}`;
   let target = lineId;
   if (all.length && pick.length < all.length) {
     const rest = all.filter((r) => !pick.includes(r));
@@ -178,7 +177,7 @@ export async function saveQuantities(revisionId: string, text: string): Promise<
   if (!quantities.length) return { error: "Enter one to four quantities, e.g. 100, 500, 1k." };
   const draft = await ensureDraft(revisionId, user.id);
   await db.customerQuote.update({ where: { id: draft.id }, data: { quantities } });
-  return done(revisionId, `Quoting ${quantities.map((q) => q.toLocaleString("en-IN")).join(" · ")}`);
+  return done(revisionId, `Priced at ${quantities.map((q) => q.toLocaleString("en-IN")).join(" · ")}`);
 }
 
 export async function saveRates(revisionId: string, rates: Partial<Rates> | null): Promise<BuildResult> {
@@ -186,61 +185,5 @@ export async function saveRates(revisionId: string, rates: Partial<Rates> | null
   const draft = await ensureDraft(revisionId, user.id);
   const next = rates ? readRates({ ...readRates(draft.rates, DEFAULT_RATES), ...rates }, DEFAULT_RATES) : null;
   await db.customerQuote.update({ where: { id: draft.id }, data: { rates: next ? json(next) : Prisma.DbNull } });
-  return done(revisionId, rates ? "Rates saved for this quote" : "Rates back to the plant defaults");
-}
-
-export async function saveQuoteTerms(revisionId: string, terms: { currency: string; validDays: number; notes: string }): Promise<BuildResult> {
-  const user = await requireUser("bom.write");
-  if (!(CURRENCIES as readonly string[]).includes(terms.currency)) return { error: "Pick INR, USD or EUR." };
-  if (!Number.isInteger(terms.validDays) || terms.validDays < 1 || terms.validDays > 365) return { error: "Validity is 1–365 days." };
-  const draft = await ensureDraft(revisionId, user.id);
-  await db.customerQuote.update({ where: { id: draft.id }, data: { currency: terms.currency, validDays: terms.validDays, notes: terms.notes.trim().slice(0, 2000) || null } });
-  return done(revisionId, "Terms saved");
-}
-
-/** Freezes the quote as costed now, numbers it, and opens a new draft with the same choices for the next revision. */
-export async function issueQuote(revisionId: string): Promise<BuildResult & { quoteId?: string }> {
-  const user = await requireUser("sourcing.buy");
-  const draft = await ensureDraft(revisionId, user.id);
-  const b = await getBuild(revisionId);
-  if (!b) return { error: "BoM revision not found." };
-  if (b.quotes.some((q) => q.unpriced > 0)) return { error: "Some lines have no price yet — price or remove them before issuing." };
-  const year = new Date().getFullYear();
-  const count = await db.customerQuote.count({ where: { number: { startsWith: `CQ-${year}-` } } });
-  const number = `CQ-${year}-${String(count + 1).padStart(4, "0")}`;
-  const snapshot = {
-    quantities: b.quantities,
-    quotes: b.quotes,
-    board: { name: b.board.chosenName, technology: b.board.technology.name, facts: b.board.facts, leadDays: b.board.leadDays },
-    box: b.box.chosen ? { label: b.box.chosen.spec.label, mpn: b.box.chosen.spec.mpn, maker: b.box.chosen.maker?.name ?? null, ipRating: b.box.chosen.ipRating } : null,
-    lines: b.lines.filter((l) => !l.dnp && !l.excluded).length,
-    refQty: b.refQty,
-    lineRows: b.lines.map((l) => ({ lineNo: l.lineNo, mpn: l.mpn, manufacturer: l.manufacturer, refDes: l.refDes, qtyPerBoard: l.qtyPerBoard, required: l.required, source: l.sourceLabel, unit: l.cost.unit, perBoard: l.perBoard, pinned: l.pinned, dnp: l.dnp, excluded: l.excluded })),
-    process: b.process.steps.map((s) => ({ title: s.title, stage: s.stage, perBoard: s.perBoard, perLot: s.perLot, note: s.note })),
-    leadDays: b.leadDays,
-    rates: b.rates,
-    fx: { asOf: b.fx.asOf, source: b.fx.source, USD: b.fx.rates.USD ?? null, EUR: b.fx.rates.EUR ?? null },
-    product: b.product,
-    title: b.title,
-  };
-  await db.$transaction([
-    db.customerQuote.update({ where: { id: draft.id }, data: { status: "ISSUED", number, issuedAt: new Date(), snapshot: json(snapshot), quantities: b.quantities } }),
-    db.customerQuote.create({
-      data: {
-        revisionId,
-        board: draft.board === null ? undefined : json(draft.board),
-        lines: draft.lines === null ? undefined : json(draft.lines),
-        box: draft.box === null ? undefined : json(draft.box),
-        quantities: b.quantities,
-        rates: draft.rates === null ? undefined : json(draft.rates),
-        currency: draft.currency,
-        validDays: draft.validDays,
-        notes: draft.notes,
-        createdById: user.id,
-      },
-    }),
-    db.auditLog.create({ data: { userId: user.id, action: "quote.issue", entity: "CustomerQuote", entityId: draft.id, data: { number, quantities: b.quantities } } }),
-  ]);
-  revalidatePath(`/boms/${revisionId}`, "layout");
-  return { message: `${number} issued`, quoteId: draft.id };
+  return done(revisionId, rates ? "Rates saved for this BoM" : "Rates back to the plant defaults");
 }

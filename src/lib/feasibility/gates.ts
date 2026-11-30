@@ -236,9 +236,9 @@ export function buildChecks(f: Facts): Check[] {
     "Cost complete",
     f.cost.unitPrice === null || !f.cost.boardPriced ? "red" : f.cost.unpriced ? "red" : "green",
     f.cost.unitPrice === null || !f.cost.boardPriced ? "The bare board has no price, so there is no price per board." : f.cost.unpriced ? `${plural(f.cost.unpriced, "line")} unpriced — the price per board is short by their cost.` : f.cost.text,
-    { fix: { href: `${base}/build/quote`, label: "Quote step" } },
+    { fix: f.cost.unitPrice === null || !f.cost.boardPriced ? { href: `${base}/build/board`, label: "Bare board" } : { href: `${base}/build/parts`, label: "Components" } },
   );
-  add("cost", "margin", "Margin", f.cost.marginPct < 5 ? "amber" : "green", `${f.cost.marginPct} % margin on material and conversion${f.cost.marginPct < 5 ? " — thin for a first build" : ""}.`, { fix: { href: `${base}/build/quote`, label: "Rates" } });
+  add("cost", "margin", "Margin", f.cost.marginPct < 5 ? "amber" : "green", `${f.cost.marginPct} % margin on material and conversion${f.cost.marginPct < 5 ? " — thin for a first build" : ""}.`, { fix: { href: `${base}/feasibility#rates`, label: "Rates" } });
 
   // ── 9 Capacity & shifts
   add("capacity", "shifts", "Shifts for the lot", "green", `${f.qty.toLocaleString("en-IN")} pcs take about ${f.capacity.lotHours.toFixed(1)} h of line time: ${f.capacity.shifts.toFixed(1)} shifts, ${Math.max(1, Math.ceil(f.capacity.days))} working day${Math.ceil(f.capacity.days) > 1 ? "s" : ""} on the lines' shift pattern${f.capacity.bottleneck ? `; ${f.capacity.bottleneck} takes longest` : ""}.`, { value: `${f.qty}` });

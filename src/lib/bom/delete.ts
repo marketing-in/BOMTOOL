@@ -35,7 +35,8 @@ export function impactLines(i: RevisionImpact): string[] {
     n(i.lines, "BoM line") + " with their matches and chosen sources",
     i.hasBoard ? "The Gerbers and the board drawn from them" : null,
     i.placements ? n(i.placements, "part position") : null,
-    i.quotes ? `${n(i.quotes, "customer quote")}${i.issuedQuotes ? `, ${i.issuedQuotes} already issued to the client` : ""}` : null,
+    // The customer quotation is gone (Phase 53); a quote issued before then is still a record, so it is named.
+    i.issuedQuotes ? `${n(i.issuedQuotes, "customer quote")} issued to the client earlier` : null,
     i.reviews ? "The “Can we build it?” review and its signed gates" : null,
     i.carts ? `${n(i.carts, "cart")} made from it stay, no longer linked to this BoM` : null,
     i.otherRevisions ? null : `The BoM “${i.bomName}” itself — this is its only revision`,

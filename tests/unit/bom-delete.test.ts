@@ -28,7 +28,9 @@ describe("deleting a BoM revision", () => {
     expect(lines[0]).toMatch(/^28 BoM lines/);
     expect(lines).toContain("The Gerbers and the board drawn from them");
     expect(lines).toContain("75 part positions");
-    expect(lines.some((l) => /2 customer quotes, 1 already issued/.test(l))).toBe(true);
+    // The quotation is gone: only a quote issued earlier is named, never the working draft.
+    expect(lines).toContain("1 customer quote issued to the client earlier");
+    expect(impactLines({ ...base, issuedQuotes: 0 }).some((l) => /quote/.test(l))).toBe(false);
     expect(lines.some((l) => /1 cart made from it stay/.test(l))).toBe(true);
     // Another revision remains, so the BoM itself stays.
     expect(lines.some((l) => /only revision/.test(l))).toBe(false);

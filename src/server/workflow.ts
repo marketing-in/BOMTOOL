@@ -167,7 +167,7 @@ export const workflowFor = cache(async (revisionId: string) => {
     match: rev.status === "DRAFT" ? null : { level: match.level, hasBoard: match.hasBoard, note: matchNote(match) },
     mismatch: mm ? { level: mm.level, total: mm.total, note: mismatchNote(mm) } : null,
     review: review ? { passed: review.status === "PASSED", signed: new Set(readSignoffs(review.signoffs).map((s) => s.gate)).size, gates: GATES.length } : null,
-    draft: { board: !!draft?.board, box: !!draft?.box, issued: drafts.some((d) => d.status === "ISSUED") },
+    draft: { board: !!draft?.board, box: !!draft?.box },
   };
   // Red: the BoM and the board disagree (a footprint or a value), so the machine check should wait.
   const matchBlocked = rev.status !== "DRAFT" && match.hasBoard && match.level === "red";

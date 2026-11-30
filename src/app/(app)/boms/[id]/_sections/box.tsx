@@ -8,7 +8,6 @@ import { getBuild, type BoxOption } from "@/server/build";
 import { BOX_TYPES, boxType } from "@/knowledge/box-types";
 import { ViewerLoader } from "@/components/viewer/viewer-loader";
 import { RefreshButton } from "@/components/sourcing/refresh-button";
-import { BuildHeader } from "@/components/build/build-header";
 import { ChooseButton } from "@/components/build/choose-button";
 import { CompareBars } from "@/components/build/bars";
 import { moneyIn, qtyLabel } from "@/components/build/format";
@@ -55,8 +54,6 @@ export default async function BoxSection({ id, searchParams }: { id: string; sea
 
   return (
     <>
-      <BuildHeader b={b} current="box" currency={currency} section />
-
       <section aria-label="The product in its box">
         {b.viewer.enclosure ? (
           <ViewerLoader key={chosen?.key ?? "none"} data={b.viewer} initialMode="box" compact />

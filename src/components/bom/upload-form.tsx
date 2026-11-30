@@ -272,7 +272,7 @@ export function UploadForm({ customers, templates = {}, projects, defaults, prev
   const flow = [
     { icon: FileSpreadsheet, title: "1 · Upload", text: "The BoM and the Gerbers, together", done: hasBom && hasBoard, part: hasBom || hasBoard },
     { icon: ScanSearch, title: "2 · Footprints", text: "Every designator: BoM package against the board's pads", done: false, part: false },
-    { icon: Factory, title: "3 · Machines", text: "Each process step on our lines, then the quote", done: false, part: false },
+    { icon: Factory, title: "3 · Machines", text: "Each process step on our lines, then the estimate", done: false, part: false },
   ];
 
   return (
@@ -547,7 +547,7 @@ export function UploadForm({ customers, templates = {}, projects, defaults, prev
             : pending && certain
               ? "Matching parts…"
               : fromBoard
-                ? "Create the BoM and quote it"
+                ? "Create the BoM and estimate it"
                 : gerbersOnly
                   ? "Read the board and check the process"
                   : certain

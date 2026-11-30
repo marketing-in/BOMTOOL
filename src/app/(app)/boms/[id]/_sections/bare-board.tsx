@@ -8,7 +8,6 @@ import { getBuild, type FabOption } from "@/server/build";
 import { finishInfo, laminateFor } from "@/lib/costing/pcb";
 import { pcbTechnology } from "@/knowledge/pcb-technologies";
 import { ViewerLoader } from "@/components/viewer/viewer-loader";
-import { BuildHeader } from "@/components/build/build-header";
 import { ChooseButton, FabQuoteForm } from "@/components/build/choose-button";
 import { CompareBars } from "@/components/build/bars";
 import { moneyIn, qtyLabel } from "@/components/build/format";
@@ -37,8 +36,6 @@ export default async function BareBoardSection({ id }: { id: string }) {
 
   return (
     <>
-      <BuildHeader b={b} current="board" currency={currency} section />
-
       <section aria-label="The bare board in 3D">
         <ViewerLoader data={b.viewer} initialMode="bare" compact />
       </section>

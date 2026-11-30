@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { Loader2, Send } from "lucide-react";
+import { useTransition } from "react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { issueQuote, saveQuantities, saveQuoteTerms, saveRates } from "@/app/(app)/boms/[id]/build/actions";
+import { saveQuantities, saveRates } from "@/app/(app)/boms/[id]/build/actions";
 import { RATE_FIELDS, type Rates } from "@/data/costing";
 
 const field = "num h-9 w-full rounded-md border bg-card px-2.5 text-sm outline-none transition-[box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring";
@@ -28,7 +27,7 @@ export function QuantitiesForm({ revisionId, quantities, disabled }: { revisionI
       }}
     >
       <label className="min-w-56 flex-1 text-xs text-muted-foreground">
-        <span title="Up to four">Quantities</span>
+        <span title="Up to four">Build quantities</span>
         <input name="q" defaultValue={quantities.join(", ")} disabled={disabled} className={field} placeholder="100, 500, 1k" />
       </label>
       <button type="submit" disabled={pending || disabled} className={outline}>
@@ -39,42 +38,7 @@ export function QuantitiesForm({ revisionId, quantities, disabled }: { revisionI
   );
 }
 
-export function TermsForm({ revisionId, terms, disabled }: { revisionId: string; terms: { currency: string; validDays: number; notes: string }; disabled?: boolean }) {
-  const [pending, start] = useTransition();
-  return (
-    <form
-      className="grid gap-2 sm:grid-cols-[8rem_8rem_1fr_auto] sm:items-end"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const f = new FormData(e.currentTarget);
-        start(async () => report(await saveQuoteTerms(revisionId, { currency: String(f.get("currency")), validDays: Number(f.get("validDays")), notes: String(f.get("notes") ?? "") })));
-      }}
-    >
-      <label className="text-xs text-muted-foreground">
-        Client currency
-        <select name="currency" defaultValue={terms.currency} disabled={disabled} className={field}>
-          <option>INR</option>
-          <option>USD</option>
-          <option>EUR</option>
-        </select>
-      </label>
-      <label className="text-xs text-muted-foreground">
-        Valid for, days
-        <input name="validDays" type="number" min={1} max={365} defaultValue={terms.validDays} disabled={disabled} className={field} />
-      </label>
-      <label className="text-xs text-muted-foreground">
-        Notes to the client
-        <input name="notes" defaultValue={terms.notes} disabled={disabled} className={`${field} font-sans`} placeholder="e.g. Prices ex-works Chennai; payment 30 days" />
-      </label>
-      <button type="submit" disabled={pending || disabled} className={outline}>
-        {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-        Save terms
-      </button>
-    </form>
-  );
-}
-
-/** The plant rates for this quote: every number the conversion cost and margin use. */
+/** The plant rates for this BoM: every number the conversion cost and margin use. */
 export function RatesForm({ revisionId, rates, disabled }: { revisionId: string; rates: Rates; disabled?: boolean }) {
   const [pending, start] = useTransition();
   return (
@@ -123,35 +87,5 @@ export function RatesForm({ revisionId, rates, disabled }: { revisionId: string;
         </button>
       </div>
     </form>
-  );
-}
-
-/** Issue: freeze the numbers, give it a CQ number and open the printable client quote. */
-export function IssueButton({ revisionId, blocked }: { revisionId: string; blocked: string | null }) {
-  const [pending, start] = useTransition();
-  const [armed, setArmed] = useState(false);
-  const router = useRouter();
-  return (
-    <span className="inline-flex flex-col items-end gap-1">
-      <button
-        type="button"
-        disabled={pending || !!blocked}
-        title={blocked ?? undefined}
-        onClick={() => {
-          if (!armed) return setArmed(true);
-          start(async () => {
-            const res = await issueQuote(revisionId);
-            report(res);
-            setArmed(false);
-            if (res?.quoteId) router.push(`/boms/${revisionId}/build/print?q=${res.quoteId}`);
-          });
-        }}
-        className={primary}
-      >
-        {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />}
-        {armed ? "Confirm — issue to the client" : "Issue quote"}
-      </button>
-      {blocked ? <span className="text-xs text-risk-amber">{blocked}</span> : armed ? <span className="text-xs text-muted-foreground">Freezes these prices under a quote number.</span> : null}
-    </span>
   );
 }

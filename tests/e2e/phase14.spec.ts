@@ -28,13 +28,13 @@ test("Gerbers without a BoM: components read off the board, a BoM from them, a p
   await expect(found.getByRole("row", { name: /^0603 Two-pad part/ }).getByRole("cell").nth(2)).toHaveText("44");
   await expect(found.getByRole("row", { name: /^SOIC-8, 1\.27 mm Integrated circuit/ })).toBeVisible();
 
-  // 2 · Quote this board: the components become the BoM, no file needed.
-  await page.getByRole("link", { name: "Quote this board →" }).click();
+  // 2 · Estimate this board: the components become the BoM, no file needed.
+  await page.getByRole("link", { name: "Estimate this board →" }).click();
   await expect(page.getByRole("radio", { name: /^Use the 76 components found on the board/ })).toBeChecked();
   await page.getByLabel("Assembly / BoM name").fill("Main board");
   // A fresh revision each run, so the spec also passes on a database it has run on before.
   await page.getByLabel("Revision").fill(`E2E-${Date.now().toString(36).slice(-5)}`);
-  await page.getByRole("button", { name: "Create the BoM and quote it" }).click();
+  await page.getByRole("button", { name: "Create the BoM and estimate it" }).click();
   // A new BoM opens on step 3, footprint & mismatch: made from the board, every footprint agrees.
   await expect(page).toHaveURL(/\/match$/, { timeout: 180_000 });
   await expect(page.getByRole("heading", { name: "BoM and board match" })).toBeVisible();

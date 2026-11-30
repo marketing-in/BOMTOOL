@@ -26,7 +26,6 @@ import { PriceHistoryChartLoader } from "@/components/data/price-history-chart-l
 import type { PriceSeries } from "@/components/data/price-history-chart";
 import { RefreshButton } from "@/components/sourcing/refresh-button";
 import { ViewerLoader } from "@/components/viewer/viewer-loader";
-import { BuildHeader } from "@/components/build/build-header";
 import { ChooseButton, UseAlternateButton } from "@/components/build/choose-button";
 import { SourcingChoice } from "@/components/build/sourcing-choice";
 import { OrderBy } from "@/components/build/order-by";
@@ -103,8 +102,6 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
 
   return (
     <>
-      <BuildHeader b={b} current="parts" currency={currency} section />
-
       <SourcingChoice sourcing={b.sourcing} revisionId={b.revisionId} unit={m.unit} canEdit={edit} />
 
       <div className="grid gap-6 xl:grid-cols-[400px_minmax(0,1fr)]">
