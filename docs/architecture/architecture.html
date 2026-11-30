@@ -71,16 +71,16 @@
     <div class="cols c4" style="gap:6mm; margin-bottom:8mm;">
       <div class="num">66<small>screens</small></div>
       <div class="num">49<small>data tables</small></div>
-      <div class="num">50<small>build phases</small></div>
+      <div class="num">51<small>build phases</small></div>
       <div class="num">5<small>distributor links</small></div>
     </div>
     <div style="font-size:8pt; color:var(--faint);">In-house platform · 4 assembly lines · PCB → PCBA → box-build</div>
   </div>
   <div style="flex:1; background: var(--green); position:relative; overflow:hidden;">
     <div style="position:absolute; inset: 44mm 0 46mm 12mm; border-radius: 4mm 0 0 4mm; overflow:hidden; background:#eef0ea; box-shadow: 0 6mm 16mm rgba(0,0,0,.25);">
-      <img src="board-3d.png" alt="The 3D view of an assembled demo board" style="position:absolute; width: 285mm; left:-60mm; top:-64mm;">
+      <img src="board-3d.png" alt="The 3D view of an assembled demo board" style="position:absolute; width: 150mm; left:-9mm; top:-4mm;">
     </div>
-    <div style="position:absolute; left:12mm; bottom:36mm; color:#cfe5da; font-size:8pt;">The 3D board view, drawn from a demo board's Gerbers and BoM</div>
+    <div style="position:absolute; left:12mm; bottom:36mm; color:#cfe5da; font-size:8pt;">The 3D board view of a demo board: its own Gerber artwork, parts drawn with KiCad's package models</div>
   </div>
 </section>
 
@@ -141,7 +141,7 @@
       <div class="t" style="color:var(--green)">Screens<small>Next.js 15 App Router · React 19 · Tailwind · shadcn/ui</small></div>
       <div class="tiles">
         <span class="tile">66 pages in three areas<small>Engineering · Supply · Factory</small></span>
-        <span class="tile">3D board, box and line views<small>three.js · react-three-fiber</small></span>
+        <span class="tile">3D board, box and line views<small>three.js · react-three-fiber · KiCad package models</small></span>
         <span class="tile">Large BoM grids<small>TanStack Table</small></span>
         <span class="tile">Charts<small>Recharts</small></span>
         <span class="tile">BoM and Gerber upload<small>SheetJS · Papaparse · zip · rar</small></span>
@@ -557,7 +557,7 @@
 <!-- 12 · History -->
 <section class="page">
   <div class="eyebrow">11 · History and state</div>
-  <h1>Fifty phases, the last two today</h1>
+  <h1>51 phases, the last three today</h1>
   <p class="lede">Each phase has a written plan in <span class="mono">docs/plans</span>. The first 48 grouped by theme, with their phase numbers.</p>
   <div class="cols c4" style="gap:3mm; margin-bottom:4mm;">
     <div class="card"><h3>Foundation</h3><p>Setup, BoM upload and matching, live distributor links, landed cost, cart to PO.</p><p class="mono" style="margin-top:1.5mm;">0 · 1 · 2 · 6</p></div>
@@ -571,13 +571,14 @@
   </div>
   <div class="cols c2 grow" style="align-content:start;">
     <div class="card" style="border-top:1.2mm solid var(--green);">
-      <h3>Phases 49 and 50 · today</h3>
+      <h3>Phases 49 to 51 · today</h3>
       <ul>
         <li>A placement file is no longer shifted onto a board it does not belong to; the mismatch is reported instead.</li>
         <li>One-pin parts and wide two-pad parts placed on pin 1 are centred on their lands.</li>
         <li>Every saved board is re-placed by the new aligner the first time any of its pages is opened.</li>
         <li>The layer-by-layer view and both placement steps read a large board's drawings whole and once, the same safe way the pages already do.</li>
         <li>KiCad's official footprint library, release 10.0.8, is knowledge now: 14,800 footprints with their real body, pin count, pitch and land pattern.</li>
+        <li>Parts in the 3D view are drawn with KiCad's real package models, fetched one at a time on first use and kept in the cache.</li>
       </ul>
     </div>
     <div class="card" style="border-top:1.2mm solid var(--amber);">

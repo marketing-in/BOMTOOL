@@ -1,3 +1,4 @@
+import type { KicadLook } from "@/lib/board/kicad-look";
 import type { Lifecycle, ReachStatus, RohsStatus } from "@prisma/client";
 import type { BodySpec } from "@/lib/board/bodies";
 import type { Scores } from "@/lib/bom/scores";
@@ -18,6 +19,8 @@ export type ViewerPart = {
   rotation: number;
   side: "TOP" | "BOTTOM";
   body: BodySpec;
+  /** The KiCad 3D model it is drawn with, when one fits (src/lib/board/kicad-look.ts); else the body is drawn. */
+  model3d?: KicadLook | null;
   lineId: string | null;
   lineNo: number | null;
   partId: string | null;

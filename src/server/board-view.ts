@@ -25,6 +25,7 @@ import type { BoardArtwork } from "@/server/board";
 import type { ViewerData, ViewerPart, ViewerRouteStep } from "@/components/viewer/types";
 import { slimArtwork } from "@/server/board-art";
 import { alignedOnce } from "@/server/workflow";
+import { kicadLook } from "@/lib/board/kicad-look";
 
 type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
 
@@ -158,13 +159,16 @@ export async function viewerDataWithAnalysis(
     const onPads = copper?.label ? (/through-hole|^DIP-/.test(copper.label) ? "THT" : "SMD") : null;
     routeInfo.set(ref, { mount: p?.mountType ?? mountFromFootprint(footprint) ?? onPads, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
     const scores = line?.scores ?? null;
+    const body = bodyOf(ref, pkg, line, footprint, copper);
     return {
       refDes: ref,
       x,
       y,
       rotation: squareUp(rotation),
       side,
-      body: bodyOf(ref, pkg, line, footprint, copper),
+      body,
+      // The real model of its package, when KiCad's library has one that fits (drawn in place of the body).
+      model3d: kicadLook({ footprint, pkg: pkg?.name ?? line?.rawPackage ?? null, copper: copper?.label ?? null, body, category: p?.category.slug ?? null, refDes: ref }),
       lineId: line?.id ?? null,
       lineNo: line?.lineNo ?? null,
       partId: p?.id ?? null,

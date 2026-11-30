@@ -6,6 +6,7 @@ import type { StudioBoard, StudioImage } from "@/vendor/circuitflow/studio/entry
 import { boardArtwork, type Artwork } from "@/lib/board/artwork";
 import { compositeTexture, gerberFace, layerTexture, specFace, withArt, type Face } from "./textures";
 import { toCircuitflowBoard } from "./to-circuitflow";
+import { useKicadModels } from "./kicad-models";
 import type { ViewerData } from "./types";
 
 /** Code 39 carries A-Z, 0-9 and - . space: the board's ID for its barcode sticker. */
@@ -62,9 +63,20 @@ const STUDIO_LAYER: Record<string, string> = { copper: "copper", soldermask: "ma
  * pads, leads and solder — and on Gerber boards the customer's own artwork on the faces and in the layer split.
  */
 export function useStudioBoard(data: ViewerData, tex: ReturnType<typeof useBoardTextures>) {
+  // The real models of the packages (KiCad's library), loaded beside the board's pictures.
+  const models = useKicadModels(data);
   return useMemo(() => {
-    if (!tex) return null;
-    const { board, parts } = toCircuitflowBoard(data, { dnp: true });
+    if (!tex || !models) return null;
+    const made = toCircuitflowBoard(data, { dnp: true });
+    const board = made.board;
+    const clamp = (v: number) => Math.max(0.7, Math.min(1.45, v));
+    const parts = made.parts.map((p) => {
+      const m = p.kicad ? models.get(p.kicad.key) : null;
+      if (!m || !p.kicad) return p;
+      // Its own footprint's model at its own size; a family's model fitted to this part's body.
+      const [sx, sz] = p.kicad.exact ? [1, 1] : [clamp(p.w / Math.max(0.1, m.body[0])), clamp(p.d / Math.max(0.1, m.body[1]))];
+      return { ...p, mesh3d: { key: p.kicad.key, ...m, sx, sz } };
+    });
     const gerber = data.board.source === "gerber" && !tex.art;
     const top = gerber ? canvasOf(tex.top.map) : null;
     const studio: StudioBoard = {
@@ -83,6 +95,6 @@ export function useStudioBoard(data: ViewerData, tex: ReturnType<typeof useBoard
         : null,
     };
     return { board: studio, parts };
-  }, [data, tex]);
+  }, [data, tex, models]);
 }
 

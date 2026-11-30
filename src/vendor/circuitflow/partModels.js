@@ -58,7 +58,28 @@ function roundRect(THREE,a,b,r){const sh=new THREE.Shape(),x=a/2,y=b/2;sh.moveTo
 const CAPPED={bevelEnabled:true,bevelThickness:0,bevelSize:0,bevelSegments:1,curveSegments:6};
 function prism(THREE,shape,h,y=0){const g=new THREE.ExtrudeGeometry(shape,{depth:h,...CAPPED});g.rotateX(Math.PI/2);g.translate(0,y+h/2,0);return g}
 
+// A part with its real 3D model loaded (p.mesh3d: KiCad's own, see the app's kicad-models.ts) is that model: one
+// geometry in millimetres with a group per material, its origin on the board's face at the middle of the land.
+// The model is shared between the parts that use it; each part has its own materials, so a tint is its own.
+function meshBody(THREE,p,s){
+ const m=p.mesh3d,sx=m.sx||1,sz=m.sz||1,h=Math.max(.02,m.max[1]*s);
+ const bw=Math.max(.02,(m.max[0]-m.min[0])*sx*s),bd=Math.max(.02,(m.max[2]-m.min[2])*sz*s);
+ // An unseen box to point at and to outline; the model hangs inside it.
+ const box=new THREE.BoxGeometry(bw,h,bd);box.translate((m.max[0]+m.min[0])/2*sx*s,0,(m.max[2]+m.min[2])/2*sz*s);
+ const root=new THREE.Mesh(box,new THREE.MeshBasicMaterial({visible:false}));
+ const mats=m.mats.map(x=>new THREE.MeshStandardMaterial({color:x.color,metalness:x.metal?.85:.06,roughness:x.metal?.3:.62,transparent:x.opacity<1,opacity:x.opacity}));
+ const body=new THREE.Mesh(m.geometry,mats);body.scale.set(s*sx,s,s*sz);body.position.y=-h/2;body.castShadow=true;body.userData.shared=true;root.add(body);
+ // An IC or a module is laser-marked: its part number and designator on the top face, in the body's own colour.
+ if((p.type==='chip'||p.type==='module')&&m.body&&Math.min(m.body[0],m.body[1])*s>.12){
+  const dark=m.mats.filter(x=>!x.metal).sort((a,b)=>parseInt(a.color.slice(1),16)-parseInt(b.color.slice(1),16))[0];
+  const lw=m.body[0]*sx*s*.84,ld=m.body[1]*sz*s*.84,tex=markingTexture(THREE,[String(p.mpn||p.value||'').slice(0,16),String(p.ref)].filter(Boolean),lw/ld,dark?dark.color:'#1b1d20');
+  if(tex){const plate=new THREE.Mesh(new THREE.PlaneGeometry(lw,ld),new THREE.MeshStandardMaterial({map:tex,roughness:.7,metalness:.05,polygonOffset:true,polygonOffsetFactor:-2}));plate.rotation.x=-Math.PI/2;plate.position.set((m.max[0]+m.min[0])/2*sx*s,h/2+.0015,(m.max[2]+m.min[2])/2*sz*s);root.add(plate)}
+ }
+ return {mesh:root,h,kind:'mesh',visualTop:h/2};
+}
+
 export function buildBody(THREE,p,s,{mat,partPads}){
+ if(p.mesh3d)return meshBody(THREE,p,s);
  const kind=modelKind(p),w=Math.max(.1,p.w*s),d=Math.max(.1,p.d*s);let h=Math.max(.04,p.h*s);
  const add=(parent,geo,material,x=0,y=0,z=0)=>{const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m};
  const black=mat(0x1b1d20,.1,.72),metal=mat(0xc9cdd1,.85,.3),gold=mat(0xd2b25a,.8,.3);

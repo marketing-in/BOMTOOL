@@ -157,7 +157,8 @@ export function toCircuitflowBoard(data: ViewerData, { dnp = false }: { dnp?: bo
         : round
           ? { shape: "cyl" }
           : {};
-      return { ...part, ...named, pads: padsOf(p), ...(p.dnp ? { dnp: true } : {}) };
+      // Its KiCad model, when one fits: the studio draws it once it has loaded (board-textures.ts).
+      return { ...part, ...named, pads: padsOf(p), ...(p.dnp ? { dnp: true } : {}), ...(p.model3d ? { kicad: p.model3d } : {}) };
     });
   const board = {
     id: `${data.revisionId ?? "quick"}:${data.title}:${data.board.width}x${data.board.height}`,

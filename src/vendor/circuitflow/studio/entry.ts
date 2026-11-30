@@ -13,7 +13,22 @@ import BoardImpl from "./Board.jsx";
  * body colour; `device` on a heatsink draws a TO-220 bolted to it; `channel` draws the heatsink as a web between
  * fins, for power parts that stand inside its depth.
  */
-export type StudioPart = CircuitflowPart & { dnp?: boolean; model?: string; pins?: number; pitch?: number; color?: string; device?: boolean; channel?: boolean };
+export type StudioPart = CircuitflowPart & {
+  dnp?: boolean;
+  model?: string;
+  pins?: number;
+  pitch?: number;
+  color?: string;
+  device?: boolean;
+  channel?: boolean;
+  /** The KiCad footprint whose 3D model the part asks for (the app's choice), and whether it is the part's own. */
+  kicad?: { key: string; exact: boolean; body: [number, number]; alts?: { key: string; body: [number, number] }[] };
+  /**
+   * That model, loaded: one geometry in millimetres (x along the body, y up from the board's face, z across) with a
+   * group per material. Drawn in place of the package model; `sx` / `sz` fit it to the part's body.
+   */
+  mesh3d?: { key: string; geometry: unknown; mats: { color: string; metal: boolean; opacity: number }[]; min: [number, number, number]; max: [number, number, number]; body: [number, number]; sx: number; sz: number };
+};
 
 /** A picture the studio lays on the board: a URL, or a canvas the app already drew. */
 export type StudioImage = string | HTMLCanvasElement;

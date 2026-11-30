@@ -112,7 +112,8 @@ function buildBoard(group,board,parts,s,invalidate,opts={}){
    group.add(hit);clickable.push(hit);continue;
   }
   const body=buildBody(THREE,p,s,{mat,partPads});const mesh=body.mesh,h=body.h;
-  const lift=p.pads?.02:.06;
+  // A real model sits on the board as it was drawn to; a package model stands a little above its drawn leads.
+  const lift=body.kind==='mesh'?.003:p.pads?.02:.06;
   mesh.position.set(p.x*s,sign*(THICK/2+lift+h/2),p.y*s);mesh.rotation.y=p.rot*Math.PI/180;
   if(p.side==='bottom')mesh.rotation.x=Math.PI;
   mesh.userData={part:p,kind:body.kind,h,lift,layer};
@@ -138,7 +139,8 @@ function buildBoard(group,board,parts,s,invalidate,opts={}){
  const metal={lead:mat(0xc7cbcf,.85,.3),cap:mat(0xd4d6d8,.8,.35),pin:mat(0xbfc4c8,.85,.28),solder:mat(0xb7bcc1,.9,.22)};
  if(fly)out.flyers={};
  for(const p of parts){
-  if(pieces>LIMITS.pads*2)break;if(p.dnp||empty(p))continue;
+  // A real model brings its own leads, caps and pins.
+  if(pieces>LIMITS.pads*2)break;if(p.dnp||empty(p)||p.mesh3d)continue;
   const d=partDetail(p),a=p.rot*Math.PI/180,sign=p.side==='bottom'?-1:1,lift=p.pads?.02:.06,h=Math.max(.04,p.h*s);
   const surf=sign*(THICK/2),bodyBottom=sign*(THICK/2+lift);
   // Flying in: leads, caps, pins and solder also in the part's own frame, in a group of its own, so the pads are bare
@@ -216,7 +218,7 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
  const flyOn=!!intro,markKey=useMemo(()=>marks?JSON.stringify(marks):'',[marks]);
  const clock=useRef({key:null,t0:null,done:false});
  // The 3D scene is rebuilt only when geometry changes; selection, tint and focus restyle the meshes in place.
- const geomKey=useMemo(()=>board.id+'|'+parts.map(p=>[p.ref,p.x,p.y,p.rot,p.w,p.d,p.h,p.side,p.type,p.package,p.mpn,p.value,p.leads,p.dnp?1:0,(p.pads||[]).length,p.model,p.pins,p.pitch,p.color,p.device?1:0,p.channel?1:0].join(',')).join(';'),[board.id,parts]);
+ const geomKey=useMemo(()=>board.id+'|'+parts.map(p=>[p.ref,p.x,p.y,p.rot,p.w,p.d,p.h,p.side,p.type,p.package,p.mpn,p.value,p.leads,p.dnp?1:0,(p.pads||[]).length,p.model,p.pins,p.pitch,p.color,p.device?1:0,p.channel?1:0,p.mesh3d?p.mesh3d.key+p.mesh3d.sx+p.mesh3d.sz:''].join(',')).join(';'),[board.id,parts]);
  const [ownFull,setOwnFull]=useState(false);const full=fullProp??ownFull;
  useEffect(()=>{const fn=()=>setOwnFull(document.fullscreenElement===wrap.current);document.addEventListener('fullscreenchange',fn);return()=>document.removeEventListener('fullscreenchange',fn)},[]);
  const toggleFull=()=>{if(onToggleFull)return onToggleFull();if(document.fullscreenElement)document.exitFullscreen?.();else wrap.current?.requestFullscreen?.().catch(()=>{})};

@@ -23,12 +23,26 @@ export type KicadFootprint = {
   /** The body as drawn on the fabrication layer, longer side first, mm. */
   body: [number, number];
   exposedPad: boolean;
+  /** The middle of the land pattern from the footprint's own origin (a header's origin is its pin 1), y down, mm. */
+  landCentre: [number, number];
+  /** The body's longer side lies along the footprint's x (false: along its y, as a SOIC's does). */
+  longAlongX: boolean;
+  /** Its 3D model in kicad-packages3D — the folder (without ".3dshapes") and the file's name — or null when none. */
+  model: { folder: string; name: string } | null;
 };
 
-type Table = { version: string; source: string; licence: string; libraries: string[]; footprints: Record<string, [number, number, number, number, number, number, number, number, number]> };
+type Row = [number, number, number, number, number, number, number, number, number, number, number, number, string];
+/** `footprints` is keyed by the library's own spelling; `upper` finds that spelling from a name in any case. */
+type Table = { version: string; source: string; licence: string; libraries: string[]; footprints: Record<string, Row>; upper: Map<string, string> };
 
 let table: Table | null = null;
-const load = () => (table ??= JSON.parse(KICAD_FOOTPRINTS_JSON) as Table);
+function load(): Table {
+  if (!table) {
+    const t = JSON.parse(KICAD_FOOTPRINTS_JSON) as Omit<Table, "upper">;
+    table = { ...t, upper: new Map(Object.keys(t.footprints).map((k) => [k.toUpperCase(), k])) };
+  }
+  return table;
+}
 
 /** The release of the library the table was made from, and how much it holds. */
 export const kicadLibrary = () => {
@@ -77,8 +91,29 @@ export function kicadFootprint(name: string | null | undefined, chip: "R" | "C" 
   const raw = (name ?? "").trim();
   if (raw.length < 3) return null;
   const t = load();
-  const key = candidates(raw, chip).find((k) => t.footprints[k]);
-  if (!key) return null;
-  const [lib, tht, pins, landL, landW, pitch, bodyL, bodyW, ep] = t.footprints[key];
-  return { name: key, library: t.libraries[lib], throughHole: tht === 1, pins, land: [landL, landW], pitch, body: [bodyL, bodyW], exposedPad: ep === 1 };
+  const key = candidates(raw, chip).find((k) => t.upper.has(k));
+  return key ? entry(t, t.upper.get(key)!) : null;
+}
+
+function entry(t: Table, key: string): KicadFootprint {
+  const [lib, tht, pins, landL, landW, pitch, bodyL, bodyW, ep, cx, cy, alongX, model] = t.footprints[key];
+  // The model: the footprint's own name in its library's folder unless the row names another.
+  const at = model === "-" ? null : model ? { folder: model.slice(0, model.indexOf("/")), name: model.slice(model.indexOf("/") + 1) } : { folder: t.libraries[lib], name: key };
+  return { name: key.toUpperCase(), library: t.libraries[lib], throughHole: tht === 1, pins, land: [landL, landW], pitch, body: [bodyL, bodyW], exposedPad: ep === 1, landCentre: [cx, cy], longAlongX: alongX === 1, model: at };
+}
+
+/**
+ * The footprints whose name starts one of these ways (upper case: "SOIC-8_", "QFN-32-"), for choosing the nearest
+ * in size. Kept per prefix list: a board asks for the same families again and again.
+ */
+const families = new Map<string, KicadFootprint[]>();
+export function kicadFamily(prefixes: string[]): KicadFootprint[] {
+  const id = prefixes.join("|");
+  let hit = families.get(id);
+  if (!hit) {
+    const t = load();
+    hit = [...t.upper].filter(([k]) => prefixes.some((p) => k.startsWith(p))).map(([, k]) => entry(t, k));
+    families.set(id, hit);
+  }
+  return hit;
 }
