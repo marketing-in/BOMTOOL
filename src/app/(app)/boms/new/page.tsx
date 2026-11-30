@@ -13,6 +13,9 @@ function templateSignatures(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.map((t) => (t && typeof t === "object" && typeof (t as { signature?: unknown }).signature === "string" ? (t as { signature: string }).signature : "")).filter(Boolean) : [];
 }
 
+/** The upload starts the distributor look-up, which runs on after the page is sent: give it the time. */
+export const maxDuration = 300;
+
 export default async function NewBomPage({ searchParams }: { searchParams: Promise<{ bom?: string; board?: string }> }) {
   const user = await requireUser();
   const { bom: bomId, board: previewId } = await searchParams;

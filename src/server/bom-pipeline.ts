@@ -259,7 +259,17 @@ function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclud
   const remainingAtStart = required;
   const unitFor = (s: Src, qty: number) =>
     s.breaks ? (() => { const n = priceAtQty(s.breaks!, Math.max(qty, s.moq)); return n === null ? null : convert(n, s.currency, currency); })() : s.unit;
-  sources.sort((a, b) => a.tier - b.tier || (a.tier <= 2 ? (a.dateCode ?? "").localeCompare(b.dateCode ?? "") : (unitFor(a, remainingAtStart) ?? Infinity) - (unitFor(b, remainingAtStart) ?? Infinity)));
+  // What covering a need from one source costs per part needed, its minimum order and pack size bought in full:
+  // a reel of 3,000 at the lowest unit price is the dearest way to buy 200.
+  const outlayFor = (s: Src, need: number): number | null => {
+    const qty = Math.max(1, Math.min(need, s.available));
+    if (s.tier < 3) return unitFor(s, qty);
+    const orderQty = Math.min(s.available, purchaseQty(qty, s.moq, s.spq));
+    const native = s.breaks ? priceAtQty(s.breaks, Math.max(orderQty, s.moq)) : s.nativeUnit;
+    const u = landed(native, s.currency, orderQty, s.country, s.freightPct) ?? unitFor(s, orderQty);
+    return u === null ? null : (u * Math.max(orderQty, qty)) / qty;
+  };
+  sources.sort((a, b) => a.tier - b.tier || (a.tier <= 2 ? (a.dateCode ?? "").localeCompare(b.dateCode ?? "") : (outlayFor(a, remainingAtStart) ?? Infinity) - (outlayFor(b, remainingAtStart) ?? Infinity)));
   // Each source on its own, as if it were asked for the whole need — what a sourcing strategy orders the line by.
   // A seller holding the whole need ships from stock: no wait. One holding less waits for the factory.
   const priced = sources.map((s): Candidate => {
@@ -268,11 +278,11 @@ function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclud
     const orderQty = external ? Math.min(s.available, purchaseQty(qty, s.moq, s.spq)) : 0;
     const native = s.breaks ? priceAtQty(s.breaks, Math.max(orderQty || qty, s.moq)) : s.nativeUnit;
     const unit = external ? (landed(native, s.currency, orderQty || qty, s.country, s.freightPct) ?? unitFor(s, orderQty || qty)) : unitFor(s, qty);
-    return { tier: s.tier, kind: s.kind, source: s.tier === 1 ? "Our stores" : s.source, available: s.available, unit, leadWeeks: s.offerId && s.available >= required ? 0 : s.leadWeeks, coc: s.coc, condition: s.condition, offerId: s.offerId, excessListingId: s.excessListingId };
+    return { tier: s.tier, kind: s.kind, source: s.tier === 1 ? "Our stores" : s.source, available: s.available, unit, outlay: outlayFor(s, required), leadWeeks: s.offerId && s.available >= required ? 0 : s.leadWeeks, coc: s.coc, condition: s.condition, offerId: s.offerId, excessListingId: s.excessListingId };
   });
   // Consigned stock is the customer's and costs us nothing; our own stock with no book cost is worth what the market asks.
   const marketUnit = Math.min(...priced.filter((c) => c.tier >= 4 && c.unit !== null).map((c) => c.unit!));
-  const candidates = priced.map((c) => (c.unit !== null ? c : c.tier === 2 ? { ...c, unit: 0 } : c.tier === 1 && Number.isFinite(marketUnit) ? { ...c, unit: marketUnit } : c));
+  const candidates = priced.map((c) => (c.unit !== null ? c : c.tier === 2 ? { ...c, unit: 0, outlay: 0 } : c.tier === 1 && Number.isFinite(marketUnit) ? { ...c, unit: marketUnit, outlay: marketUnit } : c));
   if (ctx.strategy) {
     // The quote sources this BoM by lowest price, shortest lead or lowest risk instead of the plant's order.
     const by = compareSources(ctx.strategy);

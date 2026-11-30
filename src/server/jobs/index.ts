@@ -2,7 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { refreshParts, type RefreshStats } from "@/server/sourcing/refresh";
 import { refreshFx } from "@/server/fx";
-import { lookUpRevision } from "@/server/sourcing/lookup";
+import { lookUpRevision, lookupPending, type LookupStats } from "@/server/sourcing/lookup";
+import { after } from "next/server";
 
 /** bom.lookup: a BoM's part numbers not in the catalogue, looked up at the distributors (Phase 47). */
 export type JobKind = "refresh.hot" | "refresh.full" | "refresh.parts" | "fx.refresh" | "bom.lookup";
@@ -26,11 +27,23 @@ async function allPartIds() {
   return (await db.part.findMany({ select: { id: true }, orderBy: { mpn: "asc" } })).map((p) => p.id);
 }
 
+/** A running look-up that has written no progress for this long is taken as cut off. */
+const LOOKUP_SILENT_MS = 3 * 60_000;
+
 async function alreadyRunning(kind: JobKind, data: JobData = {}) {
   if (kind === "refresh.parts") return null;
   const since = new Date(Date.now() - 2 * 3600_000);
   // One look-up per BoM at a time; two BoMs may be looked up side by side.
-  if (kind === "bom.lookup") return db.jobRun.findFirst({ where: { kind, status: "RUNNING", startedAt: { gt: since }, stats: { path: ["revisionId"], equals: data.revisionId ?? "" } } });
+  if (kind === "bom.lookup") {
+    const run = await db.jobRun.findFirst({ where: { kind, status: "RUNNING", startedAt: { gt: since }, stats: { path: ["revisionId"], equals: data.revisionId ?? "" } } });
+    if (!run) return null;
+    // A look-up writes its progress after every line. One silent for minutes was cut off (the server restarted, a
+    // serverless function was stopped): it is closed, and the next one carries on with the lines still waiting.
+    const at = Date.parse(String((run.stats as { at?: string } | null)?.at ?? "")) || run.startedAt.getTime();
+    if (Date.now() - at < LOOKUP_SILENT_MS) return run;
+    await db.jobRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: "Cut off before it finished; the lines still waiting are looked up by the next run." } });
+    return null;
+  }
   return db.jobRun.findFirst({ where: { kind, status: "RUNNING", startedAt: { gt: since } } });
 }
 
@@ -88,7 +101,14 @@ export async function startJob(kind: JobKind, trigger: JobTrigger, data: JobData
   const running = await alreadyRunning(kind, data);
   if (running) return running.id;
   const run = await createRun(kind, trigger, data);
-  void runJob(kind, trigger, data, run.id).catch((e) => console.error(`[jobs] ${kind} failed`, e));
+  const work = runJob(kind, trigger, data, run.id).catch((e) => console.error(`[jobs] ${kind} failed`, e));
+  // On a serverless host the function is frozen the moment its answer is sent, and a run left to itself stops there.
+  // Inside a request the run is handed to the platform to wait for; outside one (a script, the scheduler) it just runs.
+  try {
+    after(() => work);
+  } catch {
+    void work;
+  }
   return run.id;
 }
 
@@ -108,3 +128,22 @@ export async function lookUpAfterMatch(revisionId: string, userId?: string | nul
   }
 }
 
+/**
+ * Looks a BoM's part numbers up at the distributors when that is still owed: lines wait, a distributor is connected,
+ * and the last look-up was none, only the simulated market's (made before the keys were set), cut off, or had calls
+ * fail. A finished live look-up is not repeated here — what no distributor lists stays for a person to decide.
+ * Cheap when there is nothing to do, so every page of a BoM may ask.
+ */
+export async function ensureLookedUp(revisionId: string, userId?: string | null): Promise<void> {
+  if (process.env.NODE_ENV === "test" || process.env.BOM_LOOKUP === "off") return;
+  const { REAL_ADAPTERS } = await import("@/server/sourcing");
+  if (!REAL_ADAPTERS.some((a) => a.configured() && a.dailyLimit > 0)) return;
+  const last = await db.jobRun.findFirst({ where: { kind: "bom.lookup", stats: { path: ["revisionId"], equals: revisionId } }, orderBy: { startedAt: "desc" }, select: { status: true, startedAt: true, stats: true } });
+  const s = (last?.stats ?? {}) as Partial<LookupStats> & { at?: string };
+  if (last?.status === "RUNNING") {
+    const at = Date.parse(String(s.at ?? "")) || last.startedAt.getTime();
+    if (Date.now() - at < LOOKUP_SILENT_MS) return;
+  } else if (last?.status === "DONE" && !s.simulated && !(s.errors && Date.now() - last.startedAt.getTime() > 10 * 60_000)) return;
+  if (!(await lookupPending(db, revisionId))) return;
+  await lookUpAfterMatch(revisionId, userId);
+}

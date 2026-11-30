@@ -105,3 +105,15 @@ describe("comparing the strategies over a BoM", () => {
     expect(compareStrategies([], 100).map((s) => s.perBoard)).toEqual([0, 0, 0, 0]);
   });
 });
+
+describe("a minimum order bought in full", () => {
+  it("ranks a source on what covering the need costs, not on its price a part", () => {
+    // A need of 206: a reel of 3,000 at 3.12 a part is 9,360 to cover it (45.44 a part needed); cut tape at 5.79 is not.
+    const reel = c({ source: "DigiKey reel", unit: 3.12, outlay: (3.12 * 3000) / 206, offerId: "reel" });
+    const tape = c({ source: "DigiKey cut tape", unit: 5.79, outlay: 5.79, offerId: "tape" });
+    expect(order("price", [reel, tape])).toEqual(["DigiKey cut tape", "DigiKey reel"]);
+    expect(order("order", [reel, tape])).toEqual(["DigiKey cut tape", "DigiKey reel"]);
+    // With nothing said about the outlay the price a part decides, as before.
+    expect(order("price", [c({ source: "A", unit: 3 }), c({ source: "B", unit: 2 })])).toEqual(["B", "A"]);
+  });
+});

@@ -8,7 +8,7 @@ import { detectOfferEvents, resolveLifecycle, type LifecycleReport } from "@/lib
 import { parseSiValue } from "@/lib/units";
 import { HSN_BY_CATEGORY } from "../../../prisma/seed-data/parts";
 import { scoreRevision } from "@/server/bom-pipeline";
-import { activeAdapters, callAdapter, pickPart } from "./index";
+import { activeAdapters, callAdapter, mockEnabled, pickPart } from "./index";
 import type { AdapterKey, AdapterOffer, AdapterPart } from "./types";
 
 const REF_QTY = 1000;
@@ -189,10 +189,14 @@ export async function refreshParts(
   const skipped = new Set<string>();
   let savedAt = Date.now();
 
+  // With a distributor connected the simulated market is off: a part refreshed now sheds the simulated offers it was
+  // seeded with, so a live price is never ranked against an invented one.
+  const live = !mockEnabled();
   for (const part of parts) {
     let found = false;
     let failed = false;
     const lifecycles: LifecycleReport[] = [];
+    if (live) stats.offersRemoved += (await db.offer.deleteMany({ where: { partId: part.id, source: "mock" } })).count;
     for (const a of adapters) {
       if (skipped.has(a.key)) continue;
       try {

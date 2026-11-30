@@ -25,6 +25,12 @@ export type Candidate = {
   available: number;
   /** Landed unit cost at the build's need; null when nothing gives the source a price. */
   unit: number | null;
+  /**
+   * What covering the need from this source really costs, per part needed: its minimum order and pack size bought
+   * in full. A reel of 3,000 at a low unit price is dear for a need of 200; cut tape at a higher one is not. Sources
+   * are compared on this; `unit` is what the seller charges a part.
+   */
+  outlay?: number | null;
   /** Weeks until the build's need is here from this source: 0 when it covers the need from stock, else its quoted or factory lead. */
   leadWeeks: number | null;
   coc: boolean;
@@ -60,7 +66,7 @@ export type Band = "ours" | "authorised" | "open" | "broker";
 export const RISK_BAND = (r: number): Band => (r === 0 ? "ours" : r < 2 ? "authorised" : r < 5 ? "open" : "broker");
 
 const lead = (c: Candidate) => (c.tier <= 2 ? 0 : (c.leadWeeks ?? Infinity));
-const price = (c: Candidate) => c.unit ?? Infinity;
+const price = (c: Candidate) => c.outlay ?? c.unit ?? Infinity;
 const tier = (c: Candidate) => c.tier;
 
 const KEYS: Record<OrderKey, ((c: Candidate) => number)[]> = {

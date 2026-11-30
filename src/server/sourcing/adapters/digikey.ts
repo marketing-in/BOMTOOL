@@ -1,6 +1,6 @@
 import { clientCredentialsToken, fetchJson } from "../http";
 import { webUrl, mapLifecycle, mapMsl, mapReach, mapRohs, parseLeadWeeks, parseLocaleNumber } from "../normalise";
-import type { AdapterPart, SupplierAdapter } from "../types";
+import { AdapterError, type AdapterPart, type SupplierAdapter } from "../types";
 
 /**
  * DigiKey Product Information API v4 (keyword search, exact matches first).
@@ -70,7 +70,8 @@ export function parseDigikeyProduct(p: DkProduct, currency: string): AdapterPart
         packaging: v.PackageType?.Name ?? null,
         stock: Math.max(0, v.QuantityAvailableforPackageType ?? 0),
         moq: Math.max(1, v.MinimumOrderQuantity ?? 1),
-        spq: Math.max(1, v.StandardPackage ?? 1),
+        // A reel is sold whole: when the answer gives no pack size for it, its minimum order is the reel.
+        spq: Math.max(1, v.StandardPackage ?? 1, /tape\s*&\s*reel|\(TR\)/i.test(v.PackageType?.Name ?? "") ? (v.MinimumOrderQuantity ?? 1) : 1),
         currency,
         priceBreaks: (v.StandardPricing ?? [])
           .map((b) => ({ qty: b.BreakQuantity ?? 0, price: parseLocaleNumber(b.UnitPrice ?? null) ?? NaN }))
@@ -101,6 +102,23 @@ export function parseDigikeyKeyword(json: DkSearchResponse, currency: string): A
     });
 }
 
+/**
+ * DigiKey answers a burst over its rate limit with HTTP 429, or with a 500 whose body names the quota ("SC-Quota …
+ * ResponseCode 429"). Neither is a failure of the part: wait for the limit's window to move on and ask again.
+ */
+const QUOTA = /\b429\b|SC-Quota|rate.?limit|too many requests/i;
+async function patient<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (const wait of [15_000, 40_000]) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof AdapterError) || !QUOTA.test(e.message) || signal?.aborted) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+  return ask();
+}
+
 function headers(token: string, clientId: string, currency: string) {
   return {
     "Content-Type": "application/json",
@@ -118,30 +136,39 @@ export const digikeyAdapter: SupplierAdapter = {
   kind: "distributor",
   envVars: ["DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET"],
   configured: () => !!(process.env.DIGIKEY_CLIENT_ID && process.env.DIGIKEY_CLIENT_SECRET),
-  perMinute: 100,
+  // DigiKey's limit is 120 a minute; half of it leaves room for the bursts its quota counter punishes.
+  perMinute: 60,
   dailyLimit: Number(process.env.DIGIKEY_DAILY_LIMIT ?? 900),
   async searchMpn(mpn, signal) {
     const clientId = process.env.DIGIKEY_CLIENT_ID!;
     const token = await clientCredentialsToken("digikey", TOKEN_URL, { client_id: clientId, client_secret: process.env.DIGIKEY_CLIENT_SECRET! });
     const currency = process.env.DIGIKEY_CURRENCY ?? "INR";
-    const json = await fetchJson<DkSearchResponse>("digikey", SEARCH_URL, {
-      method: "POST",
+    const json = await patient(
+      () =>
+        fetchJson<DkSearchResponse>("digikey", SEARCH_URL, {
+          method: "POST",
+          signal,
+          headers: headers(token, clientId, currency),
+          body: JSON.stringify({ Keywords: mpn, Limit: 5, Offset: 0 }),
+        }),
       signal,
-      headers: headers(token, clientId, currency),
-      body: JSON.stringify({ Keywords: mpn, Limit: 5, Offset: 0 }),
-    });
+    );
     return parseDigikeySearch(json, currency);
   },
   async searchKeyword(query, signal) {
     const clientId = process.env.DIGIKEY_CLIENT_ID!;
     const token = await clientCredentialsToken("digikey", TOKEN_URL, { client_id: clientId, client_secret: process.env.DIGIKEY_CLIENT_SECRET! });
     const currency = process.env.DIGIKEY_CURRENCY ?? "INR";
-    const json = await fetchJson<DkSearchResponse>("digikey", SEARCH_URL, {
-      method: "POST",
+    const json = await patient(
+      () =>
+        fetchJson<DkSearchResponse>("digikey", SEARCH_URL, {
+          method: "POST",
+          signal,
+          headers: headers(token, clientId, currency),
+          body: JSON.stringify({ Keywords: query, Limit: 20, Offset: 0 }),
+        }),
       signal,
-      headers: headers(token, clientId, currency),
-      body: JSON.stringify({ Keywords: query, Limit: 20, Offset: 0 }),
-    });
+    );
     return parseDigikeyKeyword(json, currency);
   },
 };

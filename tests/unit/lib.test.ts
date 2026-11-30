@@ -118,6 +118,15 @@ describe("risk & pricing", () => {
     const offers = [{ supplierId: "a", currency: "USD", stock: 10_000, moq: 1000, priceBreaks: [{ qty: 1, price: 1 }, { qty: 1000, price: 0.5 }] }];
     expect(bestOffer(offers, 10, "USD")?.unit).toBe(0.5);
   });
+  it("takes cut tape over a reel when the need is far below the reel", () => {
+    // The same part two ways: a reel of 3,000 at 3.12, cut tape from one piece at 5.79 (5.20 from 1,000).
+    const reel = { supplierId: "reel", currency: "INR", stock: 1_500_000, moq: 3000, priceBreaks: [{ qty: 3000, price: 3.12 }] };
+    const tape = { supplierId: "tape", currency: "INR", stock: 1_500_000, moq: 1, priceBreaks: [{ qty: 1, price: 17.46 }, { qty: 100, price: 5.79 }, { qty: 1000, price: 5.2 }] };
+    // 206 parts: 206 × 5.79 from tape, against a whole reel for 9,360.
+    expect(bestOffer([reel, tape], 206, "INR")).toMatchObject({ offer: { supplierId: "tape" }, unit: 5.79 });
+    // 2,900 parts: the whole reel (9,360) is less than 2,900 × 5.20 from tape.
+    expect(bestOffer([reel, tape], 2900, "INR")).toMatchObject({ offer: { supplierId: "reel" }, unit: 3.12 });
+  });
 });
 
 describe("rbac", () => {

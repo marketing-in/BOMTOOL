@@ -1,4 +1,8 @@
 import { workflowFor } from "@/server/workflow";
+import { ensureLookedUp } from "@/server/jobs";
+
+/** A look-up or a price refresh started from a BoM's page runs on after the page is sent: give it the time. */
+export const maxDuration = 300;
 import { BomStepRail, BomTopBar } from "@/components/bom/bom-section-nav";
 import { WorkflowFooter } from "@/components/bom/workflow-footer";
 
@@ -10,6 +14,8 @@ export default async function BomLayout({ children, params }: { children: React.
   const { id } = await params;
   const wf = await workflowFor(id);
   if (!wf) return <>{children}</>;
+  // Part numbers still to look up at the distributors (a BoM uploaded before the keys were set): started here, once.
+  await ensureLookedUp(id).catch((e) => console.error(`[jobs] look-up of ${id} could not start`, e));
   return (
     <div className="lg:grid lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
       <BomStepRail id={id} name={wf.name} states={wf.states} />
