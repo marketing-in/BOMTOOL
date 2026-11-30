@@ -50,6 +50,11 @@ export type BodySpec = {
   color: string;
   pins: number;
   pitch: number;
+  /**
+   * The land pattern's extent, pad edge to pad edge, along the body's length and across it, mm — when the footprint
+   * itself is known (src/lib/board/kicad-body.ts); otherwise it is estimated from the body.
+   */
+  land?: [number, number];
 };
 
 /**

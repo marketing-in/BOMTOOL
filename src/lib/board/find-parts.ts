@@ -3,6 +3,8 @@
  * offer — the X3 component layer, a pick-and-place file, X2 pad designators — and otherwise guesses the parts from the
  * pads, drills and silkscreen. Pure: no Next.js, no database.
  */
+import { kicadFootprint } from "@/knowledge/kicad-footprints";
+import { kicadBody } from "./kicad-body";
 import { buildGerberBoard, classifyPads, inferType, packageSize, TYPE_LABELS, type CfType } from "@/vendor/circuitflow/gerber-entry";
 import { familyPitch, type BodySpec } from "./bodies";
 import type { ColumnMapping } from "@/lib/bom/fields";
@@ -216,6 +218,9 @@ export function bomRowsFromFound(found: FoundParts): string[][] {
 /** Through-hole or SMD from a footprint name, when no part says so (null: can't tell). */
 export function mountFromFootprint(footprint: string | null | undefined): "THT" | "SMD" | null {
   if (!footprint) return null;
+  // A KiCad footprint says so itself.
+  const known = kicadFootprint(footprint);
+  if (known) return known.throughHole ? "THT" : "SMD";
   if (/\bSMD\b|_SMD|SMT\b/i.test(footprint)) return "SMD";
   if (/through.?hole|\bTHT\b|\bP?DIP-?\d|PinHeader|PinSocket|^Header \d+x\d+|Axial|Radial|\bTO-?(92|220|247|126)\b|\bDO-?(41|35|15)\b/i.test(footprint)) return "THT";
   return null;
@@ -226,7 +231,8 @@ export function mountFromFootprint(footprint: string | null | undefined): "THT" 
  * The kind (from the designator: K relay, J connector, D diode …) decides what a leaded footprint most likely is.
  */
 export function bodyFromFootprint(footprint: string, kind: CfType = "other"): BodySpec {
-  return refineFromName(footprint, bodyFromFootprintName(footprint, kind));
+  // A name from KiCad's own library is read off the library: its real body, pin count, pitch and land pattern.
+  return kicadBody(footprint, kind) ?? refineFromName(footprint, bodyFromFootprintName(footprint, kind));
 }
 
 /**

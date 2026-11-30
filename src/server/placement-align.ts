@@ -8,6 +8,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
 import { snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
 import { bodyFor, packageFromFootprint } from "@/lib/board/bodies";
+import { kicadBody } from "@/lib/board/kicad-body";
 import { bodyFromFootprint, kindForLine, mountFromFootprint } from "@/lib/board/find-parts";
 import { expandRefDes } from "@/lib/refdes";
 
@@ -18,9 +19,10 @@ type Layer = { type: string; side: string; svg: string };
  * Which aligner made an alignment. Raise it when the aligner gets better: a board aligned by an older one (or never,
  * before Phase 44) is aligned once more the next time it is looked at, so a saved BoM gets the better placing without
  * being uploaded again. 2: a file is no longer shifted onto pads that are not its parts' lands; one-pin parts and
- * wide two-pad parts placed on pin 1 are centred.
+ * wide two-pad parts placed on pin 1 are centred. 3: a footprint KiCad's library knows is placed by its own land
+ * pattern (Phase 50).
  */
-export const ALIGNER = 2;
+export const ALIGNER = 3;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -94,7 +96,8 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
       y: p.cadY ?? p.y,
       rotation: p.cadRotation ?? p.rotation,
       side: p.side === "BOTTOM" ? "BOTTOM" : "TOP",
-      body: body ? { kind: body.kind, length: body.length, width: body.width, pins: body.pins, pitch: body.pitch } : null,
+      // The land is the footprint's, whatever part the line names: the copper was drawn from the footprint.
+      body: body ? { kind: body.kind, length: body.length, width: body.width, pins: body.pins, pitch: body.pitch, land: kicadBody(p.footprint)?.land ?? body.land ?? null } : null,
       tht: mountFromFootprint(p.footprint) === "THT",
       dnp: line?.dnp ?? false,
     };

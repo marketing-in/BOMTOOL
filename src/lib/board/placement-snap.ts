@@ -8,7 +8,7 @@
  */
 import type { CopperPad, CopperPads } from "./copper-pads";
 
-export type SnapBody = { kind: string; length: number; width: number; pins: number; pitch?: number | null };
+export type SnapBody = { kind: string; length: number; width: number; pins: number; pitch?: number | null; /** The land pattern's own extent, along the length and across it, when the footprint is known. */ land?: [number, number] | null };
 
 export type SnapIn = {
   refDes: string;
@@ -229,6 +229,8 @@ const LAND: Record<string, [number, number]> = {
 /** The land pattern's extent along the part's own x (length) and y (width), mm. */
 function landOf(body: SnapBody | null | undefined): [number, number] {
   if (!body || !(body.length > 0) || !(body.width > 0)) return [3.4, 3.4];
+  // The footprint's own land pattern, when the library has it: no margin to guess.
+  if (body.land && body.land[0] > 0 && body.land[1] > 0) return [body.land[0], body.land[1]];
   const [a, b] = LAND[body.kind] ?? LAND.generic;
   return [body.length + a, body.width + b];
 }

@@ -71,7 +71,7 @@
     <div class="cols c4" style="gap:6mm; margin-bottom:8mm;">
       <div class="num">66<small>screens</small></div>
       <div class="num">49<small>data tables</small></div>
-      <div class="num">48<small>build phases</small></div>
+      <div class="num">50<small>build phases</small></div>
       <div class="num">5<small>distributor links</small></div>
     </div>
     <div style="font-size:8pt; color:var(--faint);">In-house platform · 4 assembly lines · PCB → PCBA → box-build</div>
@@ -118,7 +118,7 @@
       <div class="num">81k<small>lines of TypeScript in the app</small></div>
       <div class="num">66<small>screens, 10 file and data routes</small></div>
       <div class="num">49<small>database tables</small></div>
-      <div class="num">53<small>knowledge files (15k lines)</small></div>
+      <div class="num">55<small>knowledge files, incl. 14,800 KiCad footprints</small></div>
       <div class="num">85<small>test files: 68 logic, 17 browser</small></div>
       <div class="num">18<small>database migrations</small></div>
     </div>
@@ -166,8 +166,8 @@
         <div class="tiles"><span class="tile">BoM checks</span><span class="tile">Footprint match</span><span class="tile">Placement on pads</span><span class="tile">Part risk</span><span class="tile">Pricing, landed cost</span><span class="tile">Feasibility gates</span><span class="tile">Line fit, route</span></div>
       </div>
       <div class="band" style="background: var(--fac-soft); grid-template-columns: 27mm 1fr;">
-        <div class="t" style="color:var(--fac)">Knowledge<small>src/knowledge · 53 versioned data files</small></div>
-        <div class="tiles"><span class="tile">Packages, part bodies</span><span class="tile">Distributor part numbers</span><span class="tile">Machines, processes</span><span class="tile">PCB, PCBA, box-build</span><span class="tile">Component dictionary</span></div>
+        <div class="t" style="color:var(--fac)">Knowledge<small>src/knowledge · 55 versioned data files</small></div>
+        <div class="tiles"><span class="tile">Packages, part bodies</span><span class="tile">KiCad footprint library</span><span class="tile">Distributor part numbers</span><span class="tile">Machines, processes</span><span class="tile">PCB, PCBA, box-build</span><span class="tile">Component dictionary</span></div>
       </div>
     </div>
     <div class="down">▼</div>
@@ -422,7 +422,7 @@
       <div style="display:grid; grid-template-columns: 36mm 1fr 16mm; gap: 2.6mm 3mm; align-items:center; font-size:8.6pt; margin-top:2mm;">
         <span><b>src/components</b><br><span class="mono">167 files · screens' parts</span></span><div class="bar" style="width:100%; height:5mm;"></div><span>23,081</span>
         <span><b>src/lib</b><br><span class="mono">126 files · rules</span></span><div class="bar" style="width:98.4%; height:5mm; background:var(--eng)"></div><span>22,701</span>
-        <span><b>src/knowledge</b><br><span class="mono">53 files · data</span></span><div class="bar" style="width:65.5%; height:5mm; background:var(--fac)"></div><span>15,107</span>
+        <span><b>src/knowledge</b><br><span class="mono">55 files · data</span></span><div class="bar" style="width:65.5%; height:5mm; background:var(--fac)"></div><span>15,107</span>
         <span><b>src/app</b><br><span class="mono">116 files · pages, routes</span></span><div class="bar" style="width:57.2%; height:5mm; background:var(--green-2)"></div><span>13,211</span>
         <span><b>src/server</b><br><span class="mono">58 files · database, jobs</span></span><div class="bar" style="width:32.3%; height:5mm; background:var(--faint)"></div><span>7,453</span>
       </div>
@@ -557,8 +557,8 @@
 <!-- 12 · History -->
 <section class="page">
   <div class="eyebrow">11 · History and state</div>
-  <h1>48 phases, and what changed today</h1>
-  <p class="lede">Each phase has a written plan in <span class="mono">docs/plans</span>. Grouped by theme, with their phase numbers.</p>
+  <h1>Fifty phases, the last two today</h1>
+  <p class="lede">Each phase has a written plan in <span class="mono">docs/plans</span>. The first 48 grouped by theme, with their phase numbers.</p>
   <div class="cols c4" style="gap:3mm; margin-bottom:4mm;">
     <div class="card"><h3>Foundation</h3><p>Setup, BoM upload and matching, live distributor links, landed cost, cart to PO.</p><p class="mono" style="margin-top:1.5mm;">0 · 1 · 2 · 6</p></div>
     <div class="card"><h3>Knowledge</h3><p>The electronics knowledge engine, component and machine dictionary, directories.</p><p class="mono" style="margin-top:1.5mm;">3 · 7 · 8 · 34</p></div>
@@ -571,12 +571,13 @@
   </div>
   <div class="cols c2 grow" style="align-content:start;">
     <div class="card" style="border-top:1.2mm solid var(--green);">
-      <h3>Phase 49 · today</h3>
+      <h3>Phases 49 and 50 · today</h3>
       <ul>
         <li>A placement file is no longer shifted onto a board it does not belong to; the mismatch is reported instead.</li>
         <li>One-pin parts and wide two-pad parts placed on pin 1 are centred on their lands.</li>
         <li>Every saved board is re-placed by the new aligner the first time any of its pages is opened.</li>
         <li>The layer-by-layer view and both placement steps read a large board's drawings whole and once, the same safe way the pages already do.</li>
+        <li>KiCad's official footprint library, release 10.0.8, is knowledge now: 14,800 footprints with their real body, pin count, pitch and land pattern.</li>
       </ul>
     </div>
     <div class="card" style="border-top:1.2mm solid var(--amber);">

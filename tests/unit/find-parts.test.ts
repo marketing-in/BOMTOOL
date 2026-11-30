@@ -208,7 +208,9 @@ describe("helpers for lines without a part", () => {
     expect(mountFromFootprint("DIP-28")).toBe("THT");
     expect(mountFromFootprint("Radial, 5.08 mm lead pitch")).toBe("THT");
     expect(mountFromFootprint("PinHeader_1x08_P2.54mm_Vertical_SMD")).toBe("SMD");
-    expect(mountFromFootprint("0603")).toBeNull();
+    // A chip size is a KiCad footprint (src/knowledge/kicad-footprints.ts): surface-mount. A name nobody knows says nothing.
+    expect(mountFromFootprint("0603")).toBe("SMD");
+    expect(mountFromFootprint("Module")).toBeNull();
   });
 
   it("knows the kind a line needs from designators and guesses", () => {
