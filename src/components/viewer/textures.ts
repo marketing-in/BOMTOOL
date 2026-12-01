@@ -75,7 +75,8 @@ function loadSvg(svg: string, color?: string): Promise<HTMLImageElement> {
 export { layerPlace } from "@/lib/board/layer-place";
 import { layerPlace } from "@/lib/board/layer-place";
 
-const PX_PER_MM = 16;
+// Sharp enough to read a 0.2 mm track and a 0.3 mm via close up; the canvas is capped at 4096 px a side.
+const PX_PER_MM = 20;
 
 function canvasFor(w: number, h: number) {
   const c = document.createElement("canvas");
@@ -91,7 +92,22 @@ function toTexture(c: HTMLCanvasElement, color = true) {
   return t;
 }
 
-export type Face = { map: THREE.Texture; bump: THREE.Texture | null };
+/**
+ * A board face: its colours, its relief, and — from Gerbers — what the surface is made of, one channel each the way
+ * three.js reads them: red = lacquer (solder mask), green = roughness, blue = metal (pads in their finish).
+ */
+export type Face = { map: THREE.Texture; bump: THREE.Texture | null; surface?: THREE.Texture | null };
+
+// What each surface is: [lacquered, roughness, metal] as an rgb() the material maps read channel by channel.
+const SURFACE = {
+  mask: "rgb(255,112,0)",
+  // ENIG is a satin gold; HASL solder is brighter and smoother. Not fully metal: a pad that only mirrored the room
+  // would go black wherever no light panel is behind the viewer, and real pads never do.
+  gold: "rgb(0,125,140)",
+  hasl: "rgb(0,92,170)",
+  // Silkscreen ink is matt and sits on top of the lacquer.
+  silk: "rgb(26,224,0)",
+};
 
 /** Composite board face (pcb-stackup render) — used when the per-layer files are missing. */
 export async function compositeTexture(svg: string, w: number, h: number): Promise<Face> {
@@ -115,10 +131,12 @@ export async function gerberFace(data: ViewerData, side: "top" | "bottom"): Prom
   const pal = palette(data);
   const c = canvasFor(w, h);
   const b = canvasFor(w, h);
+  const s = canvasFor(w, h);
   const g = c.getContext("2d")!;
   const gb = b.getContext("2d")!;
+  const gs = s.getContext("2d")!;
   // The bottom is seen from below: mirror it so it lines up with the top.
-  for (const ctx of [g, gb]) if (side === "bottom") ctx.setTransform(-1, 0, 0, 1, c.width, 0);
+  for (const ctx of [g, gb, gs]) if (side === "bottom") ctx.setTransform(-1, 0, 0, 1, c.width, 0);
   const [sx, sy] = [c.width / w, c.height / h];
   // A drawing goes where its own extent says; `at` is the SVG it came from.
   const draw = (ctx: CanvasRenderingContext2D, img: CanvasImageSource, at?: string) => {
@@ -130,6 +148,8 @@ export async function gerberFace(data: ViewerData, side: "top" | "bottom"): Prom
   g.fillRect(0, 0, c.width, c.height);
   gb.fillStyle = "#000";
   gb.fillRect(0, 0, c.width, c.height);
+  gs.fillStyle = SURFACE.mask;
+  gs.fillRect(0, 0, c.width, c.height);
   draw(g, await loadSvg(copper.svg, pal.copper), copper.svg);
   draw(gb, await loadSvg(copper.svg, "#8a8a8a"), copper.svg);
   if (mask) {
@@ -145,17 +165,52 @@ export async function gerberFace(data: ViewerData, side: "top" | "bottom"): Prom
     };
     draw(g, await exposed(pal.finish));
     draw(gb, await exposed("#ffffff"));
+    // Bare metal: no lacquer over it, and it shines like metal.
+    draw(gs, await exposed(data.board.finish.toUpperCase().includes("HASL") ? SURFACE.hasl : SURFACE.gold));
   }
   if (silk) {
     draw(g, await loadSvg(silk.svg, pal.silk), silk.svg);
     draw(gb, await loadSvg(silk.svg, "#b0b0b0"), silk.svg);
+    draw(gs, await loadSvg(silk.svg, SURFACE.silk), silk.svg);
   }
   // Drilled holes go through everything: dark on the face, and the lowest point of the relief.
   for (const drill of data.board.layers.filter((l) => l.type === "drill")) {
     draw(g, await loadSvg(drill.svg, HOLE), drill.svg);
     draw(gb, await loadSvg(drill.svg, "#000"), drill.svg);
   }
-  return { map: toTexture(c), bump: toTexture(b, false) };
+  return { map: toTexture(c), bump: toTexture(b, false), surface: toTexture(s, false) };
+}
+
+/**
+ * What is inside a Gerber board, for drawing its drilled holes as real holes: `cut` is white where there is board and
+ * black where a drill went through (in the top face's frame), `core` is the laminate with the plating around each
+ * hole, for the slices between the two faces. Null without drill files.
+ */
+export async function gerberCore(data: ViewerData): Promise<{ cut: THREE.Texture; core: THREE.Texture } | null> {
+  const drills = data.board.layers.filter((l) => l.type === "drill");
+  if (!drills.length) return null;
+  const { width: w, height: h } = data.board;
+  const cut = canvasFor(w, h);
+  const core = canvasFor(w, h);
+  const gc = cut.getContext("2d")!;
+  const gk = core.getContext("2d")!;
+  const [sx, sy] = [cut.width / w, cut.height / h];
+  gc.fillStyle = "#fff";
+  gc.fillRect(0, 0, cut.width, cut.height);
+  gk.fillStyle = "#b39c62";
+  gk.fillRect(0, 0, core.width, core.height);
+  const plating = data.board.finish.toUpperCase().includes("HASL") ? "#c9cdd0" : "#d9ad45";
+  // The barrel: the hole's own shape grown by a quarter of a millimetre, in the plating's colour.
+  const grow = 0.25 * sx;
+  for (const drill of drills) {
+    const p = layerPlace(drill.svg, data.board);
+    const at = [p.x * sx, p.y * sy, p.w * sx, p.h * sy] as const;
+    const ring = await loadSvg(drill.svg, plating);
+    for (const r of [grow, grow / 2])
+      for (let a = 0; a < 12; a++) gk.drawImage(ring, at[0] + Math.cos((a * Math.PI) / 6) * r, at[1] + Math.sin((a * Math.PI) / 6) * r, at[2], at[3]);
+    gc.drawImage(await loadSvg(drill.svg, "#000"), ...at);
+  }
+  return { cut: toTexture(cut, false), core: toTexture(core) };
 }
 
 /** Paints into the colour canvas and the relief canvas at once, in board mm (x right, y up, centred). */

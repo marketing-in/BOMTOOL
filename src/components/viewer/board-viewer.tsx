@@ -26,6 +26,7 @@ import { withSuggestedBox } from "@/lib/board/suggest-box";
 import { partFacts } from "@/lib/board/part-facts";
 import { BoardStudio, type StudioMode } from "@/vendor/circuitflow/studio/entry";
 import { useBoardTextures, useStudioBoard } from "./board-textures";
+import { BareFlat } from "./bare-flat";
 
 /** bare: the finished board with nothing on it · pcb: its layers pulled apart · pcba: assembled · box: in its enclosure. */
 export type Mode = "bare" | "pcb" | "pcba" | "box";
@@ -329,12 +330,41 @@ function AssembledBoard({
     const edgeY = edgeOf(false);
     // Solder mask is a lacquer over the copper: a clear coat gives it its sheen.
     const mask = { color: tint, roughness: 0.42, metalness: 0.05, clearcoat: 0.85, clearcoatRoughness: 0.18 };
-    // The relief map lifts copper, pads and silk a hair above the mask, so light catches the traces.
-    const face = (f: Face) => new THREE.MeshPhysicalMaterial({ map: f.map, bumpMap: f.bump ?? undefined, bumpScale: f.bump ? 1.2 : 0, ...mask });
-    const top = face(tex.top);
-    const bottom = face(tex.bottom);
+    // The relief map lifts copper, pads and silk a hair above the mask, so light catches the traces. A Gerber board
+    // also says what each spot is made of: lacquer only over the mask, pads that shine as metal, matt silkscreen.
+    // And where a drill went through, the face is cut away: a hole is a hole.
+    const face = (f: Face, cut: THREE.Texture | null) =>
+      new THREE.MeshPhysicalMaterial({
+        map: f.map,
+        bumpMap: f.bump ?? undefined,
+        bumpScale: f.bump ? 1.4 : 0,
+        ...(f.surface ? { color: tint, roughness: 1, roughnessMap: f.surface, metalness: 1, metalnessMap: f.surface, clearcoat: 0.9, clearcoatMap: f.surface, clearcoatRoughness: 0.16, envMapIntensity: 1.15 } : mask),
+        ...(cut ? { alphaMap: cut, alphaTest: 0.5 } : {}),
+      });
+    const cut = tex.core?.cut ?? null;
+    // The bottom face is drawn mirrored (it is seen from below): its holes are read mirrored too.
+    let cutBottom: THREE.Texture | null = null;
+    if (cut) {
+      cutBottom = cut.clone();
+      cutBottom.wrapS = THREE.RepeatWrapping;
+      cutBottom.repeat.x = -1;
+      cutBottom.offset.x = 1;
+      cutBottom.needsUpdate = true;
+    }
+    const top = face(tex.top, cut);
+    const bottom = face(tex.bottom, cutBottom);
     return [edgeX, edgeX, edgeY, edgeY, top, bottom];
   }, [tex, dimmed, data.board.layerCount, data.board.maskColor]);
+  // Between the two faces: thin sheets of laminate with the same holes cut out and the plating drawn around each, so
+  // looking into a hole shows its barrel instead of the bench straight through the board.
+  const core = useMemo(() => {
+    if (!tex.core) return null;
+    const n = THREE.MathUtils.clamp(Math.round(t / 0.13), 6, 14);
+    return {
+      zs: Array.from({ length: n }, (_, i) => -t / 2 + (t * (i + 1)) / (n + 1)),
+      material: new THREE.MeshStandardMaterial({ map: tex.core.core, alphaMap: tex.core.cut, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.42, metalness: 0.55, color: dimmed ? "#3a3d42" : "#ffffff" }),
+    };
+  }, [tex.core, t, dimmed]);
   const sel = data.parts.find((p) => p.refDes === selected);
   const hov = hovered ? data.parts.find((p) => p.refDes === hovered) : undefined;
   // A soft dark patch under every part, so it sits on the board instead of floating over it. Unlike a cast shadow
@@ -349,6 +379,11 @@ function AssembledBoard({
       <mesh material={materials} receiveShadow>
         <boxGeometry args={[w, h, t]} />
       </mesh>
+      {core?.zs.map((z) => (
+        <mesh key={z} material={core.material} position={[0, 0, z]}>
+          <planeGeometry args={[w, h]} />
+        </mesh>
+      ))}
       {contact && !bare && !dimmed
         ? data.parts
             .filter((p) => p.side === "TOP" && !p.dnp && !(focus && !focus.has(p.refDes)))
@@ -556,6 +591,12 @@ export default function BoardViewer({
   const tex = useBoardTextures(data);
   const studio = useStudioBoard(data, tex);
   const [studioMode, setStudioMode] = useState<StudioMode>("3D");
+  // The bare board can be turned in 3D or looked at flat, one side at a time.
+  const [bareDraw, setBareDraw] = useState<StudioMode>("3D");
+  const [flatSide, setFlatSide] = useState<"top" | "bottom">("top");
+  const flat = mode === "bare" && bareDraw === "2D";
+  const drawing = mode === "bare" ? bareDraw : studioMode;
+  const flatFace = flat && tex ? (flatSide === "top" ? tex.top : tex.bottom).map.image : null;
   /** The assembled board is drawn by the circuitflow studio; bare board, layers and box stay on the scene below. */
   const usesStudio = mode === "pcba";
   const sides = useMemo(
@@ -635,6 +676,12 @@ export default function BoardViewer({
           ) : (
             <div className="grid h-full place-items-center text-sm text-muted-foreground">Rendering board…</div>
           )
+        ) : flat ? (
+          flatFace instanceof HTMLCanvasElement ? (
+            <BareFlat face={flatFace} width={data.board.width} height={data.board.height} label={`The bare board flat, ${flatSide} side`} api={api} nonce={nonce} />
+          ) : (
+            <div className="grid h-full place-items-center text-sm text-muted-foreground">Rendering board…</div>
+          )
         ) : (
         /* Renders only when something changes, so a still board costs nothing on a tablet. */
         <Canvas frameloop="demand" shadows="soft" dpr={[1, 2]} camera={{ fov: 32, near: 0.5, far: 5000 }} onPointerMissed={() => setSelected(null)} onPointerLeave={() => setHovered(null)} aria-label="3D board view">
@@ -688,16 +735,16 @@ export default function BoardViewer({
           ) : (
             <span />
           )}
-          {usesStudio ? (
+          {usesStudio || mode === "bare" ? (
             <div role="group" aria-label="Drawing" className="pointer-events-auto inline-flex rounded-md border bg-card p-0.5 text-xs">
               {(["3D", "2D"] as const).map((v) => (
                 <button
                   key={v}
                   type="button"
-                  onClick={() => setStudioMode(v)}
-                  aria-pressed={studioMode === v}
+                  onClick={() => (usesStudio ? setStudioMode(v) : setBareDraw(v))}
+                  aria-pressed={drawing === v}
                   title={v === "3D" ? "Turn the board in 3D" : "Flat drawing from above"}
-                  className={cn("h-7 rounded px-2.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring", studioMode === v ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("h-7 rounded px-2.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring", drawing === v ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
                 >
                   {v}
                 </button>
@@ -733,7 +780,7 @@ export default function BoardViewer({
               [RotateCcw, "Reset view", () => setNonce((n) => n + 1), false],
               [Hand, panning ? "Drag to orbit" : "Drag to pan", togglePan, panning],
             ] as const
-          ).map(([Icon, label, act, on]) => (
+          ).filter(([icon]) => !(flat && icon === Hand)).map(([Icon, label, act, on]) => (
             <button
               key={label}
               type="button"
@@ -759,14 +806,26 @@ export default function BoardViewer({
         ) : null}
         {usesStudio ? null : (
         <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
-          <p className="hidden min-w-0 truncate pb-2 text-xs text-muted-foreground sm:block">{panning ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom · {mode === "pcb" || mode === "bare" ? "Right-drag to pan" : "Click to inspect"}</p>
-          <div role="radiogroup" aria-label="Camera" className="pointer-events-auto ml-auto inline-flex shrink-0 rounded-md border bg-card/95 p-0.5 backdrop-blur">
-            {(["iso", "top", "side", "bottom"] as View[]).map((v) => (
-              <button key={v} role="radio" aria-checked={view === v} className={seg(view === v)} onClick={() => setView(v)}>
-                {VIEW_LABEL[v]}
-              </button>
-            ))}
-          </div>
+          <p className="hidden min-w-0 truncate pb-2 text-xs text-muted-foreground sm:block">
+            {flat ? "Drag to move · Scroll to zoom" : `${panning ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom · ${mode === "pcb" || mode === "bare" ? "Right-drag to pan" : "Click to inspect"}`}
+          </p>
+          {flat ? (
+            <div role="radiogroup" aria-label="Side" className="pointer-events-auto ml-auto inline-flex shrink-0 rounded-md border bg-card/95 p-0.5 backdrop-blur">
+              {(["top", "bottom"] as const).map((v) => (
+                <button key={v} role="radio" aria-checked={flatSide === v} className={seg(flatSide === v)} onClick={() => setFlatSide(v)}>
+                  {v === "top" ? "Top" : "Bottom"}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div role="radiogroup" aria-label="Camera" className="pointer-events-auto ml-auto inline-flex shrink-0 rounded-md border bg-card/95 p-0.5 backdrop-blur">
+              {(["iso", "top", "side", "bottom"] as View[]).map((v) => (
+                <button key={v} role="radio" aria-checked={view === v} className={seg(view === v)} onClick={() => setView(v)}>
+                  {VIEW_LABEL[v]}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         )}
         {verdict && !verdict.ok ? (

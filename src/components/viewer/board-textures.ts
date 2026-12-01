@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
 import type { StudioBoard, StudioImage } from "@/vendor/circuitflow/studio/entry";
 import { boardArtwork, type Artwork } from "@/lib/board/artwork";
-import { compositeTexture, gerberFace, layerTexture, specFace, withArt, type Face } from "./textures";
+import { compositeTexture, gerberCore, gerberFace, layerTexture, specFace, withArt, type Face } from "./textures";
 import { toCircuitflowBoard } from "./to-circuitflow";
 import { useKicadModels } from "./kicad-models";
 import type { ViewerData } from "./types";
@@ -14,7 +14,7 @@ const labelText = (data: ViewerData) => (data.product?.partNumber ?? data.title)
 
 /** The board faces and per-layer pictures: from the Gerbers when we have them, else drawn from the placed parts. */
 export function useBoardTextures(data: ViewerData) {
-  const [tex, setTex] = useState<{ top: Face; bottom: Face; art: Artwork | null; layers: { key: string; type: string; side: string; index?: number; t: THREE.Texture }[] } | null>(null);
+  const [tex, setTex] = useState<{ top: Face; bottom: Face; /** Drilled holes and what shows inside them (Gerber boards with drill files). */ core: { cut: THREE.Texture; core: THREE.Texture } | null; art: Artwork | null; layers: { key: string; type: string; side: string; index?: number; t: THREE.Texture }[] } | null>(null);
   useEffect(() => {
     let alive = true;
     const { width: w, height: h, maskColor: mask, silkColor: silk } = data.board;
@@ -32,8 +32,10 @@ export function useBoardTextures(data: ViewerData) {
         face("bottom", bottom),
         Promise.all(layers.filter((l) => l.type !== "outline" && l.type !== "drill").map(async (l) => ({ key: l.key, type: l.type, side: l.side, index: l.index, t: await layerTexture(l.svg, l.type, w, h, mask, silk, data.board.origin) }))),
       ]);
-      if (alive) setTex({ top: t, bottom: b, art, layers: ls });
-    })().catch(() => alive && setTex({ top: spec("TOP"), bottom: spec("BOTTOM"), art, layers: [] }));
+      // Without real copper on the faces there is nothing to drill through.
+      const core = art || !t.surface ? null : await gerberCore(full).catch(() => null);
+      if (alive) setTex({ top: t, bottom: b, core, art, layers: ls });
+    })().catch(() => alive && setTex({ top: spec("TOP"), bottom: spec("BOTTOM"), core: null, art, layers: [] }));
     return () => {
       alive = false;
     };

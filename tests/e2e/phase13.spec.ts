@@ -23,6 +23,14 @@ test("build: choose the board, a line's source and the box, then price it in the
   await expect(page.getByRole("heading", { level: 1, name: "5. Bare board" })).toBeVisible();
   const bare = page.getByRole("region", { name: "Bare board", exact: true });
   await expect(bare.getByRole("heading", { name: "Where the bare board comes from" })).toBeVisible();
+  // The view offers the bare board only (no assembled board, no box), in 3D or flat.
+  const modes = bare.getByRole("radiogroup", { name: "View mode" });
+  await expect(modes.getByRole("radio")).toHaveText(["Bare board", "Layers"]);
+  await bare.getByRole("group", { name: "Drawing" }).getByRole("button", { name: "2D" }).click();
+  await expect(bare.getByRole("img", { name: "The bare board flat, top side" })).toBeVisible();
+  await bare.getByRole("radiogroup", { name: "Side" }).getByRole("radio", { name: "Bottom" }).click();
+  await expect(bare.getByRole("img", { name: "The bare board flat, bottom side" })).toBeVisible();
+  await bare.getByRole("group", { name: "Drawing" }).getByRole("button", { name: "3D" }).click();
   const chennai = bare.getByRole("row", { name: /Chennai Circuits/ });
   // Re-runs on the same database find it chosen already.
   const chooseFab = chennai.getByRole("button", { name: /^(Choose|Confirm)$/ });
