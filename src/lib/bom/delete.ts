@@ -37,7 +37,8 @@ export function impactLines(i: RevisionImpact): string[] {
     i.placements ? n(i.placements, "part position") : null,
     // The customer quotation is gone (Phase 53); a quote issued before then is still a record, so it is named.
     i.issuedQuotes ? `${n(i.issuedQuotes, "customer quote")} issued to the client earlier` : null,
-    i.reviews ? "The “Can we build it?” review and its signed gates" : null,
+    // The sign-off gates are gone (Phase 54); a review signed before then is still a record.
+    i.reviews ? "The gate review signed earlier" : null,
     i.carts ? `${n(i.carts, "cart")} made from it stay, no longer linked to this BoM` : null,
     i.otherRevisions ? null : `The BoM “${i.bomName}” itself — this is its only revision`,
   ].filter((x): x is string => !!x);

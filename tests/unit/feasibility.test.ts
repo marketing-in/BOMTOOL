@@ -13,7 +13,6 @@ import { DEFAULT_RATES } from "@/data/costing";
 import { quoteForQty } from "@/lib/costing/quote";
 import { analyseExpenses } from "@/lib/costing/expenses";
 import { planCapacity } from "@/lib/feasibility/capacity";
-import { buildChecks, fingerprint, gateStates, GATES, readSignoffs, reviewPassed, sign, verdict, type Facts, type Signoff } from "@/lib/feasibility/gates";
 
 const part = (refDes: string, over: Partial<AsmPart> = {}): AsmPart => ({ refDes, side: "TOP", mount: "SMT", kind: "chip", pkg: "0603", pins: 2, pitchMm: 0, lengthMm: 1.6, widthMm: 0.8, ...over });
 
@@ -175,8 +174,6 @@ describe("plant rules from the 11 Nov 2026 meeting", () => {
     const off = { ...ASSEMBLY, dnp: { inPinCount: false, inPaste: false } } as unknown as typeof ASSEMBLY;
     expect(estimatePaste(placed, null, off, dnp).gramsPerBoard).toBeCloseTo(without.gramsPerBoard, 9);
     expect(pasteByPackage([...placed, ...dnp], withDnp).reduce((s, r) => s + r.grams, 0)).toBeCloseTo(withDnp.gramsPerBoard, 9);
-    const checks = buildChecks(facts({ test: { pins: { weighted: 330, doubledParts: 7, dnpPins: 4 } } }));
-    expect(checks.find((c) => c.key === "test.pins")!.detail).toContain("4 of them on DNP parts, counted but not soldered");
   });
 
   it("prints inductors and connectors with double paste", () => {
@@ -223,16 +220,11 @@ describe("plant rules from the 11 Nov 2026 meeting", () => {
     expect(consumablesForLot({ ...base, paste: null, solder: null, wave: false, sides: 0 }).map((c) => c.key)).toEqual(["bags"]);
   });
 
-  it("adds masking time to the coating stage and shows the new checks", () => {
+  it("adds masking time to the coating stage", () => {
     const input = { qty: 100, smt: [], tht: null, coating: true, test: { nets: 10, ict: false, program: false, line: null, shiftsPerDay: 1 }, box: null };
     const bare = planCapacity(input).stages.find((s) => s.key === "finish")!;
     const masked = planCapacity({ ...input, maskParts: 4 }).stages.find((s) => s.key === "finish")!;
     expect(masked.secondsPerBoard - bare.secondsPerBoard).toBe(4 * ASSEMBLY.consumables.maskSecPerPart);
-    const checks = buildChecks(facts({ data: { dnp: { parts: 3, pins: 8 } }, tht: { coating: "Acrylic", coatCapable: true, masked: 5 }, test: { pins: { weighted: 512, doubledParts: 9 } } }));
-    expect(checks.find((c) => c.key === "data.dnp")!.detail).toContain("3 designators marked DNP (8 pins)");
-    expect(checks.find((c) => c.key === "tht.mask")).toMatchObject({ level: "amber" });
-    expect(checks.find((c) => c.key === "test.pins")!.detail).toContain("512 pins");
-    expect(buildChecks(facts()).some((c) => c.key === "tht.mask" || c.key === "data.dnp")).toBe(false);
   });
 });
 
@@ -302,9 +294,6 @@ describe("SMT line, station by station", () => {
     expect(poor.sides[1].stations.find((x) => x.key === "spi")!.level).toBe("amber");
     expect(poor.sides[1].stations.find((x) => x.key === "place")!.watch.join(" ")).toContain("3 times");
     expect(poor.sides[1].stations.find((x) => x.key === "xray")!.level).toBe("amber");
-    const checks = buildChecks(facts({ smt: { areaRatio: { value: 0.52, ref: "U9", min: 0.66 } } }));
-    expect(checks.find((c) => c.key === "smt.release")).toMatchObject({ level: "amber" });
-    expect(buildChecks(facts({ smt: { areaRatio: { value: 0.9, ref: "R1", min: 0.66 } } })).find((c) => c.key === "smt.release")!.level).toBe("green");
   });
 });
 
@@ -437,126 +426,5 @@ describe("shifts for a lot", () => {
   it("adds a stage for each SMT side, coating and box build", () => {
     const c = planCapacity({ ...input, smt: [...input.smt, { ...input.smt[0], side: "BOTTOM" as const }], coating: true, box: { minutesPerUnit: 12, line: "L4", shiftsPerDay: 1 } });
     expect(c.stages.map((s) => s.key)).toEqual(["smt-top", "smt-bottom", "tht", "finish", "test", "box", "pack"]);
-  });
-});
-
-const facts = (over: Partial<{ [K in keyof Facts]: Partial<Facts[K]> }> = {}): Facts => {
-  const base: Facts = {
-    revisionId: "rev1",
-    qty: 500,
-    data: { boardSource: "gerber", placed: true, pasteSource: "paste-layer", lines: 20, unmatched: 0, assumedPins: 0, parts: 120 },
-    board: { chosen: true, auto: false, fits: true, name: "Fab A", gaps: [], layers: 4, sizeMm: [100, 80], leadDays: 10 },
-    parts: { counted: 20, unpriced: 0, short: 0, redRisk: 0, amberRisk: 0 },
-    smt: { placements: 110, sides: 1, joints: 420, line: "L1 (SMT 1)", lineGaps: [], finestPitchMm: 0.5, smallestChip: "0603", hidden: 0, xray: true, feeders: { needed: 18, slots: 60, setups: 1 }, moistureSensitive: 0, watch: [], stencilUm: 120, pasteG: 0.42 },
-    tht: { parts: 4, joints: 24, selective: false, solderCapable: true, pressFit: 0, pressFitCapable: false, coating: null, coatCapable: false },
-    test: { inspected: { spi: 420, aoi: 420, xray: 0, tht: 24 }, nets: 148, ict: false, probeCapable: true, programmable: 1, fct: true },
-    box: { wanted: false, name: null, fits: true, fitText: "", kitGaps: 0, priced: true },
-    cost: { unitPrice: 812.5, unpriced: 0, boardPriced: true, marginPct: 15, pastePerBoard: 3.1, text: "₹812.50 a board." },
-    capacity: { shifts: 4.2, days: 3, bottleneck: "SMT", materialLeadDays: 21, lotHours: 28.5 },
-  };
-  const out = { ...base } as Record<string, unknown>;
-  for (const [k, v] of Object.entries(over)) out[k] = typeof v === "object" && v ? { ...(base as unknown as Record<string, object>)[k], ...v } : v;
-  return out as Facts;
-};
-
-const who = { id: "u1", name: "Asha", canWaive: false };
-const quality = { id: "u2", name: "Ravi", canWaive: true };
-const now = new Date("2026-11-12T10:00:00Z");
-
-describe("checks and verdict", () => {
-  it("puts every check in a known gate and every gate has a check", () => {
-    const checks = buildChecks(facts());
-    const keys = GATES.map((g) => g.key) as string[];
-    expect(checks.every((c) => keys.includes(c.gate))).toBe(true);
-    for (const g of GATES) expect(checks.some((c) => c.gate === g.key)).toBe(true);
-    expect(new Set(checks.map((c) => c.key)).size).toBe(checks.length);
-  });
-
-  it("calls a clean product easy to build", () => {
-    const v = verdict(buildChecks(facts()));
-    expect(v.reds).toBe(0);
-    expect(v.level).toBe("green");
-    expect(v.label).toBe("Easy to build");
-  });
-
-  it("goes amber when several things need care", () => {
-    const v = verdict(buildChecks(facts({ data: { boardSource: "spec", placed: false, pasteSource: "packages" }, smt: { finestPitchMm: 0.4 } })));
-    expect(v.level).toBe("amber");
-    expect(v.label).toBe("Buildable with care");
-  });
-
-  it("goes red when no line fits, hidden joints have no X-ray, or a line has no price", () => {
-    const noLine = buildChecks(facts({ smt: { lineGaps: ["L1: pitch 0.3 mm"] } }));
-    expect(noLine.find((c) => c.key === "smt.line")!.level).toBe("red");
-    expect(verdict(noLine).label).toBe("Not buildable as it stands");
-    expect(buildChecks(facts({ smt: { hidden: 2, xray: false } })).find((c) => c.key === "test.xray")!.level).toBe("red");
-    const unpriced = buildChecks(facts({ parts: { unpriced: 3 }, cost: { unpriced: 3 } }));
-    expect(unpriced.filter((c) => c.level === "red").map((c) => c.key)).toEqual(["parts.priced", "cost.complete"]);
-  });
-});
-
-describe("gated sign-off", () => {
-  const signAll = (checks = buildChecks(facts())) => {
-    let s: Signoff[] = [];
-    for (const g of GATES) {
-      const r = sign(checks, s, { gate: g.key, note: "", waivers: {} }, who, now);
-      if ("error" in r) throw new Error(r.error);
-      s = r.signoffs;
-    }
-    return s;
-  };
-
-  it("opens only the first unsigned gate", () => {
-    const checks = buildChecks(facts());
-    expect(gateStates(checks, []).map((g) => g.status)).toEqual(["open", ...Array(8).fill("waiting")]);
-    const r = sign(checks, [], { gate: "data", note: " ok ", waivers: {} }, who, now);
-    if ("error" in r) throw new Error(r.error);
-    expect(r.signoffs[0]).toMatchObject({ gate: "data", by: "u1", byName: "Asha", note: "ok", at: now.toISOString() });
-    expect(gateStates(checks, r.signoffs).map((g) => g.status).slice(0, 3)).toEqual(["signed", "open", "waiting"]);
-  });
-
-  it("refuses to skip ahead", () => {
-    const r = sign(buildChecks(facts()), [], { gate: "smt", note: "", waivers: {} }, who, now);
-    expect(r).toEqual({ error: "Sign gate 1, Files & data, first — the gates go in order." });
-  });
-
-  it("never signs a gate twice — there is no way back", () => {
-    const checks = buildChecks(facts());
-    const first = sign(checks, [], { gate: "data", note: "", waivers: {} }, who, now) as { signoffs: Signoff[] };
-    const again = sign(checks, first.signoffs, { gate: "data", note: "changed my mind", waivers: {} }, quality, now);
-    expect("error" in again && again.error).toMatch(/signed and locked/);
-  });
-
-  it("blocks a red check until Quality waives it with a reason", () => {
-    const checks = buildChecks(facts({ data: { lines: 0 } }));
-    expect(sign(checks, [], { gate: "data", note: "", waivers: {} }, who, now)).toMatchObject({ error: expect.stringContaining("is red") });
-    expect(sign(checks, [], { gate: "data", note: "", waivers: { "data.bom": "customer will send it" } }, who, now)).toEqual({ error: "Only Quality or an administrator can waive a red check." });
-    expect(sign(checks, [], { gate: "data", note: "", waivers: { "data.bom": "short" } }, quality, now)).toMatchObject({ error: expect.stringContaining("fuller reason") });
-    const ok = sign(checks, [], { gate: "data", note: "", waivers: { "data.bom": "customer will send it Monday" } }, quality, now);
-    expect("signoffs" in ok && ok.signoffs[0].waived).toEqual([{ check: "data.bom", label: "BoM lines read", reason: "customer will send it Monday" }]);
-  });
-
-  it("passes the review only when all nine gates are signed", () => {
-    const all = signAll();
-    expect(all).toHaveLength(9);
-    expect(reviewPassed(all)).toBe(true);
-    expect(reviewPassed(all.slice(0, 8))).toBe(false);
-  });
-
-  it("flags a signed gate when the product changes afterwards, without reopening it", () => {
-    const all = signAll();
-    const later = buildChecks(facts({ smt: { placements: 140 } }));
-    const states = gateStates(later, all);
-    expect(states.find((g) => g.key === "smt")).toMatchObject({ status: "signed", changed: true });
-    expect(states.find((g) => g.key === "board")).toMatchObject({ status: "signed", changed: false });
-    // The record keeps what was signed.
-    expect(all.find((s) => s.gate === "smt")!.record.find((r) => r.label === "A line that can build it")!.detail).toContain("110 placements");
-  });
-
-  it("reads stored sign-offs defensively", () => {
-    expect(readSignoffs(null)).toEqual([]);
-    expect(readSignoffs([{ gate: "nope", at: "x" }, null, { gate: "data", at: now.toISOString() }])).toHaveLength(1);
-    const checks = buildChecks(facts()).filter((c) => c.gate === "data");
-    expect(fingerprint(checks)).toContain("data.bom=green:20/120");
   });
 });

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, CircuitBoard, BadgeCheck, Banknote, Check, Layers, Leaf, ListChecks, Microchip, PackageCheck, ShieldCheck, type LucideIcon } from "lucide-react";
+import { ArrowRight, CircuitBoard, BadgeCheck, Banknote, Check, Layers, Leaf, PackageCheck, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { BomCardData } from "@/server/bom-cards";
 import { SCORE_KEYS, SCORE_LABEL, type ScoreKey, type Scores } from "@/lib/bom/scores";
 import { scoreToRisk } from "@/lib/risk";
@@ -142,13 +142,7 @@ export function BomCard({ b, compact }: { b: BomCardData; /** One slim row: the 
           <div className="num truncate text-xs text-muted-foreground">
             {b.partNumber ? `${b.partNumber} · ` : ""}rev {b.revision}
           </div>
-          <ul className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Size of the BoM">
-            <li className="inline-flex items-center gap-1" title={`${b.matched} of ${b.lines} lines matched to a part`}>
-              <ListChecks className="size-3.5" aria-hidden /> <span className={cn("num font-medium", b.matched < b.lines ? "text-risk-amber" : "text-foreground")}>{b.matched < b.lines ? `${b.matched}/${b.lines}` : b.lines}</span> lines
-            </li>
-            <li className="inline-flex items-center gap-1">
-              <Microchip className="size-3.5" aria-hidden /> <span className="num font-medium text-foreground">{b.placements.toLocaleString("en-IN")}</span> placed
-            </li>
+          <ul className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Build quantity">
             <li className="inline-flex items-center gap-1">
               <Layers className="size-3.5" aria-hidden /> <span className="num font-medium text-foreground">{b.buildQty.toLocaleString("en-IN")}</span> pcs
             </li>

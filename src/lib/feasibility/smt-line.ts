@@ -7,7 +7,9 @@ import { ASSEMBLY, type AssemblyConfig } from "@/data/assembly";
 import { isHidden, jointsOf, type AsmPart } from "./joints";
 import { padsOf, type PasteSide } from "./paste";
 import type { Panel } from "./panel";
-import type { Level } from "./gates";
+
+/** How a station stands: fine, to watch, or not possible. */
+export type Level = "green" | "amber" | "red";
 
 export type Station = {
   key: string;

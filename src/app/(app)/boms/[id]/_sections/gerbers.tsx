@@ -29,7 +29,6 @@ export default async function GerbersSection({ id }: { id: string }) {
     include: { board: { select: { source: true, files: true, widthMm: true, heightMm: true, layerCount: true, updatedAt: true } }, _count: { select: { placements: true } } },
   });
   if (!rev) notFound();
-  const linked = await db.placement.count({ where: { revisionId: id, bomLineId: { not: null } } });
   const files = (rev.board?.files ?? []) as { name: string; type: string; side: string; label?: string }[];
   // Fabrication drawings received with the layers (via plugging, drill drawings): listed, never drawn.
   const drawings = files.filter((f) => f.type === "drawing").length;
@@ -47,8 +46,8 @@ export default async function GerbersSection({ id }: { id: string }) {
         {gerbers ? `${files.length} layer files · ${rev.board!.widthMm.toFixed(1)} × ${rev.board!.heightMm.toFixed(1)} mm · ${rev.board!.layerCount} copper layers` : "No Gerbers — the board is drawn from the project spec"}
       </li>
       <li className="flex items-center gap-2">
-        <RiskDot level={placements ? (linked === placements ? "green" : "amber") : "grey"} />
-        {placements ? `${placements} placements, ${linked} linked to BoM lines` : "No centroid file — part positions are estimated"}
+        <RiskDot level={placements ? "green" : "grey"} />
+        {placements ? `${placements} placements` : "No centroid file — part positions are estimated"}
       </li>
     </ul>
   );
@@ -86,8 +85,8 @@ export default async function GerbersSection({ id }: { id: string }) {
               {
                 label: "Placements",
                 value: placements || "none",
-                tone: !placements || linked < placements ? "amber" : "green",
-                note: placements ? (linked === placements ? "all linked" : `${linked} linked`) : "positions estimated",
+                tone: placements ? undefined : "amber",
+                note: placements ? undefined : "positions estimated",
               },
             ]}
           />

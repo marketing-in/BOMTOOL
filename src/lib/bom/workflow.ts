@@ -8,7 +8,7 @@
  */
 
 /** The parts of the process the data can judge, each a section of one step's page ("box" and "line" are not steps). */
-export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "line";
+export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line";
 export type StepKey = "bom" | "gerbers" | "footprint" | "parts" | "lines" | "board" | "estimate";
 export type ViewKey = "analysis" | "supply" | "viewer" | "validation";
 
@@ -38,6 +38,8 @@ export const WORKFLOW: Step[] = [
     sections: [
       { key: "lines", label: "Our lines", path: "/lines", anchor: "line-fit" },
       { key: "route", label: "Process route", path: "/route", anchor: "route" },
+      // Solder paste and the joints on the board: what the line prints and solders (moved from the estimate, Phase 54).
+      { key: "paste", label: "Paste & joints", path: "/paste", anchor: "paste-joints" },
     ],
   },
   { key: "board", n: 5, label: "Bare board", path: "/build/board", sections: [{ key: "board", label: "Bare board", path: "/build/board", anchor: "bare-board", also: ["/build"] }] },
@@ -107,7 +109,6 @@ export type StepFacts = {
   match: { level: "green" | "amber" | "red"; hasBoard: boolean; note: string } | null;
   /** Every mismatch, BoM against board and against itself (src/lib/bom/mismatch.ts). */
   mismatch: { level: "green" | "amber" | "red"; total: number; note: string } | null;
-  review: { passed: boolean; signed: number; gates: number } | null;
   draft: { board: boolean; box: boolean } | null;
 };
 
@@ -135,15 +136,13 @@ export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
     match: !f.match ? null : !f.match.hasBoard ? { state: "todo", note: f.match.note } : { state: f.match.level === "green" ? "done" : "attention", note: f.match.note },
     mismatch: !f.mismatch ? null : { state: f.mismatch.total ? "attention" : "done", note: f.mismatch.note },
     lines: null,
-    feasibility: f.review?.passed
-      ? { state: "done", note: "Every gate signed" }
-      : f.review && f.review.signed
-        ? { state: "attention", note: `${f.review.signed} of ${f.review.gates} gates signed` }
-        : { state: "todo", note: "Not reviewed yet" },
+    // The estimate is a price, not a review: there is nothing to judge it done by.
+    feasibility: null,
     board: f.draft?.board ? { state: "done", note: "Fab or stock board chosen" } : { state: "todo", note: "Cheapest fab that fits, until one is chosen" },
     parts: null,
     box: f.draft?.box ? { state: "done", note: "Box chosen" } : null,
     route: null,
+    paste: null,
     line: null,
   };
 }

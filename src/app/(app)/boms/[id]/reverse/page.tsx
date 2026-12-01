@@ -201,7 +201,7 @@ export default async function ReversePage({ params }: { params: Promise<{ id: st
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-3">
             <h2 id="made" className="text-base font-semibold">How it is made</h2>
             <Link href={`/boms/${id}/feasibility`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-              Can we build it? <ArrowRight className="size-3" aria-hidden />
+              Estimate <ArrowRight className="size-3" aria-hidden />
             </Link>
           </div>
           <p className="px-4 py-3 text-sm">{r.build.summary}</p>

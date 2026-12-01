@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
 import { db } from "@/lib/db";
-import { GATES, readSignoffs } from "@/lib/feasibility/gates";
 import { sectionStates, type StepFacts } from "@/lib/bom/workflow";
 import { matchFootprints, matchHeldNote, matchNote, type FootprintMatch } from "@/lib/board/footprint-match";
 import { placementFit, type BoardFit } from "@/lib/board/placement-fit";
@@ -145,13 +144,12 @@ export const mismatchesFor = cache(async (revisionId: string): Promise<Mismatche
  * every page of the BoM. Null when the revision does not exist.
  */
 export const workflowFor = cache(async (revisionId: string) => {
-  const [rev, unmatched, review, drafts, match] = await Promise.all([
+  const [rev, unmatched, drafts, match] = await Promise.all([
     db.bomRevision.findUnique({
       where: { id: revisionId },
       select: { status: true, revision: true, bom: { select: { name: true } }, board: { select: { source: true } }, _count: { select: { lines: { where: { dnp: false } }, placements: true } } },
     }),
     db.bomLine.count({ where: { revisionId, dnp: false, partId: null } }),
-    db.feasibilityReview.findFirst({ where: { revisionId, status: { not: "SUPERSEDED" } }, orderBy: { createdAt: "desc" }, select: { status: true, signoffs: true } }),
     db.customerQuote.findMany({ where: { revisionId }, orderBy: { createdAt: "desc" }, select: { status: true, board: true, box: true } }),
     footprintMatchFor(revisionId),
   ]);
@@ -166,7 +164,6 @@ export const workflowFor = cache(async (revisionId: string) => {
     placements: rev._count.placements,
     match: rev.status === "DRAFT" ? null : { level: match.level, hasBoard: match.hasBoard, note: matchNote(match) },
     mismatch: mm ? { level: mm.level, total: mm.total, note: mismatchNote(mm) } : null,
-    review: review ? { passed: review.status === "PASSED", signed: new Set(readSignoffs(review.signoffs).map((s) => s.gate)).size, gates: GATES.length } : null,
     draft: { board: !!draft?.board, box: !!draft?.box },
   };
   // Red: the BoM and the board disagree (a footprint or a value), so the machine check should wait.

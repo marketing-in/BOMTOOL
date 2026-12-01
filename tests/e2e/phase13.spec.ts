@@ -49,12 +49,10 @@ test("build: choose the board, a line's source and the box, then price it in the
   await expect(page.getByText("Chosen", { exact: true }).first()).toBeVisible();
   await expect(lines.getByRole("link").nth(1).getByText(/· chosen/)).toBeVisible();
 
-  // 3 · Box — no longer a step: reached from the box gate of step 7; the extruded type, a catalogue box that fits.
+  // 3 · Box — no longer a step: reached from the Box link on step 7; the extruded type, a catalogue box that fits.
   await steps.getByRole("link", { name: /Estimate/ }).click();
   await expect(page).toHaveURL(/\/feasibility$/);
-  const boxGate = page.locator("li#gate-box");
-  await boxGate.locator("summary").click();
-  await boxGate.getByRole("link", { name: /Box step/ }).first().click();
+  await page.getByRole("link", { name: /^Box / }).click();
   await expect(page).toHaveURL(/\/build\/box$/);
   await expect(page.getByRole("navigation", { name: "Box types" })).toBeVisible();
   await page.getByRole("link", { name: /^Extruded aluminium/ }).click();
@@ -71,6 +69,9 @@ test("build: choose the board, a line's source and the box, then price it in the
   await expect(page.getByRole("navigation", { name: "On this page" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Issue quote" })).toHaveCount(0);
   await expect(page.getByText("Price a board").first()).toBeVisible();
+  // A price only: no sign-off gates, and the chosen box named on its link.
+  await expect(page.getByRole("heading", { name: "Gates" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Box .*1455N1201/ })).toBeVisible();
   const rates = page.locator("details#rates");
   await rates.locator("summary").click();
   await expect(rates.getByLabel("Build quantities")).toBeVisible();

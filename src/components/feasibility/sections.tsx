@@ -3,8 +3,8 @@ import { ArrowRight, Banknote, Clock, Crosshair, Droplet, Factory, FlaskConical,
 import type { Feasibility } from "@/server/feasibility";
 import { GROUP_LABEL, type CostGroup } from "@/lib/costing/quote";
 import { PASTE_SOURCE_LABEL } from "@/lib/feasibility/paste";
+import type { Level } from "@/lib/feasibility/smt-line";
 import { EXPENSE_KIND_LABEL, type ExpenseKind } from "@/lib/costing/expenses";
-import type { Level } from "@/lib/feasibility/gates";
 import { ASSEMBLY } from "@/data/assembly";
 import { moneyIn, qtyLabel } from "@/components/build/format";
 import { cn } from "@/lib/utils";
@@ -13,13 +13,14 @@ import { SegBar, type Seg } from "@/components/viz/seg-bar";
 import { amount, grams, mg, n0, n1, p1 } from "./format";
 
 /**
- * The figures behind "Can we build it?" (Phase 25): each a folded bar with its headline number and a small chart —
- * joints, paste, shifts, cost, the SMT line, consumables, and what we spend against what we charge. Opened, each
- * shows the same tables the page always had.
+ * The figures of a build (Phase 25): each a folded bar with its headline number and a small chart — joints and paste
+ * (shown in step 4, Line possible), shifts, cost, the SMT line, consumables, and what we spend against what we charge
+ * (step 7, Estimate).
  */
 
 type Money = ReturnType<typeof moneyIn>;
-type P = { f: Feasibility; m: Money; id: string };
+
+type P = { f: Feasibility; m: Money; id: string; /** Shown opened. */ open?: boolean };
 
 const GROUP_ORDER: CostGroup[] = ["board", "components", "box", "assembly", "test", "finish", "handling", "margin"];
 const TONE: Record<Level, { text: string; dot: string }> = {
@@ -48,7 +49,7 @@ function MoneyTile({ label, value, hint, tone }: { label: string; value: string;
   );
 }
 
-export function JointsFold({ f }: P) {
+export function JointsFold({ f, open }: P) {
   const j = f.joints;
   const segs: Seg[] = [
     { key: "aoi", label: "Seen by the camera (AOI)", value: j.inspection.aoiJoints, color: "var(--cost-1)" },
@@ -56,7 +57,7 @@ export function JointsFold({ f }: P) {
     { key: "tht", label: "Through-hole", value: j.inspection.thtJoints, color: "var(--cost-4)" },
   ];
   return (
-    <Fold id="joints" icon={Crosshair} title="Joints on one board" note={`${n0(j.placements)} placements · how each joint is inspected`} figure={`${n0(f.pinCount)} pins`} visual={<SegBar segs={segs} label="Joints by how they are inspected" legend={false} />}>
+    <Fold id="joints" open={open} icon={Crosshair} title="Joints on one board" note={`${n0(j.placements)} placements · how each joint is inspected`} figure={`${n0(f.pinCount)} pins`} visual={<SegBar segs={segs} label="Joints by how they are inspected" legend={false} />}>
       <div className="px-4 py-3">
         <SegBar segs={segs} label="Joints by how they are inspected" thick />
       </div>
@@ -115,7 +116,7 @@ export function JointsFold({ f }: P) {
   );
 }
 
-export function PasteFold({ f, m }: P) {
+export function PasteFold({ f, m, open }: P) {
   const j = f.joints;
   const heavy = { parts: f.paste.sides.reduce((s, p) => s + p.heavyParts, 0), grams: f.paste.sides.reduce((s, p) => s + p.heavyExtraG, 0) };
   const top = f.pasteByPackage.slice(0, 5);
@@ -128,6 +129,7 @@ export function PasteFold({ f, m }: P) {
   return (
     <Fold
       id="paste"
+      open={open}
       icon={Droplet}
       title="Solder paste and solder"
       note={has ? `${grams(f.pasteLot.issueG)} to issue for the lot · ${f.pasteLot.jars} × ${ASSEMBLY.paste.jarG} g jar${f.pasteLot.jars === 1 ? "" : "s"}` : "No surface-mount parts, so no paste"}
@@ -273,18 +275,18 @@ export function ShiftsFold({ f }: P) {
         ))}
       </dl>
       <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-        Material first: about {Math.ceil(f.facts.capacity.materialLeadDays / 7)} week{Math.ceil(f.facts.capacity.materialLeadDays / 7) === 1 ? "" : "s"}{f.build.leadDriver ? ` (${f.build.leadDriver})` : ""}.
+        Material first: about {Math.ceil(f.materialLeadDays / 7)} week{Math.ceil(f.materialLeadDays / 7) === 1 ? "" : "s"}{f.build.leadDriver ? ` (${f.build.leadDriver})` : ""}.
       </p>
     </Fold>
   );
 }
 
-export function CostFold({ f, m }: P) {
-  const consumables = f.facts.cost.pastePerBoard;
+export function CostFold({ f, m, open }: P) {
+  const consumables = f.pastePerBoard;
   const groups = GROUP_ORDER.filter((g) => f.quote.byGroup[g] > 0);
   const segs: Seg[] = groups.map((g) => ({ key: g, label: GROUP_LABEL[g], value: f.quote.byGroup[g], color: `var(--cost-${GROUP_ORDER.indexOf(g) + 1})`, text: m.unit(f.quote.byGroup[g]) }));
   return (
-    <Fold id="cost" icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${m.whole(f.quote.lotPrice)} the lot + ${m.whole(f.quote.nreTotal)} one-off, ex-GST`} figure={m.unit(f.quote.unitPrice)} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
+    <Fold id="cost" open={open} icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${m.whole(f.quote.lotPrice)} the lot + ${m.whole(f.quote.nreTotal)} one-off, ex-GST`} figure={m.unit(f.quote.unitPrice)} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
       <div className="px-4 py-3">
         <SegBar segs={segs} label="Cost of one board by group" thick />
         {consumables > 0 ? <p className="mt-2 text-xs text-muted-foreground">Assembly includes solder paste {m.unit(consumables)}.</p> : null}

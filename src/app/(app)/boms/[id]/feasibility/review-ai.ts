@@ -10,7 +10,7 @@ import { reviewProcess } from "@/server/assistant/process-review";
 
 export type AiReviewState = { review?: ReviewResult; mode?: "claude" | "mock"; note?: string; error?: string };
 
-/** "Review the process with AI" on Can we build it?: the route, needs, machines and rule check go to the AI. */
+/** "Review the process with AI" on the process route: the route, needs, machines and rule check go to the AI. */
 export async function reviewProcessWithAi(revisionId: string): Promise<AiReviewState> {
   const user = await requireUser();
   const [pc, lines, rev] = await Promise.all([

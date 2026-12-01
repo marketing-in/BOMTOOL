@@ -27,20 +27,21 @@ or guessed from the pads with circuitflow's guesser — and *Quote this board* t
 you then give parts ([Phase 14](docs/plans/phase-14.md)). `samples/board/` has GW-200 (Altium-style, no designators)
 and CTRL-01 (KiCad X2 with a .pos file) to try.
 
-**Can we build it?** (`/boms/<id>/feasibility`, [Phase 15](docs/plans/phase-15.md)) judges the customer's product as
-the shop floor would: solder joints a board (SMT top / bottom, through-hole, under-body) and what SPI, AOI, X-ray and
+**The figures of a build** ([Phase 15](docs/plans/phase-15.md)) look at the customer's product as the shop floor
+would: solder joints a board (SMT top / bottom, through-hole, under-body) and what SPI, AOI, X-ray and
 probe each have to check; grams of solder paste a board — measured from the Gerber paste layer, else estimated from
 the packages — and jars to issue for the lot; the price of board, components, box, assembly and paste; hours, shifts
-and working days per stage at 1, 2 or 3 shifts a day; and a verdict (*Easy to build* / *Buildable with care* / *Not
-buildable as it stands*). Nine gates are then signed in build order: a signed gate is locked, a red check needs a
-written waiver from Quality, and the only way back is an administrator starting a new review. Plant figures (paste
+and working days per stage at 1, 2 or 3 shifts a day. Joints and paste are shown in step 4 (Line possible → Paste &
+joints); price, cost split, shifts and consumables in step 7 (Estimate, `/boms/<id>/feasibility`). The verdict and
+the nine signed gates that once sat on step 7 were removed in [Phase 54](docs/plans/phase-54.md): each step shows
+its own checks. Plant figures (paste
 density, transfer, seconds per operation, shift hours) are in `src/data/assembly.ts` — set them from your own lines.
 
 **Footprints first, pictures first** ([Phase 24](docs/plans/phase-24.md), [Phase 25](docs/plans/phase-25.md)): the BoM
 and the Gerbers are uploaded together and step 3 checks every designator's package against the footprint on the board
 before the machines are asked anything. The process screens open with a picture and a number — the customer's own
 board drawn from the Gerbers with its parts on it, our lines as lanes of station icons, the route as a chain of
-steps, the nine gates as one row — and keep the tables folded under their headline figure; the explanation of any
+steps — and keep the tables folded under their headline figure; the explanation of any
 figure is behind its ⓘ. Shared pieces: `src/components/viz/`. Home and the BoM list follow
 ([Phase 26](docs/plans/phase-26.md)): every BoM is a card with its own board, a bar of its ten steps and the step
 to take next. Boards are drawn in 3D wherever they appear ([Phase 27](docs/plans/phase-27.md)): the Gerber drawing

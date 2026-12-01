@@ -138,12 +138,12 @@ export const TOUR: TourChapter[] = [
     stops: [
       {
         key: "feasibility",
-        title: "Feasibility study",
-        who: "Engineering, production, quality",
-        what: "The answer on top beside the customer's own board. Our lines are drawn as lanes of station icons and the whole process as a chain of steps — tap one to see its machine. Nine gates are signed in order; pins, paste, shifts and cost are folded underneath.",
-        tryIt: ["Tap a station that is amber to read why", "Open “Solder paste and solder” to find the paste per board and per panel"],
+        title: "The estimate",
+        who: "Sales, purchasing, production",
+        what: "What one board costs at each build quantity, the lot, the one-off costs and the delivery. The cost split, what we spend against what we charge, shifts and consumables are folded underneath, with the quantities and plant rates they are worked out from.",
+        tryIt: ["Pick another build quantity", "Open “Quantities and rates” and change the margin"],
         href: "/boms/{bom}/feasibility",
-        menu: "2 Supply → a BoM → 7 · Estimate; line fit in 4 · Line possible",
+        menu: "2 Supply → a BoM → 7 · Estimate",
       },
       {
         key: "route",
@@ -153,6 +153,15 @@ export const TOUR: TourChapter[] = [
         tryIt: ["Open a step to see the parts it handles", "Press “Show in 3D” on a step"],
         href: "/boms/{bom}/lines",
         menu: "2 Supply → a BoM → 4 · Line possible",
+      },
+      {
+        key: "paste-joints",
+        title: "Paste and joints",
+        who: "Production, engineering",
+        what: "What the line prints and solders on this board: the joints on one board and how each is inspected, the solder paste for a board and for the lot, and the SMT line station by station.",
+        tryIt: ["Open “Solder paste and solder” to find the paste per board and per panel"],
+        href: "/boms/{bom}/paste",
+        menu: "2 Supply → a BoM → 4 · Line possible → Paste & joints",
       },
     ],
   },

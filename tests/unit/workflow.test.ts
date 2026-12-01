@@ -5,7 +5,7 @@ describe("the BoM process, in seven steps", () => {
   it("runs BoM → Gerber → Footprint & mismatch → Line possible → Bare board → Components → Estimate, with no box, SMT line or quote step", () => {
     expect(WORKFLOW.map((s) => `${s.n}:${s.key}`)).toEqual(["1:bom", "2:gerbers", "3:footprint", "4:lines", "5:board", "6:parts", "7:estimate"]);
     expect(WORKFLOW.map((s) => s.label)).toEqual(["BoM", "Gerber", "Footprint & mismatch", "Line possible", "Bare board", "Components", "Estimate"]);
-    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch"], ["lines", "route"], ["board"], ["parts"], ["feasibility"]]);
+    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch"], ["lines", "route", "paste"], ["board"], ["parts"], ["feasibility"]]);
     expect(WORKFLOW.some((s) => s.sections.some((x) => x.key === "box" || x.key === "line" || (x.key as string) === "quote"))).toBe(false);
     expect(WORKFLOW.filter((s) => s.optional)).toEqual([]);
     expect(MORE.map((v) => v.key)).toEqual(["analysis", "supply", "viewer", "validation"]);
@@ -26,6 +26,8 @@ describe("the BoM process, in seven steps", () => {
     expect(at("/mismatch")).toBe("footprint/mismatch");
     expect(at("/lines")).toBe("lines/lines");
     expect(at("/route")).toBe("lines/route");
+    // Paste and joints are a section of Line possible.
+    expect(at("/paste")).toBe("lines/paste");
     expect(at("/feasibility")).toBe("estimate/feasibility");
     expect(at("/build")).toBe("board/board");
     expect(at("/build/board")).toBe("board/board");
@@ -40,6 +42,7 @@ describe("the BoM process, in seven steps", () => {
     expect(sectionHref("r1", "parts", { line: "abc", show: "short" })).toBe("/boms/r1/build/parts?line=abc&show=short#components");
     expect(sectionHref("r1", "mismatch")).toBe("/boms/r1/match#mismatches");
     expect(sectionHref("r1", "route", { qty: "500" })).toBe("/boms/r1/lines?qty=500#route");
+    expect(sectionHref("r1", "paste", { qty: "500" })).toBe("/boms/r1/lines?qty=500#paste-joints");
     // The SMT line runs in the 3D view.
     expect(sectionHref("r1", "line", { smt: "L2" })).toBe("/boms/r1/viewer?smt=L2#smt-line");
     expect(sectionHref("r1", "board")).toBe("/boms/r1/build/board#bare-board");
@@ -56,18 +59,19 @@ describe("the BoM process, in seven steps", () => {
 });
 
 describe("how far a BoM has got", () => {
-  const facts = (over: Partial<StepFacts> = {}): StepFacts => ({ mapped: true, lines: 16, unmatched: 0, gerbers: true, placements: 33, match: { level: "green", hasBoard: true, note: "33 of 33 footprints match" }, mismatch: { level: "green", total: 0, note: "No mismatches" }, review: null, draft: null, ...over });
+  const facts = (over: Partial<StepFacts> = {}): StepFacts => ({ mapped: true, lines: 16, unmatched: 0, gerbers: true, placements: 33, match: { level: "green", hasBoard: true, note: "33 of 33 footprints match" }, mismatch: { level: "green", total: 0, note: "No mismatches" }, draft: null, ...over });
 
   it("judges each section", () => {
-    const s = sectionStates(facts({ review: { passed: true, signed: 9, gates: 9 }, draft: { board: true, box: true } }));
-    expect([s.bom?.state, s.gerbers?.state, s.match?.state, s.mismatch?.state, s.feasibility?.state, s.board?.state, s.box?.state]).toEqual(["done", "done", "done", "done", "done", "done", "done"]);
+    const s = sectionStates(facts({ draft: { board: true, box: true } }));
+    expect([s.bom?.state, s.gerbers?.state, s.match?.state, s.mismatch?.state, s.board?.state, s.box?.state]).toEqual(["done", "done", "done", "done", "done", "done"]);
+    // The estimate is a price: no gates to sign, so nothing judges it done.
+    expect(s.feasibility).toBeNull();
     expect("quote" in s).toBe(false);
     expect(sectionStates(facts({ mapped: false })).bom).toEqual({ state: "attention", note: "Columns still to map" });
     expect(sectionStates(facts({ placements: 0 })).gerbers?.state).toBe("attention");
     expect(sectionStates(facts({ match: null })).match).toBeNull();
-    expect(sectionStates(facts({ review: { passed: false, signed: 3, gates: 9 } })).feasibility).toEqual({ state: "attention", note: "3 of 9 gates signed" });
     const none = sectionStates(facts({ gerbers: false, placements: 0 }));
-    expect([none.lines, none.parts, none.box, none.route, none.line]).toEqual([null, null, null, null, null]);
+    expect([none.lines, none.parts, none.box, none.route, none.paste, none.line]).toEqual([null, null, null, null, null, null]);
   });
 
   it("rolls the sections up into the step, naming the section that needs a look", () => {
@@ -78,10 +82,7 @@ describe("how far a BoM has got", () => {
     expect(stepState(step("footprint"), sectionStates(facts({ mismatch: { level: "red", total: 3, note: "3 mismatches to settle" } })))).toEqual({ state: "attention", note: "Mismatches: 3 mismatches to settle" });
     // The bare board is its own step now.
     expect(stepState(step("board"), sectionStates(facts()))).toEqual({ state: "todo", note: "Cheapest fab that fits, until one is chosen" });
-    // The estimate is one section: not reviewed is to do, some gates signed needs a look, all signed is done.
-    expect(stepState(step("estimate"), sectionStates(facts()))).toEqual({ state: "todo", note: "Not reviewed yet" });
-    expect(stepState(step("estimate"), sectionStates(facts({ review: { passed: false, signed: 3, gates: 9 } })))).toEqual({ state: "attention", note: "3 of 9 gates signed" });
-    expect(stepState(step("estimate"), sectionStates(facts({ review: { passed: true, signed: 9, gates: 9 } })))).toEqual({ state: "done", note: "Every gate signed" });
+    expect(stepState(step("estimate"), sectionStates(facts()))).toBeNull();
     // A step with no section the data can judge says nothing.
     expect(stepState(step("lines"), sectionStates(facts()))).toBeNull();
     expect(stepState(step("parts"), sectionStates(facts()))).toBeNull();
@@ -94,14 +95,14 @@ describe("how far a BoM has got", () => {
     expect(fresh.next).toMatchObject({ n: 5, key: "board", path: "/build/board", state: "todo" });
 
     // The earliest step that needs a look comes first, even when later ones are done.
-    const unmatched = stepProgress(sectionStates(facts({ unmatched: 1, review: { passed: true, signed: 9, gates: 9 }, draft: { board: true, box: false } })));
+    const unmatched = stepProgress(sectionStates(facts({ unmatched: 1, draft: { board: true, box: false } })));
     expect(unmatched.next).toMatchObject({ n: 1, key: "bom", note: "1 line not matched to a part" });
     expect(unmatched.look).toBe(1);
 
-    // Everything known done: components and line possible have no state, and there is nothing to point at.
-    const all = stepProgress(sectionStates(facts({ review: { passed: true, signed: 9, gates: 9 }, draft: { board: true, box: false } })));
-    expect(all.done).toBe(5);
-    expect(all.steps.filter((s) => s.state === "unknown").map((s) => s.key)).toEqual(["lines", "parts"]);
+    // Everything known done: line possible, components and the estimate have no state, and there is nothing to point at.
+    const all = stepProgress(sectionStates(facts({ draft: { board: true, box: false } })));
+    expect(all.done).toBe(4);
+    expect(all.steps.filter((s) => s.state === "unknown").map((s) => s.key)).toEqual(["lines", "parts", "estimate"]);
     expect(all.next).toBeNull();
   });
 });

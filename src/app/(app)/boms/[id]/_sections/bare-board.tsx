@@ -37,7 +37,8 @@ export default async function BareBoardSection({ id }: { id: string }) {
   return (
     <>
       <section aria-label="The bare board in 3D">
-        <ViewerLoader data={b.viewer} initialMode="bare" compact />
+        {/* The bare board only: no assembled board and no box here (those are the 3D view and the Components step). */}
+        <ViewerLoader data={b.viewer} initialMode="bare" compact modes={["bare", "pcb"]} />
       </section>
       {panel ? (
         <section aria-label="The panel these Gerbers came as" className="mt-6 rounded-xl border bg-card p-5">

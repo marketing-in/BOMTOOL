@@ -16,12 +16,14 @@ export function ViewerLoader({
   initialMode,
   initialLine,
   compact,
+  modes,
 }: {
   data: ViewerData;
   initialStep?: string | null;
   initialMode?: Mode;
   initialLine?: string | null;
   compact?: boolean;
+  modes?: Mode[];
 }) {
-  return <BoardViewer data={data} initialStep={initialStep} initialMode={initialMode} initialLine={initialLine} compact={compact} />;
+  return <BoardViewer data={data} initialStep={initialStep} initialMode={initialMode} initialLine={initialLine} compact={compact} modes={modes} />;
 }

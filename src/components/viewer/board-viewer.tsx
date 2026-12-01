@@ -468,12 +468,21 @@ function Screw({ x, y, z }: { x: number; y: number; z: number }) {
 
 // ───────────────────────────── Shell ─────────────────────────────
 
+const ALL_MODES: Mode[] = ["bare", "pcb", "pcba", "box"];
+const MODE_TAB: Record<Mode, { label: string; icon: typeof Box }> = {
+  bare: { label: "Bare board", icon: CircuitBoard },
+  pcb: { label: "Layers", icon: Layers },
+  pcba: { label: "PCBA", icon: Cpu },
+  box: { label: "Box-build", icon: Box },
+};
+
 export default function BoardViewer({
   data: given,
   initialStep = null,
   initialMode = "pcba",
   initialLine = null,
   compact = false,
+  modes,
 }: {
   data: ViewerData;
   initialStep?: string | null;
@@ -481,12 +490,19 @@ export default function BoardViewer({
   initialMode?: Mode;
   /** A BoM line whose parts start selected. */
   initialLine?: string | null;
-  /** Inside another page's flow: leave out the BoM list and the process route (the page shows its own). */
+  /**
+   * Inside another page's flow: the view takes the page's full width, its panels sit under it, and the BoM list and
+   * the process route are left out (the page shows its own).
+   */
   compact?: boolean;
+  /** The views offered, in the order of the tabs; all four when left out. The bare board step offers no assembled view. */
+  modes?: Mode[];
 }) {
   // No box in the spec: Box-build shows the one we would put it in, so the product can still be seen in 3D.
   const data = useMemo(() => withSuggestedBox(given), [given]);
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const offered = modes?.length ? modes : ALL_MODES;
+  const [mode, setMode] = useState<Mode>(offered.includes(initialMode) ? initialMode : offered[0]);
+  const assembled = offered.includes("pcba");
   const [overlay, setOverlay] = useState<Overlay>("real");
   const [explode, setExplode] = useState(0.4);
   const [step, setStep] = useState<string | null>(() => (data.route.some((s) => s.key === initialStep) ? initialStep : null));
@@ -502,7 +518,7 @@ export default function BoardViewer({
     setStep(key);
     const s = data.route.find((x) => x.key === key);
     if (!s?.refs.length) return;
-    if (mode === "pcb" || mode === "bare") setMode("pcba");
+    if (assembled && (mode === "pcb" || mode === "bare")) setMode("pcba");
     if (mode === "box" && shell === "closed") setShell("xray");
     if (s.side === "BOTTOM") setView("bottom");
     else if (view === "bottom") setView("iso");
@@ -510,7 +526,7 @@ export default function BoardViewer({
   const [selected, setSelected] = useState<string | null>(() => (initialLine ? (data.parts.find((p) => p.lineId === initialLine)?.refDes ?? null) : null));
   const pickPart = (ref: string) => {
     setSelected(ref);
-    if (mode === "pcb" || mode === "bare") setMode("pcba");
+    if (assembled && (mode === "pcb" || mode === "bare")) setMode("pcba");
     if (mode === "box" && shell === "closed") setShell("xray");
   };
   const [visible, setVisible] = useState<Record<string, boolean>>({});
@@ -593,8 +609,8 @@ export default function BoardViewer({
   }, [data.parts]);
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
-      <div ref={stage} className="viewer-grid relative h-[66dvh] min-h-[440px] overflow-hidden rounded-xl border xl:sticky xl:top-28 xl:h-[calc(100dvh-9rem)] xl:max-h-[820px] [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
+    <div className={cn("grid gap-4", !compact && "xl:grid-cols-[1fr_340px]")}>
+      <div ref={stage} className={cn("viewer-grid relative h-[66dvh] min-h-[440px] overflow-hidden rounded-xl border [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none [&:fullscreen]:border-0", compact ? "xl:h-[calc(100dvh-12rem)] xl:max-h-[760px]" : "xl:sticky xl:top-28 xl:h-[calc(100dvh-9rem)] xl:max-h-[820px]")}>
         {usesStudio ? (
           studio ? (
             <div className="absolute inset-0">
@@ -658,20 +674,20 @@ export default function BoardViewer({
         )}
 
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2">
-          <div role="radiogroup" aria-label="View mode" className="pointer-events-auto inline-flex rounded-md border bg-muted/90 p-0.5 backdrop-blur">
-            <button role="radio" aria-checked={mode === "bare"} className={seg(mode === "bare")} onClick={() => setMode("bare")}>
-              <CircuitBoard className="size-4" /> Bare board
-            </button>
-            <button role="radio" aria-checked={mode === "pcb"} className={seg(mode === "pcb")} onClick={() => setMode("pcb")}>
-              <Layers className="size-4" /> Layers
-            </button>
-            <button role="radio" aria-checked={mode === "pcba"} className={seg(mode === "pcba")} onClick={() => setMode("pcba")}>
-              <Cpu className="size-4" /> PCBA
-            </button>
-            <button role="radio" aria-checked={mode === "box"} className={seg(mode === "box")} onClick={() => setMode("box")} title={data.boxSuggested ? "No box in the spec: shown in the box we would suggest" : undefined}>
-              <Box className="size-4" /> Box-build
-            </button>
-          </div>
+          {offered.length > 1 ? (
+            <div role="radiogroup" aria-label="View mode" className="pointer-events-auto inline-flex rounded-md border bg-muted/90 p-0.5 backdrop-blur">
+              {offered.map((k) => {
+                const Icon = MODE_TAB[k].icon;
+                return (
+                  <button key={k} role="radio" aria-checked={mode === k} className={seg(mode === k)} onClick={() => setMode(k)} title={k === "box" && data.boxSuggested ? "No box in the spec: shown in the box we would suggest" : undefined}>
+                    <Icon className="size-4" /> {MODE_TAB[k].label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span />
+          )}
           {usesStudio ? (
             <div role="group" aria-label="Drawing" className="pointer-events-auto inline-flex rounded-md border bg-card p-0.5 text-xs">
               {(["3D", "2D"] as const).map((v) => (
@@ -760,7 +776,7 @@ export default function BoardViewer({
         ) : null}
       </div>
 
-      <aside className="space-y-4">
+      <aside className={compact ? "grid items-start gap-4 md:grid-cols-2" : "space-y-4"}>
         {boxed ? (
           <ProductPanel
             data={data}
@@ -773,7 +789,7 @@ export default function BoardViewer({
             onExplode={setExplode}
           />
         ) : null}
-        {boxed && shell === "closed" ? null : (
+        {(boxed && shell === "closed") || (compact && mode === "bare") ? null : (
           <section className="rounded-xl border bg-card p-5">
             {mode === "pcb" ? (
               <>
