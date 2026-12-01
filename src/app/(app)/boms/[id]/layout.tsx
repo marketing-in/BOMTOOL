@@ -1,5 +1,7 @@
 import { workflowFor } from "@/server/workflow";
 import { ensureLookedUp } from "@/server/jobs";
+import { db } from "@/lib/db";
+import { bringUpToDate } from "@/server/up-to-date";
 
 /** A look-up or a price refresh started from a BoM's page runs on after the page is sent: give it the time. */
 export const maxDuration = 300;
@@ -12,6 +14,9 @@ import { WorkflowFooter } from "@/components/bom/workflow-footer";
  */
 export default async function BomLayout({ children, params }: { children: React.ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
+  // A BoM saved before the tool learned something (a maker's spelling, a better board reader) is brought up to date
+  // here, once, before anything of it is shown: fixed rules, no AI, the same for every BoM (src/server/up-to-date.ts).
+  await bringUpToDate(db, id);
   const wf = await workflowFor(id);
   if (!wf) return <>{children}</>;
   // Part numbers still to look up at the distributors (a BoM uploaded before the keys were set): started here, once.

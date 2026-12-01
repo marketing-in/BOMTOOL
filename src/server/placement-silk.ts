@@ -7,15 +7,19 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { placeFromLayers, type PlaceReport } from "@/lib/board/place-from-silk";
 import { expandRefDes } from "@/lib/refdes";
+import { PART_BODIES_VERSION } from "@/knowledge/part-bodies";
 
 type Db = PrismaClient;
 type Layer = { type: string; side: string; svg: string };
 
 /**
- * Which reader made a reading. Raise it when the reader gets better: a board read by an older one is read once more
- * the next time it is looked at, so a saved BoM gets the better placing without being uploaded again.
+ * Which reader made a reading: the reader's own version (raise it when the reader gets better) together with the
+ * version of what is known about parts (src/knowledge/part-bodies.ts), because a part is seated on its pads by its
+ * pins. Raise either and a board read before is read once more the next time it is looked at, so a saved BoM gets
+ * the better placing without being uploaded again.
  */
-export const SILK_READER = 4;
+const READER = 4;
+export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
 export type SilkRun = {

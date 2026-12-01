@@ -158,6 +158,12 @@ function supplierOf(pn: string | null, header: string | undefined): string | nul
   return distributorFromHeader(header) ?? distributorFromPn(pn);
 }
 
+/**
+ * Raise when a line check is added or changed (here or in src/lib/bom/line-checks.ts): saved BoMs are then read
+ * again once and their lines' checks replaced (src/server/up-to-date.ts).
+ */
+export const LINE_CHECKS_VERSION = 1;
+
 export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMapping, aliases: AliasIndex): ScrubbedLine[] {
   const lines: ScrubbedLine[] = [];
   for (const row of rows.slice(headerRow + 1)) {

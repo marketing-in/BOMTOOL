@@ -167,6 +167,29 @@ parts standing on their lands. After matching, part numbers not in the catalogue
 **only when live keys are set** in .env; check `configured()` — empty strings are not keys. Lookups send part
 numbers only.
 
+## 9. Saved BoMs follow: raise the version of what you changed
+
+A fix that only new uploads see is half a fix. The application brings saved BoMs up to date by itself
+(`src/server/up-to-date.ts`: when a BoM or the list is opened, or `npm run boms:refresh` for all at once) — fixed
+rules, no AI, the same for every board — but only for what says it is newer:
+
+| You changed | Raise |
+| --- | --- |
+| A line check (`src/lib/bom/scrub.ts`, `line-checks.ts`) | `LINE_CHECKS_VERSION` (scrub.ts) |
+| Distributor PN rules | `DISTRIBUTOR_PNS_VERSION` |
+| A maker or spelling | nothing — the routine syncs makers and counts them |
+| The board reader (copper-pads, footprints, silk-read, place-from-silk, lands) | `READER` in `src/server/placement-silk.ts` |
+| A part's body or pins (`src/knowledge/part-bodies.ts`) | `PART_BODIES_VERSION` |
+| The aligner of file-placed parts | `ALIGNER` in `src/server/placement-align.ts` |
+
+Then prove it: `npm run boms:refresh` says what it replaced; run it again and it must say nothing was done;
+`scripts/placement-regress.ts` before and after must differ only where the fix was meant. Never write a rule that
+names one board, customer, designator or part number — if only one board needs it, the rule is not found yet.
+
+Why an old board can still look the same: its parts were placed by a pick-and-place file (the reader does not
+replace those), its line was edited in the app (its checks are left alone), or the change is not on the live site
+yet (not pushed).
+
 ## Safety
 
 - Never run `prisma migrate dev`, `migrate reset`, `db push --force-reset` or anything with `--shadow-database-url`

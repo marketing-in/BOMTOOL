@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { after } from "next/server";
+import { db } from "@/lib/db";
+import { allBehind, allDone, bringAllUpToDate } from "@/server/up-to-date";
 import Form from "next/form";
 import { Upload, Search } from "lucide-react";
 import { bomCards } from "@/server/bom-cards";
@@ -8,11 +11,27 @@ import { BomCard, ScoreLegend } from "@/components/bom/bom-card";
 
 export const metadata = { title: "BoMs" };
 
+/** Bringing every saved BoM up to date runs on after the list is sent: give it the time. */
+export const maxDuration = 300;
+
 /**
  * Every customer BoM, newest first (Phase 26: picture first): a card each with the board itself, how far the job has
  * got through its steps, the five scores and what needs a look.
  */
 export default async function BomsPage({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string }> }) {
+  // When the tool has learned something since the BoMs were last gone over, all of them are brought up to date after
+  // this page is sent — the cards then show today's checks without each BoM being opened first.
+  if (await allBehind(db)) {
+    const all = async () => {
+      await bringAllUpToDate(db);
+      await allDone(db);
+    };
+    try {
+      after(() => all().catch((e) => console.error("[up-to-date] the run over all BoMs failed", e)));
+    } catch {
+      void all().catch(() => undefined);
+    }
+  }
   const [all, filters] = await Promise.all([bomCards(), searchParams]);
   const query = filters.q?.trim().toLowerCase() ?? "";
   const cards = all.filter((b) => (!query || `${b.name} ${b.customer} ${b.partNumber ?? ""}`.toLowerCase().includes(query)) && (!filters.stage || b.stage === filters.stage));
