@@ -1,4 +1,5 @@
 import type { Prisma, Supplier } from "@prisma/client";
+import { mountFromText } from "@/lib/board/mount";
 import { db } from "@/lib/db";
 import { convert, priceAtQty } from "@/lib/currency";
 import { readBreaks } from "@/lib/pricing";
@@ -297,6 +298,8 @@ export async function upsertPartFromAdapter(ap: AdapterPart, adapter: AdapterKey
       lifecycle: ap.lifecycle ?? "UNKNOWN",
       rohs: ap.rohs ?? "UNKNOWN",
       reach: ap.reach ?? "UNKNOWN",
+      // The schema's default is SMD: a part whose own description says through-hole must not start as one.
+      mountType: mountFromText(ap.description, ap.category) === "THT" ? "THT" : "SMD",
       msl: ap.msl ?? null,
       eccn: ap.eccn ?? null,
       hsnCode: ap.hsn ?? HSN_BY_CATEGORY[slug] ?? null,

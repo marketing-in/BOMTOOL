@@ -75,7 +75,7 @@
   --card-foreground: #1a1a18;
   --popover: #ffffff;
   --popover-foreground: #1a1a18;
-  /* The current part's colour (set by data-part on <html>); ink outside the three parts. */
+  /* The current part's colour (set by data-part on <html>); ink outside the four parts. */
   --part: #1a1a18;
   --part-soft: #ecece8;
   --part-ink: #ffffff;

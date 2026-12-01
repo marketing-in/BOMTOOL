@@ -247,6 +247,40 @@ describe("the plant's answer", () => {
     expect(checkPlant([THT], needs()).summary).toMatch(/no SMT line on file/);
     expect(checkPlant([SMT], needs({ placements: 0 })).summary).toMatch(/Nothing to assemble/);
   });
+
+  it("reads a placer's finest pitch off its accuracy when its sheet states none", () => {
+    // Yamaha's sheets give placement accuracy, not a finest pitch: ±35 µm takes 0.5 mm, as the package reach says.
+    const yamaha = (accuracyMm?: number) => line("L8", "SMT", [["STENCIL_PRINTER", { maxBoardMm: [510, 460] }], ["PICK_AND_PLACE", { minChip: "0201", maxComponentHeightMm: 28, maxBoardMm: [810, 490], ...(accuracyMm ? { accuracyMm } : {}) }], ["REFLOW_OVEN", { maxBoardMm: [1000, 430] }]]);
+    const place = (l: LineIn, pitch: number) => checkLine(l, needs({ finestPitchMm: pitch }), new Set()).steps.find((x) => x.stage === "place")!;
+    expect(place(yamaha(0.035), 0.5)).toMatchObject({ level: "green", reasons: [] });
+    // Coarse pitch is fine for any placer that does 0603 or smaller.
+    expect(place(yamaha(), 0.8).level).toBe("green");
+    // No accuracy either: we cannot tell.
+    expect(place(yamaha(), 0.5).reasons).toEqual(["finest pitch the placers take is not on file"]);
+    expect(place(yamaha(0.08), 0.5).reasons).toEqual(["±80 µm placement is marginal at 0.5 mm pitch"]);
+    // Finer than 0.5 mm needs a stated pitch.
+    expect(place(yamaha(0.035), 0.4)).toMatchObject({ level: "amber", reasons: ["finest pitch the placers take is not on file"] });
+  });
+
+  it("names what really stops a step first, not a limit that is only missing", () => {
+    const l = line("L9", "SMT", [["STENCIL_PRINTER", { maxBoardMm: [510, 460] }], ["PICK_AND_PLACE", { minChip: "0201", maxComponentHeightMm: 25, maxBoardMm: [540, 350] }], ["REFLOW_OVEN", { maxBoardMm: [1000, 430] }]]);
+    const p = checkPlant([l], needs({ finestPitchMm: 0.4, tallestMm: 38.1 }));
+    expect(p.lines[0].steps.find((x) => x.stage === "place")!.reasons).toEqual(["tallest part 38.1 mm is above the 25 mm the placers handle", "finest pitch the placers take is not on file"]);
+    expect(p.summary).toBe("Our machines cannot build it as it stands: no line can do the surface-mount side — L9: tallest part 38.1 mm is above the 25 mm the placers handle.");
+  });
+
+  it("does not stop a board for hand work: through-hole and box build with no line on file are points to check", () => {
+    // A plant with SMT lines only still inserts and solders through-hole parts by hand, and builds boxes at a bench.
+    const hand = checkPlant([SMT], needs({}, { tht: { parts: 16 }, box: true }));
+    expect(hand.level).toBe("amber");
+    expect(hand.use).toEqual({ smt: "L1" });
+    expect(hand.summary).toBe("Our machines can build it: L1 for the surface-mount side. To check: no through-hole line on file — 16 through-hole parts inserted and soldered by hand; no box-build line on file — box build at a bench.");
+    // A press or a coater is a machine: without a line that has one, the board stops.
+    expect(checkPlant([SMT], needs({}, { tht: { parts: 2 }, pressFit: 1 }))).toMatchObject({ level: "red", summary: "Our machines cannot build it as it stands: no through-hole line on file for press-fit." });
+    expect(checkPlant([SMT], needs({}, { coating: true })).summary).toMatch(/no through-hole line on file for coating/);
+    // A test bench alone is a point to check.
+    expect(checkPlant([SMT], needs({}, { ict: true })).summary).toMatch(/no through-hole line on file — test at a bench/);
+  });
 });
 
 describe("looking a machine up", () => {

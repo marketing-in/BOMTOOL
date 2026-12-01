@@ -57,7 +57,7 @@ export function CurrencySwitch({ value }: { value: Currency }) {
   );
 }
 
-/** The account menu also holds the pages outside the three parts: Home, the app tour and (admins) users. */
+/** The account menu also holds the pages outside the four parts: Home, the app tour and (admins) users. */
 export function UserMenu({ name, email, roleLabel, role }: { name: string; email: string; roleLabel: string; role: Role }) {
   const others = OTHER.filter((i) => !i.permission || can(role, i.permission));
   const { theme } = useTheme();

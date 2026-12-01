@@ -5,6 +5,7 @@ import type { Currency } from "@/lib/currency";
 import { bodyFor, bodyForLine, bodyFromCopper, headerOnCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
 import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
 import { bodyOnLand, landWords } from "@/lib/board/place-from-silk";
+import { resolveMount } from "@/lib/board/mount";
 import { bodyFromFootprint, kindForLine, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
 import { analyseBox, type KitLine } from "@/lib/board/box";
@@ -157,9 +158,12 @@ export async function viewerDataWithAnalysis(
     // No part yet (a footprint read off the Gerbers, say): the footprint still says through-hole or not.
     // Neither says: a part placed on its pads is through-hole when its pads are drilled.
     const onPads = copper?.label ? (/through-hole|^DIP-/.test(copper.label) ? "THT" : "SMD") : null;
-    routeInfo.set(ref, { mount: p?.mountType ?? mountFromFootprint(footprint) ?? onPads, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
     const scores = line?.scores ?? null;
     const body = bodyOf(ref, pkg, line, footprint, copper);
+    // The catalogue marks every part SMD until someone says otherwise: the line's own words, the drilled pads and
+    // the body decide before it does (src/lib/board/mount.ts).
+    const mount = resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null });
+    routeInfo.set(ref, { mount, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
     return {
       refDes: ref,
       x,

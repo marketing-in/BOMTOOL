@@ -389,7 +389,7 @@ const atLeast = (board: [number, number], min: [number, number]) => {
 };
 
 type Judged = { level: Level; reason: string | null };
-type MachineView = { name: string; type: string; specs: MachineSpecs };
+type MachineView = { name: string; type: string; specs: MachineSpecs; /** A placer's placement accuracy, ± mm, when its sheet gives one. */ accuracyMm?: number };
 
 /**
  * One limit, judged against a machine's own spec, else the line's summary, else "not on file" (amber: we cannot
@@ -434,7 +434,18 @@ function placeChecks(placers: MachineView[], needs: BuildNeeds, cap: EffectiveCa
   const heightOwn = best(placers.map((p) => p.specs.maxComponentHeightMm), (a, b) => b - a);
   const out: Judged[] = [];
   if (s.smallestChip) out.push(judge(chipOwn, cap.minChip, (lim) => (chipIndex(s.smallestChip!) < chipIndex(lim) ? `${s.smallestChip} chips are smaller than the ${lim} the placers take` : null), "smallest chip the placers take is not on file"));
-  if (s.finestPitchMm) out.push(judge(pitchOwn, cap.minPitchMm, (lim) => (s.finestPitchMm! < lim - 1e-9 ? `${s.finestPitchMm} mm pitch is finer than the placers' ${lim} mm` : null), "finest pitch the placers take is not on file"));
+  if (s.finestPitchMm) {
+    const stated = judge(pitchOwn, cap.minPitchMm, (lim) => (s.finestPitchMm! < lim - 1e-9 ? `${s.finestPitchMm} mm pitch is finer than the placers' ${lim} mm` : null), "finest pitch the placers take is not on file");
+    // No finest pitch on the machine's sheet (Yamaha gives none): its placement accuracy answers instead, by the same
+    // rule the package reach uses (src/lib/ops/package-reach.ts) — 0.8 mm and coarser for any placer that does 0603
+    // or holds ±100 µm, 0.5–0.65 mm at ±50 µm or better, finer than that only on a stated pitch.
+    if (stated.level === "amber") {
+      const accUm = best(placers.map((p) => (p.accuracyMm !== undefined ? Math.round(p.accuracyMm * 10000) / 10 : undefined)), (a, b) => a - b);
+      const smallChips = !!chipOwn && chipIndex(chipOwn) <= chipIndex("0603");
+      if (s.finestPitchMm >= 0.8 ? smallChips || (accUm !== undefined && accUm <= 100) : s.finestPitchMm >= 0.5 && accUm !== undefined && accUm <= 50) out.push({ level: "green", reason: null });
+      else out.push(accUm !== undefined && s.finestPitchMm >= 0.5 ? { level: "amber", reason: `±${accUm} µm placement is marginal at ${s.finestPitchMm} mm pitch` } : stated);
+    } else out.push(stated);
+  }
   if (s.largestMm && sizeOwn) out.push(judge(sizeOwn, undefined, (lim) => (fits(s.largestMm!, lim) ? null : `largest part ${fmtPair(s.largestMm!)} is bigger than the placers' ${fmtPair(lim)} — place it by hand`), ""));
   if (s.tallestMm && (heightOwn || cap.maxComponentHeightMm)) out.push(judge(heightOwn, cap.maxComponentHeightMm, (lim) => (s.tallestMm! > lim ? `tallest part ${s.tallestMm} mm is above the ${lim} mm the placers handle` : null), ""));
   return out;
@@ -442,7 +453,10 @@ function placeChecks(placers: MachineView[], needs: BuildNeeds, cap: EffectiveCa
 
 function stepFrom(stage: Stage, machines: MachineView[], judged: Judged[], opts: { recommended?: boolean } = {}): StepCheck {
   const level = worst(judged.map((j) => j.level));
-  return { stage, label: STAGE_LABEL[stage], level, machines: machines.map((m) => m.name), reasons: [...new Set(judged.map((j) => j.reason).filter((r): r is string => !!r))], ...(opts.recommended ? { recommended: true } : {}) };
+  // What stops the step comes first: the plant's answer quotes a step's first reason, and it must be the real one.
+  const order = { red: 0, amber: 1, green: 2 } as Record<Level, number>;
+  const reasons = [...judged].sort((a, b) => order[a.level] - order[b.level]).map((j) => j.reason).filter((r): r is string => !!r);
+  return { stage, label: STAGE_LABEL[stage], level, machines: machines.map((m) => m.name), reasons: [...new Set(reasons)], ...(opts.recommended ? { recommended: true } : {}) };
 }
 
 function missingStep(stage: Stage, level: Level, reason: string, recommended = false): StepCheck {
@@ -455,7 +469,12 @@ export type PlantMachines = Set<string>;
 /** Every step this board needs on this line, judged by the machine that does it. */
 export function checkLine(line: LineIn, needs: BuildNeeds, plant: PlantMachines): LineCheck {
   const cap = effectiveCapability(line);
-  const views: MachineView[] = [...line.machines].sort((a, b) => a.position - b.position).map((m) => ({ name: machineName(m), type: m.type, specs: readSpecs(m.specs).specs }));
+  const views: MachineView[] = [...line.machines]
+    .sort((a, b) => a.position - b.position)
+    .map((m) => {
+      const { specs, extra } = readSpecs(m.specs);
+      return { name: machineName(m), type: m.type, specs, accuracyMm: typeof extra.accuracyMm === "number" && extra.accuracyMm > 0 ? extra.accuracyMm : undefined };
+    });
   const of = (...types: string[]) => views.filter((v) => types.includes(v.type));
   const roles: LineRole[] = [];
   const steps: StepCheck[] = [];
@@ -558,7 +577,16 @@ export function checkPlant(lines: LineIn[], needs: BuildNeeds, prefer: Partial<R
     const cands = checks.filter((c) => c.roles.includes(role)).sort((a, b) => rank(a.level) - rank(b.level) || Number(b.code === prefer[role]) - Number(a.code === prefer[role]));
     const best = cands[0];
     if (!best) {
-      gaps.push(role === "smt" ? "no SMT line on file" : role === "tht" ? "no through-hole line on file" : "no box-build line on file");
+      // No line on file for the job. Surface-mount needs one. Through-hole parts and a box are bench work a plant
+      // does without a line — inserted and soldered by hand, assembled at a bench — so they are a point to check,
+      // not a stop. A press, a coater or an in-circuit tester is a machine: without a line that has one, it stops.
+      if (role === "smt") gaps.push("no SMT line on file");
+      else if (role === "box") watch.push("no box-build line on file — box build at a bench");
+      else {
+        const machineWork = [needs.pressFit ? "press-fit" : null, needs.coating ? "coating" : null].filter(Boolean);
+        if (machineWork.length) gaps.push(`no through-hole line on file for ${machineWork.join(" and ")}`);
+        else watch.push(`no through-hole line on file — ${needs.tht.parts ? `${needs.tht.parts} through-hole part${needs.tht.parts === 1 ? "" : "s"} inserted and soldered by hand` : "test at a bench"}`);
+      }
       continue;
     }
     if (best.level === "red") {
