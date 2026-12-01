@@ -66,7 +66,12 @@ function buildBoard(group,board,parts,s,invalidate,opts={}){
  let slab;
  if(board.surface?.top){
   // Gerber boards: the board face the app drew from the customer's layers (mask, copper, finish, legend, holes).
-  slab=new THREE.Mesh(slabGeometry(THICK),[mat(look.edge,.05,.7),mat(look.core,.05,.8)]);
+  // An extruded outline has two material groups (its two faces, then its sides); a plain box has six, one a face
+  // (+x, -x, +y, -y, +z, -z). Given only two, a box draws its two ends and nothing else, and a rectangular board
+  // looked like glass from the side: every face gets its material — laminate on the four cut edges.
+  const [faceMat,sideMat]=[mat(look.edge,.05,.7),mat(look.core,.05,.8)];
+  const slabGeo=slabGeometry(THICK);
+  slab=new THREE.Mesh(slabGeo,slabGeo.type==='BoxGeometry'?[sideMat,sideMat,faceMat,faceMat,sideMat,sideMat]:[faceMat,sideMat]);
   for(const [side,src] of [['top',board.surface.top],['bottom',board.surface.bottom]]){if(!src)continue;
    const tex=texFrom(src,invalidate);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;tex.repeat.set(1/W,1/H);tex.offset.set(.5,.5);
    const m=new THREE.MeshStandardMaterial({map:tex,roughness:.5,metalness:.08,side:side==='top'?THREE.FrontSide:THREE.BackSide});m.color.setScalar(.85);
