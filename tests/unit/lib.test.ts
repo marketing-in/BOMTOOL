@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
 import { convert, formatMoney, formatMoneyCompact, priceAtQty, MOCK_FX } from "@/lib/currency";
 import { buildAliasIndex, normaliseManufacturerKey, normaliseMpn, resolveManufacturer } from "@/lib/normalise";
 import { parseSiValue } from "@/lib/units";
@@ -57,6 +58,28 @@ describe("normalisation", () => {
     expect(resolveManufacturer("Acme Parts Ltd", index)).toBeNull();
     expect(resolveManufacturer("ON Semiconductor", index)).toBe("onsemi");
     expect(resolveManufacturer(undefined, index)).toBeNull();
+  });
+  it("reads a distributor's \"maker / brand\" as the maker", () => {
+    const index = buildAliasIndex([
+      { name: "onsemi", aliases: ["ON Semiconductor", "Fairchild"] },
+      { name: "Infineon Technologies", aliases: ["Infineon", "IR"] },
+      { name: "Vishay", aliases: ["Vishay Dale"] },
+      { name: "Micro Commercial Components", aliases: ["MCC"] },
+    ]);
+    expect(resolveManufacturer("ON Semiconductor / Fairchild", index)).toBe("onsemi");
+    expect(resolveManufacturer("Infineon / IR", index)).toBe("Infineon Technologies");
+    // The brand is unknown, the maker is not.
+    expect(resolveManufacturer("Vishay / Vitramon", index)).toBe("Vishay");
+    expect(resolveManufacturer("Micro Commercial Components (MCC)", index)).toBe("Micro Commercial Components");
+    expect(resolveManufacturer("Nobody / Nothing", index)).toBeNull();
+  });
+  it("knows the makers a wire-to-board, LED and power-resistor line names", () => {
+    const index = buildAliasIndex(MANUFACTURERS.map((m) => ({ name: m.name, aliases: [...(m.shortName ? [m.shortName] : []), ...m.aliases] })));
+    expect(resolveManufacturer("JST Sales America Inc.", index)).toBe("JST");
+    expect(resolveManufacturer("Kingbright", index)).toBe("Kingbright");
+    expect(resolveManufacturer("Ohmite", index)).toBe("Ohmite");
+    expect(resolveManufacturer("TE Connectivity / Holsworthy", index)).toBe("TE Connectivity");
+    expect(resolveManufacturer("Micro Commercial Components (MCC)", index)).toBe("Micro Commercial Components");
   });
 });
 

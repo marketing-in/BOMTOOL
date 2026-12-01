@@ -253,8 +253,8 @@ describe("Gerbers only", () => {
     expect(at(res, "J4")).toMatchObject({ x: 27.54, how: "unlettered" });
     expect(at(res, "C1")).toMatchObject({ x: 42.5, how: "unlettered" });
     const found = foundFromSilk(res);
-    expect(found.parts.find((p) => p.ref === "J3")).toMatchObject({ kind: "connector", package: "2-way terminal block, 5 mm" });
-    expect(found.parts.find((p) => p.ref === "J4")).toMatchObject({ kind: "connector", package: "2-way terminal block, 5 mm" });
+    expect(found.parts.find((p) => p.ref === "J3")).toMatchObject({ kind: "connector", package: "2-way terminal block, 5.08 mm" });
+    expect(found.parts.find((p) => p.ref === "J4")).toMatchObject({ kind: "connector", package: "2-way terminal block, 5.08 mm" });
     // Drawn as the green screw terminal of its pitch, from the copper alone or from the quick look's name.
     expect(bodyOnLand("J3", { label: "1×2 through-hole, 5.08 mm", length: 8, width: 3, pads: 2, drill: 1.5 })).toMatchObject({ kind: "connector", shape: "terminal", pins: 2, pitch: 5.08 });
     expect(landWords({ kind: "connector", package: "3-way terminal block, 3.5 mm", pads: 3, tht: true, w: 10, d: 3 })).toEqual({ description: "TERMINAL BLOCK 3 POS 3.5MM", pkg: "" });
@@ -473,5 +473,26 @@ describe("the footprint check for parts placed from the pads", () => {
   it("does not call a two-pad diode on a chip-sized land a mismatch", () => {
     expect(copperCheck({ pkg: "DO-214AA", catalogPkg: null, mpn: null, catalogConfirmed: true }, "2010")).toBeNull();
     expect(copperCheck({ pkg: "SOIC-8", catalogPkg: null, mpn: null, catalogConfirmed: true }, "0805")?.level).toBe("mismatch");
+  });
+});
+
+describe("what a board prints and what a BoM writes", () => {
+  it("places a designator the board spells with a look-alike character, and says so", () => {
+    // The BoM's DO1 (letter O) is D01 (figure 0) on the silkscreen.
+    const res = place({ top: soic8(10, 10), labels: [label("D01", 10, 15)], lines: [{ refDes: "DO1", description: "IC OPAMP DUAL 8-SOIC", pkg: "SOIC-8" }] });
+    expect(at(res, "DO1")).toMatchObject({ x: 10, y: 10, how: "label" });
+    expect(res.report.missing).toEqual([]);
+    expect(res.report.respelt).toEqual([{ refDes: "DO1", printed: "D01" }]);
+    // When the BoM has both, each keeps its own.
+    const both = place({ top: [...soic8(10, 10), ...soic8(30, 10)], labels: [label("D01", 10, 15), label("DO1", 30, 15)], lines: [{ refDes: "DO1,D01", description: "IC OPAMP DUAL 8-SOIC", pkg: "SOIC-8" }] });
+    expect([at(both, "D01")?.x, at(both, "DO1")?.x]).toEqual([10, 30]);
+    expect(both.report.respelt).toBeUndefined();
+  });
+
+  it("takes an axial resistor's land with a third hole for another lead spacing as its land", () => {
+    const holes = [ring(10, 10, 3.1, 1.2), ring(10, 16, 3.1, 1.2), ring(10, 40.5, 3.1, 1.2)];
+    const res = place({ top: holes, bottom: holes.map((p) => ({ ...p })), labels: [label("R8", 10, 44)], outlines: [outline(6.5, 14, 13.5, 37)], lines: [{ refDes: "R8", description: "Wirewound Resistors - Through Hole 5W 1 ohm 1%", pkg: "Axial" }] });
+    expect(at(res, "R8")).toMatchObject({ pads: 3, tht: true, how: "label" });
+    expect(res.report.mismatches).toEqual([]);
   });
 });

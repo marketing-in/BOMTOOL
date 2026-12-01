@@ -35,9 +35,10 @@ const NAMED: [RegExp, string][] = [
   [/SOT-?223/, "SOT-223"],
   [/SOT-?89/, "SOT-89"],
   [/SOT-?323|SC-?70(?!-)/, "SOT-323"],
-  [/SOD-?123/, "SOD-123"],
-  [/SOD-?323/, "SOD-323"],
-  [/SOD-?882/, "SOD-882"],
+  // Customers write the hyphen as a space too ("SOD -123", "SOD 123").
+  [/SOD\s?-?\s?123/, "SOD-123"],
+  [/SOD\s?-?\s?323/, "SOD-323"],
+  [/SOD\s?-?\s?882/, "SOD-882"],
   [/TO-?220/, "TO-220"],
   [/TO-?263|D2PAK/, "TO-263"],
   [/TO-?252|\bDPAK/, "TO-252"],

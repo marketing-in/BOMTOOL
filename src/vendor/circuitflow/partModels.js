@@ -4,7 +4,7 @@
 
 // A part can name its model outright (p.model: the app sets it from what the BoM line says the part is, with
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
-const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak']);
+const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial']);
 
 export function modelKind(p){
  if(p.model&&MODELS.has(p.model))return p.model;
@@ -89,6 +89,8 @@ export function buildBody(THREE,p,s,{mat,partPads}){
  const marked=(bg,lines)=>{const tex=markingTexture(THREE,lines,w/d,bg);if(!tex)return black;const top=new THREE.MeshStandardMaterial({map:tex,roughness:.7,metalness:.05});const side=mat(parseInt(bg.slice(1),16),.1,.72);return [side,side,top,side,side,side]};
  const label=[String(p.mpn||p.value||'').slice(0,16),String(p.ref)].filter(Boolean);
  switch(kind){
+  case 'axial':{const r=Math.min(d,h)/2;geo=new THREE.CylinderGeometry(r,r,w,32);geo.rotateZ(Math.PI/2);material=mat(tone(0xd8d4c8),.02,.62);break}
+  case 'buzzer':{const r=Math.min(w,d)/2;geo=new THREE.CylinderGeometry(r,r,h,40);material=mat(0x1b1b1d,.08,.55);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
   case 'smdcan':{geo=new THREE.BoxGeometry(w*1.04,h*.1,d*1.04);geo.translate(0,-h*.45,0);material=black;break}
   case 'tantalum':{geo=new THREE.BoxGeometry(w*.86,h,d);material=mat(0xd2a03a,.05,.55);break}
@@ -156,6 +158,21 @@ export function buildBody(THREE,p,s,{mat,partPads}){
   case 'tantalum':{// Moulded tantalum: amber body, darker anode band (+ end), tin terminations.
    add(mesh,new THREE.BoxGeometry(w*.12,h*1.01,d*1.01),mat(0x7a4f1a,.05,.6),-w*.33,0,0);for(const k of [-1,1])add(mesh,new THREE.BoxGeometry(w*.08,h*.55,d*.7),metal,k*w*.46,-h*.22,0);break}
   case 'film':{for(const k of [-1,1])add(mesh,new THREE.CylinderGeometry(Math.min(w,d)*.05,Math.min(w,d)*.05,h*.04,10),metal,k*w*.4,-h/2-h*.02,0);break}
+  case 'axial':{// An axial part lying on the board: its wire leads run out of the ends and bend down to the holes.
+   const r=Math.min(d,h)/2,lead=Math.max(.012,r*.14),reach=Math.max(w/2+lead*2,pitch/2),out=reach-w/2;
+   for(const sgn of [-1,1]){
+    const run=add(mesh,new THREE.CylinderGeometry(lead,lead,out,10),metal,sgn*(w/2+out/2),0,0);run.rotation.z=Math.PI/2;
+    add(mesh,new THREE.CylinderGeometry(lead,lead,h/2+.02,10),metal,sgn*reach,-(h/2+.02)/2,0);
+    add(mesh,new THREE.CylinderGeometry(r*1.02,r*1.02,w*.05,24),mat(0xb9b5a8,.05,.6),sgn*(w/2-w*.025),0,0).rotation.z=Math.PI/2}
+   break}
+  case 'buzzer':{const r=Math.min(w,d)/2;
+   // A board-mount sounder: a black can with a raised rim, the sound hole in the middle of its top, and the "+" of
+   // its positive pin moulded beside it.
+   add(mesh,new THREE.TorusGeometry(r*.93,r*.05,8,40),mat(0x111113,.1,.5),0,h/2,0).rotation.x=Math.PI/2;
+   add(mesh,new THREE.CylinderGeometry(r*.2,r*.2,.004,24),mat(0x050505,.0,.95),0,h/2+.003,0);
+   add(mesh,new THREE.CylinderGeometry(r*.98,r*.98,h*.06,40),mat(0x26272a,.05,.8),0,-h/2+h*.03,0);
+   add(mesh,new THREE.BoxGeometry(r*.3,.004,r*.07),mat(0xd8d8d8,.0,.7),r*.55,h/2+.003,0);add(mesh,new THREE.BoxGeometry(r*.07,.004,r*.3),mat(0xd8d8d8,.0,.7),r*.55,h/2+.003,0);
+   break}
   case 'electrolytic':{const r=Math.min(w,d)/2;
    // Rubber seal at the foot, the crimp groove near the top, and a snap-in can's plastic top disc.
    add(mesh,new THREE.CylinderGeometry(r*1.004,r*1.004,h*.03,32),mat(0x2b2b2b,.05,.9),0,-h/2+h*.015,0);add(mesh,new THREE.TorusGeometry(r*1.0,r*.035,8,32),mat(0x121212,.2,.5),0,h/2-r*.22,0).rotation.x=Math.PI/2;

@@ -247,7 +247,20 @@ function leadPads(pads: CopperPads): CopperPad[] {
   const onTop = indexOf(top);
   const all = [...top, ...pads.bottom.filter((p) => p.hole > 0 && !onTop(p.x - 0.15, p.y - 0.15, p.x + 0.15, p.y + 0.15).length)];
   const vias = openVias(all);
-  return all.filter((p) => !vias.has(p));
+  const under = inPad(pads);
+  return all.filter((p) => !vias.has(p) && !under(p));
+}
+
+/**
+ * A plated hole drilled through a big surface-mount pad — the heat vias in a DPAK's or a D2PAK's tab — is that pad's,
+ * not a lead of anything: without this, two such holes side by side read as a two-pin connector lying on a
+ * transistor. The pad must be several times the ring round the hole, and the hole no bigger than a small lead's.
+ */
+function inPad(pads: CopperPads): (p: CopperPad) => boolean {
+  const big = [...pads.top, ...pads.bottom].filter((q) => q.hole <= 0 && Math.min(q.w, q.h) >= 3);
+  if (!big.length) return () => false;
+  const near = indexOf(big, 8);
+  return (p) => p.hole <= 1.5 && Math.max(p.w, p.h) <= 2.2 && near(p.x - 8, p.y - 8, p.x + 8, p.y + 8).some((q) => Math.abs(p.x - q.x) <= q.w / 2 - p.w / 4 && Math.abs(p.y - q.y) <= q.h / 2 - p.h / 4 && area(q) >= 4 * area(p));
 }
 
 /** A hole this big is for a screw or a peg, not a lead; such a pad is never grouped. */
@@ -384,6 +397,39 @@ function throughHole(all: CopperPad[], hints: OutlineHint[]): Group[] {
       used.add(p).add(q);
       weak.push({ pads: [p, q], rotation: turn(Math.abs(p.x - q.x) >= Math.abs(p.y - q.y) ? "x" : "y"), kind: "tht-other" });
     }
+  }
+  // A long axial part (a power resistor) drawn for two lead spacings: one hole at one end, two close together at the
+  // other, all on one line, and the body printed between them. The pair alone reads as a two-pin row and the far
+  // hole as a lone pad; the outline that runs from the pair towards the lone pad makes the three one part.
+  for (const p of free) {
+    if (used.has(p) || p.hole >= SCREW_HOLE) continue;
+    const mate = weak
+      // The far end's pad may be drawn a size smaller than the pair's: the same lead, about the same hole.
+      .filter((g) => g.kind === "tht-row" && g.pads.length === 2 && Math.abs(g.pads[0].hole - p.hole) <= 0.35 && Math.max(p.w, p.h) >= 0.6 * Math.max(g.pads[0].w, g.pads[0].h) && Math.max(p.w, p.h) <= 1.5 * Math.max(g.pads[0].w, g.pads[0].h))
+      .map((g) => {
+        const axis: Axis = g.rotation ? "y" : "x";
+        const across = cross(axis);
+        if (Math.abs(at(p, across) - at(g.pads[0], across)) > 0.15) return null;
+        const nearest = [...g.pads].sort((a, b) => Math.abs(at(a, axis) - at(p, axis)) - Math.abs(at(b, axis) - at(p, axis)))[0];
+        const gap = Math.abs(at(nearest, axis) - at(p, axis));
+        const pitch = Math.abs(at(g.pads[0], axis) - at(g.pads[1], axis));
+        if (gap < 2 * pitch || gap > 60) return null;
+        const [lo, hi] = [Math.min(at(nearest, axis), at(p, axis)), Math.max(at(nearest, axis), at(p, axis))];
+        // The printed body: an outline on the line, covering most of the way between the pair and the lone pad.
+        const body = hints.some((h) => {
+          const [h0, h1, a0, a1] = axis === "x" ? [h.x0, h.x1, h.y0, h.y1] : [h.y0, h.y1, h.x0, h.x1];
+          return at(p, across) > a0 && at(p, across) < a1 && a1 - a0 <= 16 && Math.min(h1, hi) - Math.max(h0, lo) >= 0.6 * gap;
+        });
+        // Nothing else stands between them.
+        const clear = !leads.some((q) => q !== p && !g.pads.includes(q) && Math.abs(at(q, across) - at(p, across)) < 1.5 && at(q, axis) > lo + 0.5 && at(q, axis) < hi - 0.5);
+        return body && clear ? { g, gap } : null;
+      })
+      .filter((m): m is { g: Group; gap: number } => !!m)
+      .sort((a, b) => a.gap - b.gap)[0];
+    if (!mate) continue;
+    used.add(p);
+    mate.g.pads = [...mate.g.pads, p];
+    mate.g.kind = "tht-other";
   }
   for (const p of free) if (!used.has(p)) weak.push({ pads: [p], rotation: 0, kind: p.hole >= 2.5 ? "mount-hole" : "single" });
 
@@ -551,6 +597,52 @@ function draft(smd: CopperPad[], blockers: CopperPad[]): Draft {
   return { smd, blockers, taken, groups, rows, alone: pairEdges(smd.filter((p) => !taken.has(p) && !inRow.has(p)), smd, blockers, []) };
 }
 
+/** Row spacings (pad centre to pad centre) of surface-mount DIP lands: gull-wing bent leads of a 7.62 mm body, mm. */
+const SMD_DIP_ROWS: [number, number] = [7.3, 10.7];
+
+/**
+ * Surface-mount DIPs: opto-couplers ("SMD-4", "DIP-8 SMD") and other DIP parts with their leads bent out. Their pads
+ * stand at 2.54 mm like a through-hole DIP's, nearly square, in two rows a body apart with nothing between. Read as
+ * leads they are too short (a lead row wants pads longer than wide) and read as chips each side's neighbours pair
+ * off as a "1206" — so half an opto-coupler was named, and the other half left over. Told from chips by the pitch:
+ * no chip has its two pads exactly 2.54 mm apart with another pair exactly opposite. When the board uses the same
+ * pads at the same distance standing alone, they are chips after all.
+ */
+function dipLands(d: Draft): Group[] {
+  const { smd, taken } = d;
+  const free = smd.filter((p) => !taken.has(p) && Math.min(p.w, p.h) >= 1 && Math.max(p.w, p.h) <= 2.8 && !(p.shape === "round" && Math.abs(p.w - p.h) <= 0.03));
+  const inBox = indexOf(smd);
+  const blocks: { a: Row; b: Row }[] = [];
+  const used = new Set<CopperPad>();
+  for (const axis of ["x", "y"] as const) {
+    const across = cross(axis);
+    const rows = rowsAlong(free, axis, () => 2.75, (a, b, s) => samePad(a, b) && Math.abs(s - 2.54) <= 0.06);
+    for (const a of rows)
+      for (const b of rows) {
+        if (a === b || rowLine(b) <= rowLine(a) || a.pads.length !== b.pads.length || a.pads.length > 12) continue;
+        if (a.pads.some((p) => used.has(p)) || b.pads.some((p) => used.has(p)) || !samePad(a.pads[0], b.pads[0])) continue;
+        if (Math.abs(at(a.pads[0], axis) - at(b.pads[0], axis)) > 0.12) continue;
+        const q = rowLine(b) - rowLine(a);
+        if (q < SMD_DIP_ROWS[0] || q > SMD_DIP_ROWS[1]) continue;
+        // Nothing but the body between the rows.
+        const [s, e] = [at(a.pads[0], axis) - 0.6, at(a.pads[a.pads.length - 1], axis) + 0.6];
+        const [lo, hi] = [rowLine(a) + size(a.pads[0], across) / 2 + 0.2, rowLine(b) - size(a.pads[0], across) / 2 - 0.2];
+        if ((axis === "x" ? inBox(s, lo, e, hi) : inBox(lo, s, hi, e)).length) continue;
+        for (const p of [...a.pads, ...b.pads]) used.add(p);
+        blocks.push({ a, b });
+      }
+  }
+  // The same pads at the same distance standing on their own elsewhere: the board's chips, not DIP leads.
+  const out: Group[] = [];
+  for (const { a, b } of blocks) {
+    const key = pairKey(a.pads[0], a.axis);
+    if (d.alone.some((e) => e.key === key && Math.abs(e.d - 2.54) <= 0.1 && !(used.has(e.a) && used.has(e.b)))) continue;
+    for (const p of [...a.pads, ...b.pads]) taken.add(p);
+    out.push({ pads: [...a.pads, ...b.pads], rotation: turn(a.axis), kind: "dual" });
+  }
+  return out;
+}
+
 /**
  * The ICs of one side: quads, duals and tab parts from the rows of leads. What is left over goes to the two-pad
  * pairing. `seen` is what the board shows standing alone as two-pad parts: four diodes side by side make two rows of
@@ -558,7 +650,7 @@ function draft(smd: CopperPad[], blockers: CopperPad[]): Draft {
  */
 function assemble(d: Draft, seen: Seen): Work {
   const { smd, taken } = d;
-  const groups = [...d.groups];
+  const groups = [...d.groups, ...dipLands(d)];
   // Chips end to end at an even spacing are not a row of leads when the board uses that chip on its own too.
   const rows = d.rows.filter((r) => !(chipChain(r) && seenAs(seen, pairKey(r.pads[0], r.axis), r.pitch)));
   const pairs = facingRows(rows).filter((f) => !seenAs(seen, pairKey(f.a.pads[0], cross(f.a.axis)), f.gap));
@@ -642,6 +734,21 @@ function tabFor(leads: CopperPad[], axis: Axis, pads: CopperPad[], taken: Set<Co
     if (gap >= 0.35 * span && gap <= 7 && gap < bg) [best, bg] = [t, gap];
   }
   return best;
+}
+
+/**
+ * The tab of a two-lead power part, when these two alike pads on one line are its leads: longer than wide, far apart
+ * for their width (unlike a chip's two pads), and a big pad about as wide as the two together facing the middle
+ * between them.
+ */
+function tabOfLeads(pair: { a: CopperPad; b: CopperPad; axis: Axis }, pool: CopperPad[], taken: Set<CopperPad>): CopperPad | null {
+  const { axis } = pair;
+  if (size(pair.a, cross(axis)) < 1.2 * size(pair.a, axis)) return null;
+  const leads = [pair.a, pair.b].sort((a, b) => at(a, axis) - at(b, axis));
+  if (at(leads[1], axis) - at(leads[0], axis) < 2.5 * size(leads[0], axis)) return null;
+  const tab = tabFor(leads, axis, pool, taken);
+  if (!tab || area(tab) < 4 * area(leads[0]) || size(tab, axis) < 0.8 * (at(leads[1], axis) - at(leads[0], axis))) return null;
+  return tab;
 }
 
 // ───────────────────────────── Surface-mount: two-terminal parts ─────────────────────────────
@@ -749,10 +856,19 @@ const OUTLINED = 1e12;
 function tiles(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<string>, hints: OutlineHint[]): Tile[] {
   const out: Tile[] = [];
   const own = owners(w.all, hints);
+  // The tabs of two-lead power parts (a DPAK with no middle lead): each belongs to the two leads facing it. Two such
+  // parts side by side have alike tabs on one line, and those must not be taken for one big two-pad part — the
+  // leads would then be left as "chips" of their own.
+  const tabs = new Set<CopperPad>();
+  for (const e of edges) {
+    const tab = tabOfLeads(e, w.pool, new Set());
+    if (tab) tabs.add(tab);
+  }
   const degree = new Map<CopperPad, number>();
   for (const e of edges) for (const p of [e.a, e.b]) degree.set(p, (degree.get(p) ?? 0) + 1);
   for (const e of edges) {
     const [oa, ob] = [own.get(e.a), own.get(e.b)];
+    if (tabs.has(e.a) && tabs.has(e.b)) continue;
     // Each pad in its own two-pad outline: two parts side by side, whatever the distances say.
     if (oa && ob && oa.hint !== ob.hint && oa.holds === 2 && ob.holds === 2) continue;
     const outlined = oa && ob && oa.hint === ob.hint && oa.holds === 2;
@@ -916,12 +1032,8 @@ function pairUp(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<
   for (const g of groups) {
     if (g.pads.length !== 2 || g.kind) continue;
     const axis: Axis = g.rotation ? "y" : "x";
-    if (size(g.pads[0], cross(axis)) < 1.2 * size(g.pads[0], axis)) continue;
-    const leads = [...g.pads].sort((a, b) => at(a, axis) - at(b, axis));
-    // Far apart for their width, unlike a chip's two pads, and a tab about as wide as the two together.
-    if (at(leads[1], axis) - at(leads[0], axis) < 2.5 * size(leads[0], axis)) continue;
-    const tab = tabFor(leads, axis, w.pool, taken);
-    if (!tab || area(tab) < 4 * area(leads[0]) || size(tab, axis) < 0.8 * (at(leads[1], axis) - at(leads[0], axis))) continue;
+    const tab = tabOfLeads({ a: g.pads[0], b: g.pads[1], axis }, w.pool, taken);
+    if (!tab) continue;
     taken.add(tab);
     g.pads = [...g.pads, tab];
     g.kind = "sot";

@@ -7,7 +7,7 @@ import { placementFit, type BoardFit } from "@/lib/board/placement-fit";
 import { copperPads, type CopperPads } from "@/lib/board/copper-pads";
 import { bodyFromFootprint, mountFromFootprint } from "@/lib/board/find-parts";
 import { findMismatches, mismatchNote, type Mismatches } from "@/lib/bom/mismatch";
-import { silkRunOf } from "@/server/placement-silk";
+import { SILK_READER, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
 import { getCache } from "@/server/sourcing/cache";
 import { boardHead, fullArtwork, slimArtwork } from "@/server/board-art";
 import { ensureAligned } from "@/server/placement-align";
@@ -17,8 +17,25 @@ import { ensureAligned } from "@/server/placement-align";
  * the placements, so the footprint check, the mismatches and the pictures all see the parts where they really sit.
  */
 export const alignedOnce = cache(async (revisionId: string): Promise<void> => {
+  await silkReadAgain(revisionId);
   await ensureAligned(db, revisionId).catch((e) => console.error(`Aligning placements of ${revisionId} failed:`, e));
 });
+
+/**
+ * A board whose parts were placed off its silkscreen by an older reader is read once more by the current one (the
+ * reader's version is kept with the reading), so a saved BoM gets the better placing without being uploaded again.
+ * Placements a file gave are never touched, and a board that failed to read is left alone.
+ */
+async function silkReadAgain(revisionId: string): Promise<void> {
+  try {
+    const board = await db.boardModel.findUnique({ where: { revisionId }, select: { source: true, alignment: true } });
+    const run = board?.source === "gerber" ? silkRunOf(board.alignment) : null;
+    if (!run || run.error || run.version === SILK_READER) return;
+    await placeFromSilkscreen(db, revisionId, { once: true });
+  } catch (e) {
+    console.error(`Reading the placements of ${revisionId} again failed:`, e);
+  }
+}
 
 /**
  * Where the board's Gerber drawing sits in the placements' own frame, without loading the drawing itself (it is

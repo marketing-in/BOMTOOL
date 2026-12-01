@@ -270,6 +270,49 @@ describe("the body a BoM line describes", () => {
   });
 });
 
+describe("parts a board reader has to know by name", () => {
+  it("reads a board-mount buzzer: a round can on two pins, sized by what the line says", () => {
+    expect(read(line("HOUSE-0100", "5V BUZZER - PCB MOUNT", "BUZZER", "LS1"))).toEqual(["buzzer", 12, 12, 9.5]);
+    expect(line("HOUSE-0100", "5V BUZZER - PCB MOUNT", "BUZZER")).toMatchObject({ pins: 2, pitch: 7.6 });
+    expect(line("HOUSE-0101", "MAGNETIC TRANSDUCER 3V 9MM TH")).toMatchObject({ shape: "buzzer", length: 9, pitch: 5 });
+    expect(line("HOUSE-0102", "PIEZO SOUNDER 12V DIA 23MM")).toMatchObject({ shape: "buzzer", length: 23, pitch: 10 });
+    // A driver for one, or a surface-mount sounder, is not this part.
+    expect(line("HOUSE-0103", "IC BUZZER DRIVER SOT-23-6")?.shape).not.toBe("buzzer");
+    expect(line("HOUSE-0104", "BUZZER MAGNETIC 3V SMD")).toBeNull();
+  });
+
+  it("reads opto-couplers and DIPs with bent-out leads as surface-mount parts at 2.54 mm", () => {
+    // Four pins: 4.6 mm long; the land is two rows of two pads.
+    const four = line("EL817S1(TA)", "Transistor Output Optocouplers SMD LEAD BEND", "SMD-4");
+    expect(four).toMatchObject({ kind: "gullwing", pins: 4, pitch: 2.54 });
+    expect(four?.shape).toBeUndefined();
+    expect(line("HCPL-3120-500E", "Logic Output Opto-couplers Photocoupler gate drive", "DIP-8 SMD")).toMatchObject({ kind: "gullwing", pins: 8, pitch: 2.54 });
+    expect(line("HOUSE-0110", "IC TIMER", "DIP-8 SMD")).toMatchObject({ kind: "gullwing", pins: 8 });
+    expect(line("HOUSE-0110", "IC TIMER", "DIP-8 SMD")?.shape).toBeUndefined();
+    // Through the board it stays a DIP.
+    expect(line("HOUSE-0111", "OPTOCOUPLER TRANSISTOR OUT 4-DIP", "DIP-4")?.shape).toBe("dip");
+  });
+
+  it("sizes an axial power resistor by its rating", () => {
+    expect(line("HOUSE-0120", "Wirewound Resistors - Through Hole 5W 1 ohm 1%", "Axial", "R8")).toMatchObject({ shape: "axial", length: 16.5, pitch: 25.4, pins: 2 });
+    expect(line("HOUSE-0121", "RES CEMENT 10W 0.47 OHM AXIAL", "", "R9")).toMatchObject({ shape: "axial", length: 44.5 });
+    expect(line("HOUSE-0122", "RES 10K OHM 1% 1/8W 0805")?.shape).toBeUndefined();
+    // "Axial" alone on a diode is not a resistor.
+    expect(line("HOUSE-0123", "DIODE GEN PURP 1KV 1A", "AXIAL", "D4")?.shape).not.toBe("axial");
+  });
+
+  it("knows a Molex Milli-Grid header is two rows at 2 mm, with the circuits in its number", () => {
+    expect(line("55959-1430", "Headers & Wire Housings 14 Ckt Housing")).toMatchObject({ shape: "box-header", pins: 14, pitch: 2 });
+    expect(line("87832-2620", "CONN HEADER VERT 26POS 2MM")).toMatchObject({ shape: "box-header", pins: 26, pitch: 2 });
+    expect(line("HOUSE-0130", "MILLI-GRID HEADER 10 CKT")).toMatchObject({ pins: 10, pitch: 2 });
+  });
+
+  it("reads a diode package written with a space for its hyphen", () => {
+    expect(read(line("HOUSE-0140", "Rectifiers 1A 1000V", "SOD -123"))).toEqual(["molded", 2.7, 1.6, 1.1]);
+    expect(read(line("HOUSE-0141", "DIODE SCHOTTKY 40V 1A", "SOD 323"))).toEqual(["molded", 1.7, 1.3, 0.95]);
+  });
+});
+
 describe("the knowledge table", () => {
   it("is versioned, and every recogniser has a name, something to match and a source note", () => {
     expect(PART_BODIES_VERSION).toBeGreaterThanOrEqual(1);

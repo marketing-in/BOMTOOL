@@ -15,7 +15,7 @@ type Layer = { type: string; side: string; svg: string };
  * Which reader made a reading. Raise it when the reader gets better: a board read by an older one is read once more
  * the next time it is looked at, so a saved BoM gets the better placing without being uploaded again.
  */
-export const SILK_READER = 2;
+export const SILK_READER = 3;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
 export type SilkRun = {
@@ -35,6 +35,8 @@ export type SilkRun = {
   unchecked: string[];
   /** Placed designators whose rotation is only the footprint's axis: nothing on the board says which way round. */
   axisOnly: string[];
+  /** BoM designators the board prints with a look-alike character (DO1 printed D01): placed, and worth saying. */
+  respelt?: PlaceReport["respelt"];
   /** Why the board could not be read, when the reading failed: kept so a board that fails is not read on every view. */
   error?: string;
   at: string;
@@ -120,6 +122,7 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     mismatches: res.report.mismatches,
     unchecked: res.report.unchecked,
     axisOnly: res.placements.filter((p) => !p.turn).map((p) => p.refDes),
+    ...(res.report.respelt?.length ? { respelt: res.report.respelt } : {}),
     at: new Date().toISOString(),
   };
   await db.$transaction([

@@ -1,69 +1,149 @@
 ---
 name: bom-verification
-description: Verify a customer's BoM and its Gerbers the way this EMS platform does — columns read (MPN, maker, CAD footprint, designators, quantity, distributor part numbers such as Digi-Key / Mouser / LCSC), every line checked (part number against description and package, package conflicts, makers, distributor PNs, custom parts), the board's silkscreen placements and copper checked against the BoM — and turn whatever the app does not know yet into knowledge entries with tests. Use whenever the user gives a BoM (xlsx / csv) with or without a Gerber zip / rar and asks to verify, validate, check, read or "make it refined", says "every BoM I give is like this file", or uploads a BoM whose lines come out unmatched, mis-read or flagged wrongly.
+description: Verify a customer's BoM and its Gerbers the way this EMS platform does — columns read (MPN, maker, CAD footprint, designators, quantity, distributor part numbers such as Digi-Key / Mouser / LCSC), every line checked (part number against description and package, package conflicts, makers, distributor PNs, custom parts), the board's silkscreen placements and copper checked against the BoM — and turn whatever the app does not know yet into knowledge entries with tests. Use whenever the user gives a BoM (xlsx / csv) with or without a Gerber zip / rar and asks to verify, validate, check, read or "make it refined", says "every BoM I give is like this file", or uploads a BoM whose lines come out unmatched, mis-read or flagged wrongly. Also use when a board's parts come out placed wrongly from its Gerbers (a name on the wrong land, connectors or pin parts not found, transistors or opto-couplers split, a buzzer or other part 'could not be compared'), or when the user asks to make the reader or this skill better: it draws a placement picture to see every fault, fixes the reader with a made-up board as test, and checks no other board got worse.
 ---
 
 # BoM + Gerber verification
 
-The user's customers send BoMs like "THINKSEMI BOM FOR VERIFICATION PURPOSE" (rev A): a Digi-Key style export with
-line no. · Manufacturer Part No. · Digi-Key description ("CAP CER 10UF 25V 10% X5R 0805", "IC REG LDO ADJ 1A
-SOT223") · Manufacturer · CAD footprint name (CC0805N, RC0805N, SO8-P50-A157, TO220U, DO-214-AA, DR74 …) · Ref Des
-(comma lists, any order) · Quantity · Part Number (Digikey), with a Gerber zip of the same board. A verification BoM
-carries deliberate traps; find them all and say exactly what is wrong. Never invent stock, prices or lifecycle.
+The user's customers send BoMs in two usual forms — a Digi-Key style export (line no. · Manufacturer Part No. ·
+description · Manufacturer · CAD footprint name · Ref Des · Quantity · Digi-Key PN) and a Mouser style one (S.NO ·
+Description · Reference · Qty · Mfg part number · Manufacturer · Package, makers written "Maker / Brand") — each
+with a Gerber zip of the board. A verification
+BoM carries deliberate traps; find them all and say exactly what is wrong. Never invent stock, prices or lifecycle.
+
+Work in this order. Each step has a tool; do not skip the picture.
 
 ## 1. Read the files with the app's own readers (no database, nothing sent anywhere)
 
 ```bash
-npx tsx scripts/verify-bom.ts "<bom.xlsx|.csv>" "<gerbers.zip|.rar|folder>" --out <scratchpad>/report.md
+npx tsx scripts/verify-bom.ts "<bom.xlsx|.xls|.csv>" "<gerbers.zip|.rar|folder>" --out <scratchpad>/report.md
 ```
 
-The report gives: the columns as read, the board (designators read off the silkscreen, placed N of M, missing and
-extra designators), findings red first, and **knowledge gaps**. Read the source sheet yourself too (openpyxl with
-`python3 -E`) — the report is only as good as the app's readers.
+Give it the files under their own names: the report compares the issue of the design the two names carry (a BoM
+for V1.1 with Gerbers of V1.0). The report gives: the columns as read, the board (designators read off the
+silkscreen, placed N of M, missing and extra designators), findings red first, and **knowledge gaps**. Read the
+source sheet yourself too — the report is only as good as the app's readers.
 
-## 2. Check every trap a verification BoM hides
+## 2. Look at the board: the placement picture
+
+```bash
+npx tsx scripts/placement-picture.ts "<bom>" "<gerbers>" --out <scratchpad>/pic            # top side
+npx tsx scripts/placement-picture.ts "<bom>" "<gerbers>" --out <scratchpad>/pic --side bottom
+```
+
+It writes `placements-<side>.html` (copper, drills and silkscreen with every footprint boxed and named) and
+`placements.json` (every placement, footprint and label as data). Screenshot the HTML with Playwright and read the
+image — whole board first, then crops of every crowded area (set the SVG's `viewBox` to the crop in board mm).
+Green box = placed by its printed designator, orange = placed by fit, grey dashed = a footprint nobody claimed,
+red text ✗ = a designator read off the silkscreen that was not placed.
+
+A board is read right when every name sits on the land its own silkscreen prints it at. Go over the picture for:
+
+| What you see | What it means | Where it is fixed |
+| --- | --- | --- |
+| A connector or pin part with one pad boxed and its other pin bare; "1×2 … 12 mm" across two connectors | Pads drawn as short thick strokes, not flashes (pin 1 a rectangle, the rest drawn) | `src/lib/board/copper-pads.ts` `flashesFromSvg` |
+| Two holes inside a big transistor tab named as a 2-pin part | Heat vias in a pad taken for leads | `copper-pads.ts` (via in pad), `footprints.ts` `inPad` |
+| One box over the tabs of two transistors; their leads named as "1812" chips, one with a neighbour's name | Tabs of two-lead DPAKs paired with each other | `footprints.ts` `tabOfLeads`, `tiles` |
+| Half an opto-coupler or SMD DIP named "1206", the other half dashed | Rows at 2.54 mm with nearly square pads | `footprints.ts` `dipLands` |
+| A long resistor outline with a 2-pin row at one end and a lone pad at the other | An axial part drawn for two lead spacings | `footprints.ts` (axial, in `throughHole`) |
+| A name ✗ in red beside a free land that fits it | The label was read but the tie cost too much: check the line's body (step 3) | `place-from-silk.ts` `wantOf`, `misfit` |
+| A BoM designator "missing" whose look-alike is printed (DO1 / D01) | Letter O and figure 0, I and 1 | `place-from-silk.ts` `lookAlike` — and report it |
+| Two lands for one connector (2.54 mm and 2.00 mm), the name on the wrong one | The line's body has the wrong pitch | `src/knowledge/part-bodies.ts` (step 3) |
+| A part "missing" on the top | Look at `--side bottom` before calling it missing | — |
+| A designator on the board the BoM does not list | Not fitted, or missing from the BoM: say so | report |
+
+Raw numbers when the picture is not enough: dump pads, holes and mask openings round a spot from `placements.json`,
+or read the Gerber itself (a pad that is a `D01` draw with a round aperture, not a `D03` flash).
+
+## 3. Know every part by what it is
+
+A line the app cannot picture ("no body") is placed by its letters alone and comes out "check by eye: the pads
+could not be compared with BUZZER". Every such line needs a body: `bodyForLine` reads `src/knowledge/part-bodies.ts`
+(part number first, then description, then package column; first recogniser wins, specific before general).
+
+| The part | What says so | Its body |
+| --- | --- | --- |
+| Buzzer, sounder | BUZZER, SOUNDER, MAGNETIC TRANSDUCER; LS / BZ designators; a circle on the silkscreen | shape `buzzer`: Ø12 × 9.5 mm on 7.6 mm (Ø9 on 5 mm) |
+| Opto-coupler, SMD | OPTOCOUPLER / PHOTOCOUPLER + SMD, SURF, LEAD BEND, "(TP1"; SMD-4, DIP-8 SMD | gull-wing at 2.54 mm, 4 / 6 / 8 pins, no `dip` shape |
+| DIP with bent-out leads | "DIP-8 SMD", "SMD DIP-6" | the same: surface-mount, not through-hole |
+| Axial power resistor | WIREWOUND, CEMENT, METAL OXIDE, "Axial" + a resistor's words or an R designator | shape `axial`, sized by the watts |
+| Wire-to-board header | JST VH 3.96 mm, XH 2.5 mm, Molex KK; "2 Positions Header 0.156\" (3.96mm)" | `kk-header`, pins and pitch from the line |
+| Molex Milli-Grid | 55959-, 87831-, 87832-, 87833-xx… (circuits = first two digits) | `box-header`, two rows at 2.00 mm |
+| Diode package with a space | "SOD -123", "SOD 323" | read as SOD-123 / SOD-323 |
+
+A new **shape** is five places, or the 3D view falls back to a grey box: `BodyShape` and `THROUGH_HOLE_SHAPES` in
+`src/lib/board/bodies.ts`, `SHAPE_MODEL` there, the model in `src/vendor/circuitflow/partModels.js` (its name in
+`MODELS`, the body in the first `switch`, the details in the second), and `ShapedBody` in
+`src/components/viewer/part-shapes.tsx`. `tests/unit/part-bodies.test.ts` ("draws every named shape") fails until
+all five agree.
+
+## 4. Check every trap a verification BoM hides
 
 Go through the lines yourself as an EMS engineer; for each, does the report catch it?
 
 - Part number vs description: value, voltage, tolerance, dielectric, case size (src/lib/bom/line-checks.ts).
-- Package: description vs footprint column vs the copper under the part (LM317EMPX = SOT-223 on a TO-263 land).
-- A word where a part number belongs ("TRANSFORMER"): a custom part, needs a drawing or spec.
-- Designators: quantity vs count, duplicates across lines, odd prefixes (RC13 on a capacitor line — check the
-  silkscreen: if the board prints it too, it is the designer's name, not a typo), gaps (R3 missing: on the board?).
-- Makers: spellings ("Littlefuse", "Murata Electronics North America", "Fairchild Semi") resolve to one maker.
-- Distributor PNs: missing, not that distributor's shape, another maker's prefix, an ordering ending the MPN lacks
-  (Digi-Key "LM2675MX-3.3/NOPB" for the BoM's "LM2675MX-3.3").
-- Matching: a part named by the customer is never swapped for another (TXB0108 is not TXS0108; SRP1270 22 A is not
-  XAL4020) — the matcher offers equivalents as suggestions only (src/lib/bom/match.ts, SUGGESTION_MAX).
-- Board: every designator placed on its own pads; big parts drawn big (src/knowledge/part-bodies.ts).
+- Package: description vs package column vs the copper under the part (a part whose number means D2PAK, written
+  "TO-252-3" in the BoM, on a TO-263 land: the BoM's error — say which of the two is right and why).
+- A word where a part number belongs ("TRANSFORMER", a description copied into the part-number column): a custom
+  or unnamed part.
+- Designators: quantity vs count, duplicates across lines, odd prefixes (an L on a connector line, a V for a
+  valve output: check the silkscreen — if the board prints them too, they are the designer's names, not typos),
+  gaps, look-alikes (DO1 / D01).
+- Makers: spellings resolve to one maker; "Maker / Brand" resolves to the maker.
+- Distributor PNs: missing, not that distributor's shape, another maker's prefix, an ordering ending the MPN lacks.
+- Matching: a part named by the customer is never swapped for another — equivalents are suggestions only.
+- Board: every designator on its own pads (step 2); big parts drawn big; on the board and not in the BoM.
+- The issue of the design: BoM title and file name against the Gerber archive's name and the silkscreen.
 
-## 3. Turn what the app does not know into knowledge (with a test each)
+## 5. Turn what the app does not know into knowledge (with a test each)
 
 | Gap | Where it goes | Test |
 | --- | --- | --- |
 | Maker spelling | `prisma/seed-data/manufacturers.ts` (aliases), then `npm run knowledge:sync` adds it to the running DB | tests/unit/lib.test.ts |
 | Package / footprint name form | `src/lib/board/footprint-match.ts` `signature()` (NAMED / FAMILY / pin-count-first) | tests/unit/footprint-match.test.ts |
-| A part's 3D body | `src/knowledge/part-bodies.ts` (dimensions from the maker's datasheet, cite it in `source`) | tests/unit/part-bodies.test.ts |
+| A part's 3D body, or a part nothing pictures | `src/knowledge/part-bodies.ts` (sizes from the maker's datasheet, cite it in `source`; bump `PART_BODIES_VERSION`) | tests/unit/part-bodies.test.ts |
+| Pads the reader does not see | `src/lib/board/copper-pads.ts` | tests/unit/placement-snap.test.ts ("copper pads from the layer drawings") |
+| Pads grouped into the wrong footprints | `src/lib/board/footprints.ts` | tests/unit/footprints.test.ts |
+| A designator tied to the wrong land, or flagged wrongly | `src/lib/board/place-from-silk.ts` | tests/unit/place-from-silk.test.ts |
 | Distributor prefix or PN shape | `src/knowledge/distributor-pns.ts` (bump `DISTRIBUTOR_PNS_VERSION`; only prefixes you are sure of) | tests/unit/distributor-pns.test.ts |
 | Header spelling of a column | `src/lib/bom/columns.ts` SYNONYMS | tests/unit/distributor-pns.test.ts / bom.test.ts |
 | Description wording | `src/lib/bom/describe.ts` | tests/unit/bom.test.ts |
 | Part number family | `src/lib/bom/mpn-decode.ts` | tests/unit/bom.test.ts |
 
-Tests use synthetic lines shaped like the customer's, never the customer's own file, designators or MPN list.
-Re-run `scripts/verify-bom.ts` until the report is right, then `npx vitest run tests/unit`, `npx tsc --noEmit`,
-`npx eslint`.
+Tests use made-up boards and lines shaped like the customer's (pads at the same sizes and distances, descriptions
+in the same wording, house part numbers), never the customer's own file, designators or MPN list.
 
-## 4. In the app
+## 6. Prove nothing else got worse
+
+A reader change is a change for every board. Before calling it done:
+
+```bash
+npx tsx --conditions=react-server scripts/placement-regress.ts > after.txt      # every Gerber board on file, read-only
+git stash push -q -- src tests && npx tsx --conditions=react-server scripts/placement-regress.ts > before.txt; git stash pop -q
+```
+
+Every board's "now" count must be the same or better, with nothing moved that was right. Then
+`npx vitest run tests/unit`, `npx tsc --noEmit` (with a tsconfig that leaves out `.next*` while the app rebuilds)
+and `npx eslint`. Re-run steps 1 – 2 until the report and the picture are right.
+
+When the reader got better, raise `SILK_READER` in `src/server/placement-silk.ts`: boards placed by the old reader
+are then read once more the next time they are opened, so a saved BoM is corrected without being uploaded again.
+
+## 7. In the app
 
 Upload the BoM with its Gerbers (/boms/new): it goes straight to the footprint match, and its Validation page
 (/boms/<id>/validation) shows the same findings as flags a reviewer accepts (false call, with a reason) or prohibits.
-After matching, part numbers not in the catalogue are looked up at the distributors **only when live keys are set**
-in .env (DIGIKEY_CLIENT_ID/SECRET, MOUSER_API_KEY, ELEMENT14_API_KEY, LCSC_*); check `configured()` — empty strings
-are not keys. Lookups send part numbers only.
+Open step 3 and the 3D view of the BoM after a reader change and look: the match count, "to fix or check", and the
+parts standing on their lands. After matching, part numbers not in the catalogue are looked up at the distributors
+**only when live keys are set** in .env; check `configured()` — empty strings are not keys. Lookups send part
+numbers only.
 
 ## Safety
 
 - Never run `prisma migrate dev`, `migrate reset`, `db push --force-reset` or anything with `--shadow-database-url`
   against the dev database (it once wiped it). Use `npx prisma migrate status`. Dump before any risky DB step.
-- Don't commit unless the user asks (they asked for local changes only). Don't touch the app on port 3000.
-- Report what you checked and what you could not (no live keys, no Gerbers) plainly.
+- Customer files stay where the user put them: work on copies in the scratchpad, pass paths as arguments, and put
+  nothing of theirs (file, designator list, MPN list) into the repo or a test.
+- Commit after each working step, as the project's CLAUDE.md asks; push only when the user asks. Don't touch the
+  app on port 3000.
+- Report what you checked and what you could not (no live keys, no Gerbers, a part you could not identify) plainly.

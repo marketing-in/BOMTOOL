@@ -15,7 +15,7 @@
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 2;
+export const PART_BODIES_VERSION = 3;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -412,19 +412,66 @@ function transformer(l: BodyLine): BodySpec | null {
   return of(a + 1.5, pair + 5, Math.max((stack ? Number(stack) : a * 0.3) + 3, a * 0.7 + 3), pitch);
 }
 
+// --- Sounders, opto-couplers, power resistors --------------------------------------------------------------------
+
+/**
+ * A board-mount buzzer: a round can standing on two pins. The common sizes are 9, 12, 14, 17 and 23 mm across; a line
+ * that names none is the 12 mm one every 5 V "PCB mount buzzer" is.
+ */
+function buzzer(l: BodyLine): BodySpec {
+  const said = l.text.match(/(?:\u00D8|DIA(?:METER)?\.?|\bD)\s?(\d{1,2}(?:\.\d)?)\s?MM|\b(\d{1,2}(?:\.\d)?)\s?MM\b/);
+  const d = Number(said?.[1] ?? said?.[2]);
+  const dia = d >= 6 && d <= 45 ? d : 12;
+  // Pin spacing by can size: 9 mm cans stand on 4–5 mm, 12–17 mm cans on 7.6 mm, the large ones on 10–15 mm.
+  const pitch = dia <= 10 ? 5 : dia <= 18 ? 7.6 : dia <= 26 ? 10 : 15;
+  return spec("generic", "buzzer", dia, dia, dia <= 10 ? 5.5 : dia <= 14 ? 9.5 : dia <= 18 ? 12 : 14, BLACK, 2, pitch);
+}
+
+/** An opto-coupler's pins: the count its package names ("SMD-4", "DIP-8 SMD", "4-SMD"), else by its family. */
+function optoPins(l: BodyLine): number {
+  const named = l.pkg.match(/(?:SMD|SMT|SOP|DIP|SOIC|MFP)[-\s]?(\d{1,2})\b|\b(\d{1,2})[-\s]?(?:SMD|SMT|SOP|DIP|PIN)/);
+  const n = Number(named?.[1] ?? named?.[2]);
+  if (n >= 4 && n <= 16 && n % 2 === 0) return n;
+  // 817 / 357 / 181 families are single-channel four-pin parts; gate-drive and logic-output couplers have eight.
+  if (/(?:^|[^0-9])(?:817|357|181|185|291|293|785)(?![0-9])/.test(l.mpn)) return 4;
+  if (/TLP\s?(?:25\d|35\d|55\d|70\d)|HCPL|ACPL|6N13\d|FOD3\d\d\d|GATE|LOGIC/.test(l.text)) return 8;
+  return /\b6\s?PIN|MOC\d|4N\d\d/.test(l.text) ? 6 : 4;
+}
+
+/** The words that say a DIP-pitch part has its leads bent out to sit on the surface. */
+const SURFACE_LEADS = /\bSMD\b|\bSMT\b|\bSURF(?:ACE)?\b|GULL|LEAD\s?BEND|\bSOP\b|\(TP\d?[,)]/;
+
+/**
+ * A DIP-pitch part with gull-wing leads: 2.54 mm pitch, a 6.4 mm body, the leads reaching out to about 10 mm over
+ * all. Its land is two rows of nearly square pads 7.6–9.5 mm apart.
+ */
+const gullDip = (pins: number, color = BLACK) => spec("gullwing", null, (pins / 2 - 1) * 2.54 + 2.1, 6.5, 3.5, color, pins, 2.54);
+
+/** Axial power resistors (wirewound, cement, metal oxide): body length, diameter and lead spacing by their rating, mm. */
+const AXIAL_POWER: [number, [number, number, number]][] = [
+  [0.5, [9, 3.2, 12.7]],
+  [1, [11, 4.5, 15.2]],
+  [2, [15, 5, 20.3]],
+  [3, [14.5, 5.8, 22.9]],
+  [5, [16.5, 7, 25.4]],
+  [7, [24, 8.5, 33]],
+  [10, [44.5, 9.5, 53.3]],
+];
+
 // --- The list ---------------------------------------------------------------------------------------------------
 
 const DIODE_PACKAGES: [RegExp, [number, number, number]][] = [
   [/\bSMA\b|DO-?214-?AC/, [4.3, 2.6, 2.2]],
   [/\bSMB\b|DO-?214-?AA/, [4.3, 3.6, 2.3]],
   [/\bSMC\b|DO-?214-?AB/, [6.9, 5.9, 2.3]],
-  [/SOD-?123(?:F|FL|W)?/, [2.7, 1.6, 1.1]],
-  [/SOD-?323|SC-?76/, [1.7, 1.3, 0.95]],
-  [/SOD-?523|SC-?79/, [1.2, 0.8, 0.6]],
-  [/SOD-?128/, [3.8, 2.5, 1.0]],
-  [/SOD-?80|MINI-?MELF/, [3.5, 1.5, 1.5]],
+  [/SOD\s?-?\s?123(?:F|FL|W)?/, [2.7, 1.6, 1.1]],
+  [/SOD\s?-?\s?323|SC-?76/, [1.7, 1.3, 0.95]],
+  [/SOD\s?-?\s?523|SC-?79/, [1.2, 0.8, 0.6]],
+  [/SOD\s?-?\s?128/, [3.8, 2.5, 1.0]],
+  [/SOD\s?-?\s?80|MINI-?MELF/, [3.5, 1.5, 1.5]],
 ];
-const DIODE_WORDS = /\bSM[ABC]\b|DO-?214-?A[ABC]|SOD-?(?:123|323|523|128|80)|SC-?7[69]|MINI-?MELF/;
+// The hyphen is often typed as a space ("SOD -123").
+const DIODE_WORDS = /\bSM[ABC]\b|DO-?214-?A[ABC]|SOD\s?-?\s?(?:123|323|523|128|80)|SC-?7[69]|MINI-?MELF/;
 
 const SMALL_OUTLINE: [RegExp, [number, number, number, number, number]][] = [
   // [pattern, [length, width, height, pins, pitch]]
@@ -629,6 +676,16 @@ export const PART_BODIES: BodyRecogniser[] = [
 
   // ---- Wire-to-board and board-to-board connectors ----
   {
+    id: "molex-milli-grid",
+    mpn: /^(?:0?(?:55959|87831|87832|87833|87758|79107))-?(\d\d)\d\d$/,
+    description: /MILLI-?GRID/,
+    body: (l, m) => {
+      const circuits = Number(m[1]) || pinsBeside(l.text, "(?:CKT|CIRCUITS?|POS(?:ITIONS?)?|PIN)") || positions(l.text);
+      return circuits && circuits >= 4 && circuits <= 80 ? boxHeader(circuits, false, 2) : null;
+    },
+    source: "Molex Milli-Grid: two rows at 2.00 mm, the circuits in the first two digits after the series (55959-1430 = 14); shroud size scaled from a 2.54 mm box header (estimate)",
+  },
+  {
     id: "molex-mini-fit-jr",
     mpn: /^(?:00)?39-?(?:28|29|30)-?\d{4}$|^556[69]-?\d\d/,
     description: /MINI-?FIT|HEADER.*\b4\.20?\s?MM\b|\b4\.20?\s?MM\b.*HEADER/,
@@ -730,6 +787,13 @@ export const PART_BODIES: BodyRecogniser[] = [
 
   // ---- Crystals ----
   {
+    id: "buzzer",
+    description: /\bBUZZERS?\b|\bSOUNDER\b|\bBEEPER\b|MAGNETIC\s+TRANSDUCER|PIEZO\s+(?:TRANSDUCER|SOUNDER|BUZZER)/,
+    pkg: /\bBUZZER\b|\bSOUNDER\b/,
+    body: (l) => (NOT_THE_PART.test(l.description) || /\bSMD\b|\bSMT\b|SURFACE/.test(l.text) ? null : buzzer(l)),
+    source: "typical board-mount magnetic buzzers: 12 mm can, 9.5 mm tall, pins 7.6 mm apart (9 mm cans on 5 mm); a family value, not one maker's drawing",
+  },
+  {
     id: "crystal-hc49-smd",
     mpn: /^ABLS\d?-|^ECS-.*-5PL?X|^ATS\d+[A-Z]*SM|^FOXSD|^HC-?49\/?US?-?SM|^9C-/,
     description: /(?:HC-?)?49\/?U?S?X?[-\s]*(?:SMD|SMT|SM\b)|CSM-?7/,
@@ -785,6 +849,20 @@ export const PART_BODIES: BodyRecogniser[] = [
   },
 
   // ---- Chip capacitors and resistors by part number ----
+  {
+    id: "axial-power-resistor",
+    description: /WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE|\bAXIAL\b/,
+    pkg: /^AXIAL\b/,
+    body: (l) => {
+      // Only resistors: an axial diode or inductor has its own look.
+      if (!/\bRES(?:ISTORS?)?\b|WIRE\s?-?WOUND|OHM/.test(l.text) && !/^R\d/.test(l.refDes)) return null;
+      if (/\bSMD\b|\bSMT\b|SURFACE\s+MOUNT|\bCHIP\b/.test(l.text) && !/THROUGH\s+HOLE/.test(l.text)) return null;
+      const w = Number(l.text.match(/(?:^|[^0-9.])(\d{1,2}(?:\.\d+)?)\s?W(?:ATTS?)?\b/)?.[1] ?? 0);
+      const [len, dia, pitch] = ([...AXIAL_POWER].reverse().find(([rating]) => w >= rating) ?? AXIAL_POWER[1])[1];
+      return { ...spec("can", "axial", len, dia, dia, "#d8d4c8", 2, pitch) };
+    },
+    source: "typical axial wirewound / cement resistors by rating: 5 W ≈ 16.5 × 7 mm on 25.4 mm lead spacing (family values)",
+  },
   {
     id: "mlcc-by-part-number",
     mpn: /^C(0402|0603|1005|1608|2012|3216|3225|4532|5750)(?:X[5-8][RSTUV]|C0G|NP0|CH|JB|Y5V)\d[A-Z]\d{3}[A-Z](\d{3})?|^G[RCJQ]M(\d\d)([0-9A-Z])|^C(0201|0402|0603|0805|1206|1210|1812|2220)[CXYTS]\d{3}[A-Z]\d[A-Z]|^CL(03|05|10|21|31|32|43|55)[A-Z]\d{3}|^CC(\d{4})[A-Z]{2}|^(0201|0402|0603|0805|1206|1210|1812)[0-9YZ][ACDGZ]\d{3}[A-Z]A[TZ]|^[A-Z]MK(063|105|107|212|316|325|432)/,
@@ -953,6 +1031,22 @@ export const PART_BODIES: BodyRecogniser[] = [
       return pins && pins >= 4 && pins <= 32 && pins % 2 === 0 ? soic(pins, l) : null;
     },
     source: "JEDEC MS-012 narrow SOIC (3.9 mm wide: 8 = 4.9, 14 = 8.65, 16 = 9.9 mm long, 1.5 mm tall) and MS-013 wide (7.5 mm, 18 pins and up)",
+  },
+  {
+    id: "optocoupler-smd",
+    description: /OPTO-?\s?COUPLERS?|PHOTO-?\s?COUPLERS?|OPTO-?\s?ISOLATORS?/,
+    body: (l) => (SURFACE_LEADS.test(l.text) ? gullDip(optoPins(l), /817|357/.test(l.mpn) ? "#e9e6dc" : BLACK) : null),
+    source: "DIP-pitch opto-couplers with gull-wing leads (PC817 / FOD817 SMD-4: 4.6 × 6.5 × 3.5 mm, 2.54 mm pitch; eight-pin gate drivers 9.7 mm long)",
+  },
+  {
+    id: "dip-smd",
+    description: /(?:^|[^A-Z])P?DIP[-\s]?\d{1,2}[-\s]?(?:SMD|SMT|GULL)|\b(?:SMD|SMT|GULL[-\s]?WING)[-\s]?P?DIP[-\s]?\d{1,2}/,
+    pkg: /(?:^|[^A-Z])P?DIP[-\s]?\d{1,2}[-\s]?(?:SMD|SMT|GULL)|\b(?:SMD|SMT|GULL[-\s]?WING)[-\s]?P?DIP[-\s]?\d{1,2}/,
+    body: (l) => {
+      const pins = pinsBeside(l.text, "P?DIP");
+      return pins && pins % 2 === 0 && pins <= 16 ? gullDip(pins) : null;
+    },
+    source: "a DIP with its leads bent out for surface mounting: 2.54 mm pitch, 6.5 mm body, pads in two rows 7.6–9.5 mm apart",
   },
   {
     id: "dip",

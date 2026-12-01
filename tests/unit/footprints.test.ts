@@ -220,7 +220,8 @@ describe("through-hole", () => {
     const fps = findFootprints(both([], [...pins(0, 0, 4, 1, 2.54, 0, 1.7, 1), ...pins(20, 0, 2, 1, 2.5, 0, 1.93, 1.3), ...pins(40, 0, 2, 4, 7.62, 2.54, 1.6, 0.8)]));
     expect(fps.map((f) => [f.kind, f.read.label])).toEqual([
       ["tht-row", "1×4 through-hole, 2.54 mm"],
-      ["tht-row", "1×2 through-hole, 2.54 mm"],
+      // 2.5 mm (a JST XH) is its own pitch, not a 2.54 mm header.
+      ["tht-row", "1×2 through-hole, 2.5 mm"],
       ["tht-grid", "DIP-8 2.54 mm"],
     ]);
   });
@@ -354,5 +355,66 @@ describe("the footprint itself", () => {
     const all = a.flatMap((f) => f.pads);
     expect(new Set(all).size).toBe(all.length);
     expect(all).toHaveLength(pads.length);
+  });
+});
+
+describe("boards drawn another way", () => {
+  /** A DPAK with no middle lead: the tab, two leads above it, and a heat via through the tab (its ring shows on both sides). */
+  const dpak = (cx: number, cy: number): CopperPads => {
+    const via = ring(cx, cy - 0.5, 1.63, 1.35);
+    return { top: [pad(cx, cy, 5.58, 6.68), pad(cx - 2.28, cy + 7.2, 1.03, 2.78), pad(cx + 2.28, cy + 7.2, 1.03, 2.78), via], bottom: [{ ...via }] };
+  };
+  const join = (...b: CopperPads[]): CopperPads => ({ top: b.flatMap((x) => x.top), bottom: b.flatMap((x) => x.bottom) });
+
+  it("leaves a heat via in a tab to its tab: no lead, no part", () => {
+    const fps = findFootprints(dpak(10, 10));
+    expect(fps).toHaveLength(1);
+    expect(fps[0]).toMatchObject({ kind: "sot", tht: false });
+    expect(fps[0].pads).toHaveLength(3);
+  });
+
+  it("reads two DPAKs side by side as two parts, not their tabs as one and their leads as chips", () => {
+    const fps = findFootprints(join(dpak(10, 10), dpak(20.3, 10), dpak(30.6, 10)));
+    expect(fps.map((f) => [f.kind, f.pads.length, Math.round(f.x * 10) / 10])).toEqual([
+      ["sot", 3, 10],
+      ["sot", 3, 20.3],
+      ["sot", 3, 30.6],
+    ]);
+  });
+
+  /** A surface-mount DIP's land: `n` nearly square pads a side at 2.54 mm, the rows 7.62 mm apart. */
+  const smdDip = (cx: number, cy: number, n: number) => dual(cx, cy, n, 2.54, 7.62, 1.53, 1.83);
+
+  it("reads an opto-coupler's four pads and a DIP-8 SMD's eight as one part each", () => {
+    const fps = findFootprints(top(smdDip(10, 10, 2), smdDip(30, 10, 4), c0805(50, 10)));
+    expect(fps.map((f) => [f.kind, f.pads.length])).toEqual([
+      ["dual", 4],
+      ["dual", 8],
+      ["chip", 2],
+    ]);
+  });
+
+  it("still reads the same pads as chips when the board uses them standing alone", () => {
+    // The same pad at the same 2.54 mm on its own elsewhere: a two-pad part, so four of them are two such parts.
+    const fps = findFootprints(top(smdDip(10, 10, 2), twoPads(40, 30, 1.53, 1.83, 2.54)));
+    expect(fps).toHaveLength(3);
+    expect(fps.every((f) => f.pads.length === 2)).toBe(true);
+  });
+
+  it("joins an axial part's three holes on one line when its body is printed between them", () => {
+    const holes = [ring(10, 10, 3.1, 1.2), ring(10, 16, 3.1, 1.2), ring(10, 40.5, 2.4, 1.2)];
+    const body: OutlineHint = { x0: 6.5, y0: 14, x1: 13.5, y1: 37 };
+    const drawn = findFootprints(both([], holes), { outlines: { top: [body] } });
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toMatchObject({ kind: "tht-other", tht: true });
+    expect(drawn[0].pads).toHaveLength(3);
+    // With nothing printed between them they stay a pair and a lone pad.
+    expect(findFootprints(both([], holes)).map((f) => f.pads.length).sort()).toEqual([1, 2]);
+  });
+
+  it("names a wire-to-board header by its real pitch", () => {
+    expect(findFootprints(both([], pins(10, 10, 2, 1, 3.96, 0, 3, 1.95)))[0].read.label).toBe("1×2 through-hole, 3.96 mm");
+    expect(findFootprints(both([], pins(10, 10, 4, 1, 3.96, 0, 3, 1.95)))[0].read.label).toBe("1×4 through-hole, 3.96 mm");
+    expect(findFootprints(both([], pins(10, 10, 13, 2, 2, 2, 1.3, 0.8)))[0].read.label).toBe("2×13 through-hole, 2 mm");
   });
 });

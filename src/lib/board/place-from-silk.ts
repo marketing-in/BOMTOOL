@@ -91,6 +91,11 @@ export type PlaceReport = {
   mismatches: { refDes: string; bom: string; copper: string }[];
   /** Placed parts whose BoM line says nothing the land could be checked against: placed by their designator alone. */
   unchecked: string[];
+  /**
+   * BoM designators the board prints with a look-alike character (the BoM's DO1 is D01 on the silkscreen: letter O,
+   * figure 0). The part is placed; the two documents should still be made to agree.
+   */
+  respelt?: { refDes: string; printed: string }[];
 };
 
 export type PlaceResult = { placements: SilkPlacement[]; report: PlaceReport };
@@ -313,6 +318,8 @@ function disagrees(w: Want, f: Footprint): boolean {
     if (fill < 0.9 || fill > 1.45) return true;
   }
   if (w.chip) return f.kind === "chip" ? f.read.label !== w.chip : f.pads.length !== 2 || sizeCost(CHIP_LENGTH[w.chip], long) >= 1;
+  // An axial part drawn for two lead spacings has a third hole on its line: still that part's land.
+  if (w.pins === 2 && w.body?.shape === "axial" && f.tht && f.pads.length === 3) return false;
   if (w.pins === 2) return f.pads.length !== 2 || (!f.tht && !!w.body && sizeCost(w.body.length, long) >= 1);
   if (w.pins === null || w.pins < 3 || !w.exact) return false;
   const off = Math.abs(leadsOf(f) - w.pins);
@@ -837,6 +844,12 @@ const PREFIXES = new Set(
   "A AE ANT AR B BT BZ C CN CON CP CR D DS DZ E F FB FL FID H HS IC J JP K L LED LD LS M MH MK MOD P PS Q R RN RT RV RY S SP SW T TB TH TP TR U VR X XP Y Z ZD".split(" "),
 );
 
+/**
+ * A designator with the characters a silkscreen font draws alike folded together (O and 0, I and 1, S and 5, B and 8,
+ * Z and 2), after its first letter: DO1 and D01 are the same word to the eye.
+ */
+const lookAlike = (ref: string) => ref[0] + ref.slice(1).replace(/O/g, "0").replace(/I/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2");
+
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 /** Footprints that are not parts on their own: a screw hole, a fiducial, a lone pad (a test point, an open via). */
 const notAPart = (f: Footprint) => f.kind === "mount-hole" || f.kind === "fiducial" || f.kind === "single";
@@ -903,9 +916,24 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
     return inferType(ref, line?.pkg ?? "", line?.description ?? "");
   };
 
+  // A designator the board spells with a look-alike character: the BoM's DO1 printed D01. Only for a BoM designator
+  // printed nowhere as written, and lettering that is no BoM designator itself.
+  const printedAs = new Map<string, string>();
+  if (withBom) {
+    const printed = new Set((["TOP", "BOTTOM"] as const).flatMap((side) => sides[side].labels.filter((l) => l.designator).map((l) => l.text)));
+    const byLook = new Map<string, string[]>();
+    for (const ref of lineOf.keys()) if (!printed.has(ref)) byLook.set(lookAlike(ref), [...(byLook.get(lookAlike(ref)) ?? []), ref]);
+    for (const text of printed) {
+      const refs = lineOf.has(text) ? undefined : byLook.get(lookAlike(text));
+      if (refs?.length === 1) printedAs.set(text, refs[0]);
+    }
+  }
+  const refOf = (text: string) => printedAs.get(text) ?? text;
   const rowsOf = (keep: (text: string) => boolean, kind: (ref: string) => CfType = kindFor): Row[] =>
     (["TOP", "BOTTOM"] as const).flatMap((side) =>
-      sides[side].labels.filter((l) => l.designator && keep(l.text)).map((label) => ({ label, side, ref: label.text, want: wantFor(label.text), kind: kind(label.text), box: labelBox(label) })),
+      sides[side].labels
+        .filter((l) => l.designator && keep(refOf(l.text)))
+        .map((label) => ({ label, side, ref: refOf(label.text), want: wantFor(refOf(label.text)), kind: kind(refOf(label.text)), box: labelBox(label) })),
     );
   const startsLikeOne = (text: string) => PREFIXES.has(text.match(DESIGNATOR)?.[1] ?? "");
 
@@ -1065,6 +1093,9 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   }
 
   placements.sort((a, b) => natural(a.refDes, b.refDes));
+  const placedRefs = new Set(placements.map((p) => p.refDes));
+  const respelt = [...printedAs].filter(([, ref]) => placedRefs.has(ref)).map(([printed, refDes]) => ({ refDes, printed }));
+  if (respelt.length) report.respelt = respelt.sort((a, b) => natural(a.refDes, b.refDes));
   return { placements, report };
 }
 

@@ -20,7 +20,8 @@ export type CopperPad = {
 
 export type CopperPads = { top: CopperPad[]; bottom: CopperPad[] };
 
-type Flash = { x: number; y: number; w: number; h: number; shape: CopperPad["shape"] };
+/** `drawn`: not a flash but a short thick stroke (see `flashesFromSvg`); it is a pad only with a hole or a mask opening. */
+type Flash = { x: number; y: number; w: number; h: number; shape: CopperPad["shape"]; drawn?: boolean };
 type Def = { cx: number; cy: number; w: number; h: number; shape: CopperPad["shape"] };
 
 const NUM = String.raw`-?[\d.]+(?:e-?\d+)?`;
@@ -153,8 +154,26 @@ export function flashesFromSvg(svg: string | null | undefined): Flash[] {
       out.push({ x: ((x0 + x1) / 2) * unit, y: ((y0 + y1) / 2) * unit, w, h, shape: "poly" });
     }
   }
+  // Pads drawn as a stroke: some CAD tools make an oblong pad by drawing a short line with a round aperture instead
+  // of flashing one (every pin 2 of a connector on a board whose pin 1 is a rectangle). In the drawing that is a
+  // stroked path like any track, so it is told by its shape: one straight piece no longer than it is wide, and wide
+  // enough to solder to. The hole through it or the mask opening over it then says it is a pad (`padsOfSide`).
+  for (const tag of body.match(/<path\b[^>]*>/g) ?? []) {
+    const sw = attr(tag, "stroke-width") ?? 0;
+    if (!/\sfill="none"/.test(tag) || sw * unit < STROKE_PAD_MIN) continue;
+    for (const piece of pathPoints(tag.match(/\sd="([^"]*)"/)?.[1] ?? "")) {
+      if (piece.length !== 2) continue;
+      const [[ax, ay], [bx, by]] = piece;
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len > sw * 1.25) continue;
+      out.push({ x: ((ax + bx) / 2) * unit, y: ((ay + by) / 2) * unit, w: (Math.abs(bx - ax) + sw) * unit, h: (Math.abs(by - ay) + sw) * unit, shape: "round", drawn: true });
+    }
+  }
   return out;
 }
+
+/** The narrowest stroke that can be a pad drawn as a line, mm: tracks thinner than this are never soldered to. */
+const STROKE_PAD_MIN = 0.7;
 
 /** A grid of points for "is there one within r of here" in constant time. */
 function grid<T extends { x: number; y: number }>(items: T[], cell = 2) {
@@ -190,6 +209,11 @@ export function padsOfSide(copper: Flash[], mask: Flash[], holes: { x: number; y
   for (const c of copper) {
     const hole = holeNear(c.x, c.y, 0.08).sort((a, b) => b.d - a.d)[0];
     const d = hole?.d ?? 0;
+    // A short thick stroke is a pad only when a lead's hole goes through it or the mask opens over it: a stub of a
+    // power track is neither drilled nor opened. With no mask on file, only the hole can say so.
+    // Without a hole, the opening must be drawn the same way at the same place: a stub that merely ends under
+    // another pad's opening is not a pad.
+    if (c.drawn && !(d > VIA_HOLE) && !maskNear(c.x, c.y, 0.15).some((m) => m.drawn && m.w >= c.w * 0.8 && m.h >= c.h * 0.8)) continue;
     // A small ring round a via-sized hole is a via, open or not.
     if (d > 0 && d <= VIA_HOLE && c.shape === "round" && Math.max(c.w, c.h) < 1.1) continue;
     if (useMask) {
@@ -197,7 +221,10 @@ export function padsOfSide(copper: Flash[], mask: Flash[], holes: { x: number; y
       const open = maskNear(c.x, c.y, Math.max(c.w, c.h) / 2 + 0.1).some((m) => Math.abs(m.x - c.x) <= m.w / 2 && Math.abs(m.y - c.y) <= m.h / 2 && m.w >= c.w * 0.6 && m.h >= c.h * 0.6);
       if (!open) continue;
     }
-    out.push({ x: c.x, y: c.y, w: c.w, h: c.h, shape: c.shape, hole: d > VIA_HOLE ? d : 0 });
+    // A small hole in the middle of a pad several times its size is a heat via through a tab (a DPAK soldered over a
+    // via to the other side), not a lead: the pad stays a surface-mount pad.
+    const viaInPad = d > 0 && d <= 1.5 && Math.min(c.w, c.h) >= 3.5 * d;
+    out.push({ x: c.x, y: c.y, w: c.w, h: c.h, shape: c.shape, hole: d > VIA_HOLE && !viaInPad ? d : 0 });
   }
   // A pad drawn twice (a flash and a region on top of it) is one pad.
   const seen = new Set<string>();

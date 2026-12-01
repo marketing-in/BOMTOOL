@@ -60,6 +60,18 @@ export function resolveManufacturer(raw: string | null | undefined, index: Alias
   if (!key) return null;
   const hit = index.get(key);
   if (hit) return hit;
+  // A short form in brackets after the name ("Micro Commercial Components (MCC)"): the name without it.
+  const plain = /\(/.test(raw) ? normaliseManufacturerKey(raw.replace(/\([^)]*\)/g, " ")) : "";
+  if (plain && index.has(plain)) return index.get(plain)!;
+  // A distributor's "maker / brand" ("Vishay / Vitramon", "Infineon / IR", "onsemi / Fairchild"): the maker is the
+  // first of the two that is known. A name with a slash of its own ("C&K / ITT") was tried whole above.
+  const sides = raw.split(/\s+\/\s+/).filter((part) => part.trim());
+  if (sides.length > 1)
+    for (const side of sides) {
+      const k = normaliseManufacturerKey(side);
+      const known = (k && index.get(k)) || (k && index.get(normaliseManufacturerKey(side.replace(/\([^)]*\)/g, " "))));
+      if (known) return known;
+    }
   const bare = normaliseManufacturerKey(raw.replace(/[/]/g, " ").replace(NOT_THE_MAKER, " "));
   if (bare && bare !== key && index.has(bare)) return index.get(bare)!;
   const word = bare || key;

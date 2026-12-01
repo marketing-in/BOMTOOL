@@ -123,6 +123,15 @@ async function main() {
       if (note) findings.push({ level: note.level === "mismatch" ? "red" : "amber", line: l.lineNo, refs: p.refDes, text: `Copper: ${note.text}` });
     }
     for (const r of placed.report.missing) findings.push({ level: "amber", line: lineOf.get(r.toUpperCase())?.lineNo ?? 0, refs: r, text: "Board: designator not found on the silkscreen" });
+    // The same part named two ways: the BoM's letter O printed as a figure 0, and the like.
+    for (const r of placed.report.respelt ?? []) findings.push({ level: "amber", line: lineOf.get(r.refDes.toUpperCase())?.lineNo ?? 0, refs: r.refDes, text: `Board: the silkscreen prints ${r.printed}, the BoM writes ${r.refDes} — make the two agree` });
+    // On the board with a designator the BoM does not list: not fitted, or missing from the BoM.
+    for (const e of placed.report.extra) findings.push({ level: "amber", line: 0, refs: e.refDes, text: `Board: ${e.refDes} is printed at a ${e.copper} land and is not in the BoM — not fitted, or missing from the BoM?` });
+    // The issue of the design each set of files names: a BoM for V1.1 with Gerbers of V1.0 is two different boards.
+    const issue = (texts: string[]) => [...new Set(texts.flatMap((t) => [...t.matchAll(/(?:^|[^A-Z0-9])V(?:ER(?:SION)?)?[\s._-]{0,2}(\d{1,2}\.\d{1,2})(?![\d.])/gi)].map((m) => m[1].replace(/^0+(?=\d)/, ""))))];
+    const ofBom = issue([basename(bomPath), ...pack.rows.slice(0, pack.headerRow).map((r) => r.join(" "))]);
+    const ofBoard = issue([...paths.map((p) => basename(p)), ...files.map((f) => f.name)]);
+    if (ofBom.length && ofBoard.length && !ofBom.some((v) => ofBoard.includes(v))) findings.push({ level: "amber", line: 0, refs: "", text: `Revision: the BoM is for V${ofBom.join(" / V")}, the board files are V${ofBoard.join(" / V")} — check they are the same issue of the design` });
     boardDone = true;
   }
 

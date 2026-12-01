@@ -256,6 +256,27 @@ function Hc49({ L, W, H, pitch, look }: { L: number; W: number; H: number; pitch
   );
 }
 
+/** A board-mount sounder: a black can, a rim round its top, the sound hole in the middle. */
+function Buzzer({ W, H, look }: { W: number; H: number; look: Look }) {
+  const r = W / 2;
+  return (
+    <>
+      <mesh position={[0, 0, H / 2]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[r, r, H, 40]} />
+        <Plastic color={look.tinted ? look.c : "#1b1b1d"} em={look.em} fade={look.fade} gloss={0.35} />
+      </mesh>
+      <mesh position={[0, 0, H]}>
+        <torusGeometry args={[r * 0.93, r * 0.05, 8, 40]} />
+        <Plastic color="#111113" fade={look.fade} />
+      </mesh>
+      <mesh position={[0, 0, H + 0.02]}>
+        <circleGeometry args={[r * 0.2, 24]} />
+        <meshStandardMaterial color="#050505" roughness={0.95} {...look.fade} />
+      </mesh>
+    </>
+  );
+}
+
 function Electrolytic({ W, H, look }: { W: number; H: number; look: Look }) {
   const r = W / 2;
   return (
@@ -353,6 +374,8 @@ export function ShapedBody({ body, look }: { body: BodySpec; look: Look }) {
       return <Hc49 L={L} W={W} H={H} pitch={body.pitch || 4.88} look={look} />;
     case "electrolytic":
       return <Electrolytic W={W} H={Math.max(1.5, H)} look={look} />;
+    case "buzzer":
+      return <Buzzer W={W} H={Math.max(3, H)} look={look} />;
     case "axial":
       return <Axial L={L} W={W} pitch={body.pitch || L + 4} look={look} />;
     default:

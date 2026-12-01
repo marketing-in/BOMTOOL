@@ -58,6 +58,31 @@ describe("copper pads from the layer drawings", () => {
     expect(pads.map((p) => [p.x, p.hole])).toEqual([[1, 0], [6, 0.9]]);
   });
 
+  it("reads an oblong pad drawn as a short thick stroke, when a lead's hole or a like-drawn opening says it is a pad", () => {
+    const sheet = (body: string) => `<svg width="20mm" height="20mm" viewBox="0 0 20000 20000"><defs></defs><g>${body}</g></svg>`;
+    // A 3 mm round aperture dragged 1.1 mm: a 3 × 4.1 mm pad, the way some CAD tools draw every pin 2.
+    const pin = `<path d="M 5000 5000 5000 6100" fill="none" stroke-width="3000"/>`;
+    // A track of the same width, a thin stub, and a filled outline are not such pads.
+    const others = `<path d="M 9000 9000 15000 9000" fill="none" stroke-width="3000"/><path d="M 2000 2000 2000 2100" fill="none" stroke-width="300"/>`;
+    const f = flashesFromSvg(sheet(pin + others));
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ x: 5, shape: "round", drawn: true });
+    expect([f[0].y, f[0].w, f[0].h].map((v) => Math.round(v * 100) / 100)).toEqual([5.55, 3, 4.1]);
+    // A lead's hole through it: a through-hole pad, mask or no mask on file.
+    expect(padsOfSide(f, [], [{ x: 5, y: 5.55, d: 1.95 }])).toMatchObject([{ hole: 1.95, shape: "round" }]);
+    // No hole: a pad only when the mask is drawn open the same way at the same place.
+    expect(padsOfSide(f, [], [])).toEqual([]);
+    expect(padsOfSide(f, flashesFromSvg(sheet(`<path d="M 5000 5000 5000 6100" fill="none" stroke-width="3100"/>`)), [])).toHaveLength(1);
+    // A stub that merely ends under another pad's flashed opening is not a pad.
+    expect(padsOfSide(f, [pad(5, 5.55, 6, 6)], [])).toEqual([]);
+  });
+
+  it("keeps a big pad with a heat via in its middle a surface-mount pad", () => {
+    const pads = padsOfSide([pad(10, 10, 5.6, 6.7), { ...pad(10, 10, 1.6, 1.6), shape: "round" as const }, { ...pad(20, 10, 2.4, 2.4), shape: "round" as const }], [], [{ x: 10, y: 10, d: 1.35 }, { x: 20, y: 10, d: 1.3 }]);
+    // The tab stays surface-mount; the via's own ring and a real lead keep their holes.
+    expect(pads.map((p) => [p.w, p.hole])).toEqual([[5.6, 0], [1.6, 1.35], [2.4, 1.3]]);
+  });
+
   it("reads path points with implicit line-tos and arcs", () => {
     expect(pathPoints("M 0 0 10 0 10 5 A 2 2 0 0 1 12 7 Z M 20 20 L 21 21")).toEqual([[[0, 0], [10, 0], [10, 5], [12, 7]], [[20, 20], [21, 21]]]);
   });

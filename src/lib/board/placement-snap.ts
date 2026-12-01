@@ -458,6 +458,13 @@ const snapPitch = (v: number) => {
   return Math.abs(hit - v) <= hit * 0.05 ? hit : Math.round(v * 100) / 100;
 };
 
+/** Pitches through-hole parts are made in, mm: a row within 0.03 mm of one is named by it. */
+const LEAD_PITCHES = [1.27, 2, 2.5, 2.54, 3.5, 3.81, 3.96, 5, 5.08, 7.5, 7.62, 10, 10.16];
+const snapLeadPitch = (v: number) => {
+  const hit = [...LEAD_PITCHES].sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0];
+  return Math.abs(hit - v) <= 0.03 ? hit : Math.round(v * 100) / 100;
+};
+
 /** What a set of pads reads as, seen in the part's frame (`ang` radians, x along its length). */
 export function readCopper(pads: CopperPad[], ang = 0): CopperRead | null {
   if (!pads.length) return null;
@@ -517,13 +524,21 @@ export function readCopper(pads: CopperPad[], ang = 0): CopperRead | null {
     if (pads.length === 1) return kindLabel("tht", pads[0].hole >= 2.5 ? "mounting hole" : "1 through-hole pad", null);
     // Pins on a full lattice — a row, a header, a DIP — are named by it: rows × pins a row, and the pitch along a row.
     const steps = (k: "u" | "v") => {
-      const s = [...new Set(pts.map((p) => Math.round(p[k] / 0.1)))].sort((a, b) => a - b).filter((x, i, a) => !i || x - a[i - 1] > 1).map((x) => x * 0.1);
+      // The lines the pins stand on, each at the mean of its pins: a 3.96 mm header must not read as 4.0.
+      const sorted = pts.map((p) => p[k]).sort((a, b) => a - b);
+      const lines: number[][] = [];
+      for (const v of sorted) {
+        const last = lines[lines.length - 1];
+        if (last && v - last[last.length - 1] <= 0.15) last.push(v);
+        else lines.push([v]);
+      }
+      const s = lines.map((l) => l.reduce((a, b) => a + b, 0) / l.length);
       return { n: s.length, pitch: s.length > 1 ? (s[s.length - 1] - s[0]) / (s.length - 1) : null };
     };
     const [cols, rws] = [steps("u"), steps("v")];
     if (cols.n * rws.n === pads.length) {
       const [many, few] = cols.n >= rws.n ? [cols, rws] : [rws, cols];
-      const p = many.pitch ? snapPitch(many.pitch) : null;
+      const p = many.pitch ? snapLeadPitch(many.pitch) : null;
       if (few.n === 2 && many.n >= 2 && p === 2.54 && DIP_ROWS.some((v) => Math.abs(v - few.pitch!) <= 0.2)) return kindLabel("tht", `DIP-${pads.length} 2.54 mm`, p);
       return kindLabel("tht", `${few.n}×${many.n} through-hole${p ? `, ${p} mm` : ""}`, p);
     }

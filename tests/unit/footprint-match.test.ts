@@ -5,6 +5,9 @@ import { findMismatches } from "@/lib/bom/mismatch";
 describe("reading a footprint name", () => {
   it("finds chip sizes in plain, KiCad and IPC-7351 names", () => {
     expect(signature("0603")).toEqual({ kind: "chip", size: "0603" });
+    // A hyphen typed as a space.
+    expect(signature("SOD -123")).toEqual({ kind: "named", name: "SOD-123" });
+    expect(signature("SOD 323")).toEqual({ kind: "named", name: "SOD-323" });
     expect(signature("C_0603_1608Metric")).toEqual({ kind: "chip", size: "0603" });
     expect(signature("RESC1608X55N")).toEqual({ kind: "chip", size: "0603" });
     expect(signature("CAPC2012X100N")).toEqual({ kind: "chip", size: "0805" });

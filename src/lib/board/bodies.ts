@@ -35,10 +35,12 @@ export type BodyShape =
   | "hc49-smd"
   | "sot223"
   | "dpak"
-  | "fuse";
+  | "fuse"
+  // A round sounder standing on two pins (Phase 57).
+  | "buzzer";
 
 /** Shapes whose leads go through the board: their pads are drilled, and they are soldered after reflow. */
-export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header"]);
+export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
 
 export type BodySpec = {
   kind: BodyKind;
@@ -79,6 +81,8 @@ export const SHAPE_MODEL: Partial<Record<BodyShape, string>> = {
   header: "pinheader",
   to220: "to220v",
   electrolytic: "electrolytic",
+  buzzer: "buzzer",
+  axial: "axial",
 };
 
 type PkgLike = { family?: string | null; name?: string | null; lengthMm?: number | null; widthMm?: number | null; heightMm?: number | null; pinCount?: number | null; pitchMm?: number | null };
