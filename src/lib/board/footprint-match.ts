@@ -1,4 +1,5 @@
 import { expandRefDes } from "@/lib/refdes";
+import { powerPackageOf } from "@/knowledge/part-bodies";
 import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, sameReading, samePartName, valueKindOf, type Quantity, type Reading, type ValueKind } from "@/lib/board/part-value";
 
 /**
@@ -284,10 +285,15 @@ export function copperCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn"
   if (!differs) return null;
   const who = line.catalogPkg?.trim() ? (line.mpn ? `part ${line.mpn} is ${own}` : `the part is ${own}`) : `BoM says ${own}`;
   const sure = line.catalogPkg?.trim() ? line.catalogConfirmed !== false : true;
+  // A power transistor's own number names its package: when it sides with the board, the BoM's package column is
+  // what is wrong, and saying so settles the question.
+  const numbered = powerPackageOf(line.mpn);
+  const numberSays = numbered && signature(numbered);
+  const byNumber = numberSays && numberSays.kind === "named" && b.kind === "named" && numberSays.name === b.name && !line.catalogPkg?.trim() ? ` — the part number is a ${numbered}: the BoM's package is wrong, the board is right` : "";
   return {
     on: "copper",
     level: sure ? "mismatch" : "check",
-    text: `the pads are ${signatureLabel(b)}, ${who}${sure ? "" : ": confirm the match"}`,
+    text: `the pads are ${signatureLabel(b)}, ${who}${sure ? "" : ": confirm the match"}${byNumber}`,
     detail: `pads ${signatureLabel(b)} · ${who}`,
   };
 }

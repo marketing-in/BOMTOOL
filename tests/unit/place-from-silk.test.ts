@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { bodyForLine } from "@/lib/board/bodies";
 import type { CopperPad, CopperPads } from "@/lib/board/copper-pads";
 import { findFootprints } from "@/lib/board/footprints";
 import type { SilkLabel, SilkOutline } from "@/lib/board/silk-read";
 import { SILK_GLYPHS } from "@/lib/board/silk-font";
-import { bodyOnLand, foundFromSilk, landWords, placeFromLayers, placeFromSilk, silkMarks, terminalLand, type PlaceLine, type SilkMark } from "@/lib/board/place-from-silk";
+import { bodyOnLand, foundFromSilk, landWords, placeFromLayers, placeFromSilk, silkMarks, terminalLand, type PlaceLine, type SilkMark, seatByPins } from "@/lib/board/place-from-silk";
 import { copperCheck, judgeRef } from "@/lib/board/footprint-match";
 import { placeFromSilkscreen } from "@/server/placement-silk";
 
@@ -494,5 +495,21 @@ describe("what a board prints and what a BoM writes", () => {
     const res = place({ top: holes, bottom: holes.map((p) => ({ ...p })), labels: [label("R8", 10, 44)], outlines: [outline(6.5, 14, 13.5, 37)], lines: [{ refDes: "R8", description: "Wirewound Resistors - Through Hole 5W 1 ohm 1%", pkg: "Axial" }] });
     expect(at(res, "R8")).toMatchObject({ pads: 3, tht: true, how: "label" });
     expect(res.report.mismatches).toEqual([]);
+    // Seated on the two holes its 25.4 mm lead spacing fits (16 and 40.5), not in the middle of all three.
+    expect(at(res, "R8")).toMatchObject({ x: 10, y: 28.25, rotation: 90 });
+  });
+
+  it("seats a part by its own pins only when the land's middle leaves them off the pads", () => {
+    const fp = (pads: CopperPad[]) => findFootprints({ top: pads, bottom: pads.filter((p) => p.hole > 0).map((p) => ({ ...p })) })[0];
+    const axial = bodyForLine({ mpn: "HOUSE-1", description: "Wirewound Resistors - Through Hole 5W 1 ohm", pkg: "Axial", refDes: "R1" })!;
+    // Two holes at the part's own spacing: it sits right where it is.
+    const pair = fp([ring(10, 10, 3, 1.2), ring(35.4, 10, 3, 1.2)]);
+    expect(seatByPins(pair, "TOP", axial, 0)).toBeNull();
+    // A chip on its two pads needs no moving either.
+    const chip = fp(c0805(10, 10));
+    expect(seatByPins(chip, "TOP", bodyForLine({ mpn: "", description: "RES 10K OHM 1% 1/8W 0805", pkg: "0805", refDes: "R2" })!, 0)).toBeNull();
+    // A header given the wrong pitch is not dragged about: nothing seats all its pins.
+    const row = fp([ring(10, 10, 1.7, 1, "rect"), ring(12.54, 10, 1.7, 1), ring(15.08, 10, 1.7, 1), ring(17.62, 10, 1.7, 1)]);
+    expect(seatByPins(row, "TOP", { kind: "connector", shape: "kk-header", length: 20, width: 9, height: 11, color: "#fff", pins: 4, pitch: 5.08 }, 0)).toBeNull();
   });
 });

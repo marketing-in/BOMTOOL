@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { PART_BODIES, PART_BODIES_VERSION } from "@/knowledge/part-bodies";
+import { PART_BODIES, PART_BODIES_VERSION, powerPackageOf } from "@/knowledge/part-bodies";
 import { bodyFor, bodyForLine, headerOnCopper, SHAPE_MODEL, THROUGH_HOLE_SHAPES, type BodySpec } from "@/lib/board/bodies";
 import { heatsinkLooks, studioModel, toCircuitflowBoard } from "@/components/viewer/to-circuitflow";
 import { padsFor } from "@/lib/board/artwork";
@@ -310,6 +310,29 @@ describe("parts a board reader has to know by name", () => {
   it("reads a diode package written with a space for its hyphen", () => {
     expect(read(line("HOUSE-0140", "Rectifiers 1A 1000V", "SOD -123"))).toEqual(["molded", 2.7, 1.6, 1.1]);
     expect(read(line("HOUSE-0141", "DIODE SCHOTTKY 40V 1A", "SOD 323"))).toEqual(["molded", 1.7, 1.3, 0.95]);
+  });
+});
+
+describe("a power transistor's package from its part number", () => {
+  it("reads the maker's own scheme, whatever the package column says", () => {
+    // Infineon / IR: a trailing S is the D2PAK version of the TO-220 part.
+    expect(powerPackageOf("IRF540NSTRLPBF")).toBe("D2PAK");
+    expect(powerPackageOf("IRF540NPBF")).toBe("TO-220");
+    expect(powerPackageOf("IRLR2905")).toBe("DPAK");
+    expect(powerPackageOf("IRFP460")).toBe("TO-247");
+    // SO-8 and DirectFET numbers are not TO-220s.
+    expect(powerPackageOf("IRF7341")).toBeNull();
+    expect(powerPackageOf("STD12NF06")).toBe("DPAK");
+    expect(powerPackageOf("STB55NF06")).toBe("D2PAK");
+    expect(powerPackageOf("STN3NF06L")).toBe("SOT-223");
+    expect(powerPackageOf("MJD44H11T4G")).toBe("DPAK");
+    expect(powerPackageOf("FDB8447L")).toBe("D2PAK");
+    expect(powerPackageOf("SUM110N04")).toBe("D2PAK");
+    expect(powerPackageOf("AOD4184A")).toBe("DPAK");
+    expect(powerPackageOf("LM358D")).toBeNull();
+    // The body follows the number: a D2PAK is drawn a D2PAK though the line says TO-252.
+    expect(read(line("IRF540NSTRLPBF", "MOSFET N-CH 100V 33A", "TO-252-3"))).toEqual(["dpak", 10.16, 9.15, 4.45]);
+    expect(read(line("STD12NF06", "MOSFET N-CH 60V 12A", "TO-263"))).toEqual(["dpak", 6.6, 6.1, 2.3]);
   });
 });
 

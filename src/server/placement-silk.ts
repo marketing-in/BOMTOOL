@@ -15,7 +15,7 @@ type Layer = { type: string; side: string; svg: string };
  * Which reader made a reading. Raise it when the reader gets better: a board read by an older one is read once more
  * the next time it is looked at, so a saved BoM gets the better placing without being uploaded again.
  */
-export const SILK_READER = 3;
+export const SILK_READER = 4;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
 export type SilkRun = {

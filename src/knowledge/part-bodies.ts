@@ -15,7 +15,7 @@
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 3;
+export const PART_BODIES_VERSION = 4;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -458,6 +458,51 @@ const AXIAL_POWER: [number, [number, number, number]][] = [
   [10, [44.5, 9.5, 53.3]],
 ];
 
+// --- Power transistors by their part number ----------------------------------------------------------------------
+
+/**
+ * The package a power transistor's part number names. Makers of MOSFETs, IGBTs and Darlingtons put the package in
+ * the letters of the number, and a BoM's package column is typed by hand: where the two disagree the number is the
+ * part that will be bought. [pattern on the part number, package].
+ */
+const POWER_BY_NUMBER: [RegExp, "D2PAK" | "DPAK" | "TO-220" | "TO-247" | "SOT-223"][] = [
+  // Infineon / International Rectifier HEXFETs: IRFR / IRLR DPAK, IRFS / IRLS and a trailing S (IRF540NS) D2PAK,
+  // IRFB / IRLB and the plain number TO-220, IRFP TO-247.
+  [/^IR[FL]R\d/, "DPAK"],
+  [/^IR[FL]S\d|^IR[FL]Z?(?:\d{3}|[1-59]\d{3})[A-Z]?S(?:TR[LR]?)?(?:PBF)?$/, "D2PAK"],
+  [/^IR[FL]P\d/, "TO-247"],
+  // (IRF6…, IRF7… and IRF8… are DirectFET and SO-8 parts: not these.)
+  [/^IR[FL]B\d|^IR[FL]Z?(?:\d{3}|[1-59]\d{3})[A-Z]?(?:PBF)?$/, "TO-220"],
+  // STMicroelectronics: STD DPAK, STB D2PAK, STP TO-220, STW TO-247, STN SOT-223.
+  [/^STD\d/, "DPAK"],
+  [/^STB\d/, "D2PAK"],
+  [/^STP\d/, "TO-220"],
+  [/^STW\d/, "TO-247"],
+  [/^STN\d/, "SOT-223"],
+  // onsemi / Fairchild / Motorola: MJD, NTD, NVD, FQD, FDD DPAK; MJB, NTB, NVB, FQB, FDB D2PAK; NTP, FQP, FDP TO-220.
+  [/^(?:MJD|NTD|NVD|FQD|FDD)\d/, "DPAK"],
+  [/^(?:MJB|NTB|NVB|FQB|FDB)\d/, "D2PAK"],
+  [/^(?:NTP|FQP|FDP)\d/, "TO-220"],
+  // Vishay Siliconix: SUD DPAK, SUM and SUB D2PAK, SUP TO-220. Alpha & Omega: AOD DPAK, AOB D2PAK, AOT TO-220.
+  [/^(?:SUD|AOD)\d/, "DPAK"],
+  [/^(?:SUM|SUB|AOB)\d/, "D2PAK"],
+  [/^(?:SUP|AOT)\d/, "TO-220"],
+];
+
+const POWER_BODY: Record<(typeof POWER_BY_NUMBER)[number][1], () => BodySpec> = {
+  D2PAK: () => spec("power", "dpak", 10.16, 9.15, 4.45, BLACK, 3, 2.54),
+  DPAK: () => spec("power", "dpak", 6.6, 6.1, 2.3, BLACK, 3, 2.28),
+  "TO-220": () => spec("power", "to220", 10.2, 4.6, 18.5, BLACK, 3, 2.54),
+  "TO-247": () => spec("power", "to220", 15.9, 5, 24.5, BLACK, 3, 5.45),
+  "SOT-223": () => spec("gullwing", "sot223", 6.5, 3.5, 1.6, BLACK, 4, 2.3),
+};
+
+/** The package a power transistor's own number names, or null (src/lib/board/footprint-match.ts reports a BoM that says otherwise). */
+export function powerPackageOf(mpn: string | null | undefined): (typeof POWER_BY_NUMBER)[number][1] | null {
+  const n = (mpn ?? "").toUpperCase().replace(/[\s-]/g, "");
+  return n ? (POWER_BY_NUMBER.find(([re]) => re.test(n))?.[1] ?? null) : null;
+}
+
 // --- The list ---------------------------------------------------------------------------------------------------
 
 const DIODE_PACKAGES: [RegExp, [number, number, number]][] = [
@@ -886,6 +931,15 @@ export const PART_BODIES: BodyRecogniser[] = [
   },
 
   // ---- Power and small-signal semiconductor packages ----
+  {
+    id: "power-transistor-by-part-number",
+    mpn: /^(?:IR[FL]|ST[DBPWN]\d|MJ[DB]\d|N[TV][DBP]\d|F[QD][DBP]\d|SU[DMBP]\d|AO[DBT]\d)/,
+    body: (l) => {
+      const pkg = powerPackageOf(l.mpn);
+      return pkg ? POWER_BODY[pkg]() : null;
+    },
+    source: "makers' part-number schemes: Infineon / IR (IRFR DPAK, IRFS and …S D2PAK, IRFB TO-220, IRFP TO-247), ST (STD / STB / STP / STW / STN), onsemi (MJD / MJB, NTD / NTB, FQD / FQB), Vishay (SUD / SUM), AOS (AOD / AOB)",
+  },
   {
     id: "sot-223",
     description: /SOT-?223/,

@@ -11,7 +11,9 @@ Description · Reference · Qty · Mfg part number · Manufacturer · Package, m
 with a Gerber zip of the board. A verification
 BoM carries deliberate traps; find them all and say exactly what is wrong. Never invent stock, prices or lifecycle.
 
-Work in this order. Each step has a tool; do not skip the picture.
+Work in this order. Each step has a tool; do not skip the picture or the pins-on-pads check. A fault is fixed by a
+rule or by knowledge that holds for every board — never by a line that knows this board, its designators or its
+part numbers. The proof is step 7: all the boards on file, before and after.
 
 ## 1. Read the files with the app's own readers (no database, nothing sent anywhere)
 
@@ -55,7 +57,30 @@ A board is read right when every name sits on the land its own silkscreen prints
 Raw numbers when the picture is not enough: dump pads, holes and mask openings round a spot from `placements.json`,
 or read the Gerber itself (a pad that is a `D01` draw with a round aperture, not a `D03` flash).
 
-## 3. Know every part by what it is
+## 3. Do the parts stand on their pads? (every board, not this one)
+
+```bash
+npx tsx --conditions=react-server scripts/pins-on-pads.ts            # every Gerber board on file
+npx tsx --conditions=react-server scripts/pins-on-pads.ts "<name>" --all
+```
+
+Each placed part is laid down as the 3D view draws it and each of its own pins (`src/lib/board/lands.ts` `pinsOf`)
+is looked up on the board's real copper. The list says what would seat a failing part — "turned 90°", "off its land
+by 2.5 mm", "pitch or pin count differs", "no land fits" — and the summary **by kind of body over all boards** says
+what is systematically wrong. Fix the kind, never the board:
+
+| The summary says | The cause | Where it is fixed |
+| --- | --- | --- |
+| Every part of one shape is off (all `to220`, all `terminal`, all `sot223`) | That shape's pin layout is wrong or missing | `src/lib/board/lands.ts` `drilledLands` (through-hole), `src/lib/board/artwork.ts` `padsFor` (surface-mount) |
+| One part "off its land by N mm" on a land with more pads than pins | A land drawn for two lead spacings or two parts | `place-from-silk.ts` `seatByPins` seats it; check its body's pitch |
+| A part "turned 180°" | Nothing on the board said which way round; the pins do | `seatByPins`, or the mark it should have read (`turnOf`) |
+| A tab part drawn small on a big land | The BoM's package column is wrong; the part number says | `src/knowledge/part-bodies.ts` `POWER_BY_NUMBER` |
+| Transformers, relays, modules "no land fits" | No standard pin layout: a known gap | say so in the report |
+| Every part of a board is off | The Gerbers are another board's, or the placement file's frame is not the board's | the board is already red in step 3 |
+
+A board is done when this list is empty or every line left is one of the last two rows.
+
+## 4. Know every part by what it is
 
 A line the app cannot picture ("no body") is placed by its letters alone and comes out "check by eye: the pads
 could not be compared with BUZZER". Every such line needs a body: `bodyForLine` reads `src/knowledge/part-bodies.ts`
@@ -70,6 +95,7 @@ could not be compared with BUZZER". Every such line needs a body: `bodyForLine` 
 | Wire-to-board header | JST VH 3.96 mm, XH 2.5 mm, Molex KK; "2 Positions Header 0.156\" (3.96mm)" | `kk-header`, pins and pitch from the line |
 | Molex Milli-Grid | 55959-, 87831-, 87832-, 87833-xx… (circuits = first two digits) | `box-header`, two rows at 2.00 mm |
 | Diode package with a space | "SOD -123", "SOD 323" | read as SOD-123 / SOD-323 |
+| Power transistor | its own number: IRFR… DPAK, IRFS… and …S D2PAK, STD / STB / STP, MJD / MJB, NTD / NTB, FQD / FQB, SUD / SUM, AOD / AOB | the package the number names, whatever the package column says |
 
 A new **shape** is five places, or the 3D view falls back to a grey box: `BodyShape` and `THROUGH_HOLE_SHAPES` in
 `src/lib/board/bodies.ts`, `SHAPE_MODEL` there, the model in `src/vendor/circuitflow/partModels.js` (its name in
@@ -77,7 +103,7 @@ A new **shape** is five places, or the 3D view falls back to a grey box: `BodySh
 `src/components/viewer/part-shapes.tsx`. `tests/unit/part-bodies.test.ts` ("draws every named shape") fails until
 all five agree.
 
-## 4. Check every trap a verification BoM hides
+## 5. Check every trap a verification BoM hides
 
 Go through the lines yourself as an EMS engineer; for each, does the report catch it?
 
@@ -95,7 +121,7 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
 - Board: every designator on its own pads (step 2); big parts drawn big; on the board and not in the BoM.
 - The issue of the design: BoM title and file name against the Gerber archive's name and the silkscreen.
 
-## 5. Turn what the app does not know into knowledge (with a test each)
+## 6. Turn what the app does not know into knowledge (with a test each)
 
 | Gap | Where it goes | Test |
 | --- | --- | --- |
@@ -105,6 +131,8 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
 | Pads the reader does not see | `src/lib/board/copper-pads.ts` | tests/unit/placement-snap.test.ts ("copper pads from the layer drawings") |
 | Pads grouped into the wrong footprints | `src/lib/board/footprints.ts` | tests/unit/footprints.test.ts |
 | A designator tied to the wrong land, or flagged wrongly | `src/lib/board/place-from-silk.ts` | tests/unit/place-from-silk.test.ts |
+| A shape's pins not where the part's really are | `src/lib/board/lands.ts`, `src/lib/board/artwork.ts` `padsFor` | tests/unit/lands.test.ts |
+| A maker's part-number scheme for packages | `src/knowledge/part-bodies.ts` `POWER_BY_NUMBER` (only schemes you are sure of) | tests/unit/part-bodies.test.ts |
 | Distributor prefix or PN shape | `src/knowledge/distributor-pns.ts` (bump `DISTRIBUTOR_PNS_VERSION`; only prefixes you are sure of) | tests/unit/distributor-pns.test.ts |
 | Header spelling of a column | `src/lib/bom/columns.ts` SYNONYMS | tests/unit/distributor-pns.test.ts / bom.test.ts |
 | Description wording | `src/lib/bom/describe.ts` | tests/unit/bom.test.ts |
@@ -113,7 +141,7 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
 Tests use made-up boards and lines shaped like the customer's (pads at the same sizes and distances, descriptions
 in the same wording, house part numbers), never the customer's own file, designators or MPN list.
 
-## 6. Prove nothing else got worse
+## 7. Prove nothing else got worse
 
 A reader change is a change for every board. Before calling it done:
 
@@ -122,14 +150,15 @@ npx tsx --conditions=react-server scripts/placement-regress.ts > after.txt      
 git stash push -q -- src tests && npx tsx --conditions=react-server scripts/placement-regress.ts > before.txt; git stash pop -q
 ```
 
-Every board's "now" count must be the same or better, with nothing moved that was right. Then
+Every board's "now" count must be the same or better, with nothing moved that was right, and
+`scripts/pins-on-pads.ts` must list no new part on any board. Then
 `npx vitest run tests/unit`, `npx tsc --noEmit` (with a tsconfig that leaves out `.next*` while the app rebuilds)
 and `npx eslint`. Re-run steps 1 – 2 until the report and the picture are right.
 
 When the reader got better, raise `SILK_READER` in `src/server/placement-silk.ts`: boards placed by the old reader
 are then read once more the next time they are opened, so a saved BoM is corrected without being uploaded again.
 
-## 7. In the app
+## 8. In the app
 
 Upload the BoM with its Gerbers (/boms/new): it goes straight to the footprint match, and its Validation page
 (/boms/<id>/validation) shows the same findings as flags a reviewer accepts (false call, with a reason) or prohibits.

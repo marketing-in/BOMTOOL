@@ -48,6 +48,19 @@ export function padsFor(b: BodySpec): (Pad & { out: [number, number] })[] {
   const W = Math.max(0.3, b.width);
   const out: (Pad & { out: [number, number] })[] = [];
   const two = () => [-1, 1].forEach((s) => out.push({ x: s * (L / 2 - L * 0.12), y: 0, w: Math.max(0.35, L * 0.36), h: W * 1.12, rot: 0, out: [s, 0] }));
+  // A SOT-223 is not a gull-wing pair of rows: three leads on one long side at 2.3 mm, the wide tab on the other
+  // (at the body's -y, as the placement reader turns tab parts).
+  if (b.shape === "sot223") {
+    const reach = W / 2 + 1.4;
+    out.push({ x: 0, y: -reach, w: 3.2, h: 2, rot: 0, out: [0, -1] });
+    [-1, 0, 1].forEach((i) => out.push({ x: i * 2.3, y: reach, w: 1, h: 2, rot: 0, out: [0, 1] }));
+    return out;
+  }
+  // An HC-49 crystal laid flat for surface mounting: one pad under each end.
+  if (b.shape === "hc49-smd") {
+    [-1, 1].forEach((s) => out.push({ x: s * L * 0.42, y: 0, w: Math.max(1.5, L * 0.4), h: Math.max(1.2, W * 0.5), rot: 0, out: [s, 0] }));
+    return out;
+  }
   switch (b.kind) {
     case "chip":
     case "molded":

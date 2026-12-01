@@ -12,6 +12,7 @@
  *
  * Everything is in Gerber millimetres, Y up. Pure: no Next.js, no database.
  */
+import { pinsOf } from "./lands";
 import { copperPads, type CopperPad } from "./copper-pads";
 import { enclosedBy, findFootprints, type Footprint } from "./footprints";
 import { readSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
@@ -833,6 +834,56 @@ function diodeSymbols(strokes: SilkStroke[], out: SilkMark[]) {
     }
 }
 
+// ───────────────────────────── A part's pins on its land ─────────────────────────────
+
+/** A pin stands on a pad when it is inside it, or no further outside than this, mm. */
+const ON_PAD = 0.35;
+
+/**
+ * Where a part must sit for its own pins (src/lib/board/lands.ts) to stand on the pads of its land, when they do not
+ * with the part in the land's middle. Tried: the part as turned, and half a turn round, each shifted so that one of
+ * its pins is on one of the pads; the seat with the most pins on copper wins, the nearest of equals. Null: it sits
+ * right already, nothing seats it better, or its pins are not known well enough to move it by.
+ */
+export function seatByPins(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec, rotation: number): { x: number; y: number; rotation: number } | null {
+  const pins = pinsOf(body);
+  if (pins.length < 2 || pins.length > 40 || f.pads.length < 2) return null;
+  const lay = (deg: number) =>
+    pins.map((q) => {
+      // A bottom part is seen through the board: its frame is mirrored and turns the other way.
+      const [x, y, a] = side === "BOTTOM" ? [q.x, -q.y, (-deg * Math.PI) / 180] : [q.x, q.y, (deg * Math.PI) / 180];
+      return { x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) };
+    });
+  const padAt = (x: number, y: number) => f.pads.find((q) => Math.abs(x - q.x) <= q.w / 2 + ON_PAD && Math.abs(y - q.y) <= q.h / 2 + ON_PAD);
+  const score = (pts: { x: number; y: number }[], cx: number, cy: number) => pts.filter((q) => padAt(cx + q.x, cy + q.y)).length / pts.length;
+  const good = (s: number) => (pins.length <= 2 ? s === 1 : s >= 0.8);
+  const at = lay(rotation);
+  const now = score(at, f.x, f.y);
+  if (good(now)) return null;
+  const reach = Math.max(4, Math.max(f.box.x1 - f.box.x0, f.box.y1 - f.box.y0) / 2);
+  let best: { s: number; d: number; x: number; y: number; rotation: number } | null = null;
+  for (const extra of [0, 180]) {
+    const pts = extra ? lay(rotation + extra) : at;
+    for (const pin of pts.slice(0, 6))
+      for (const pad of f.pads) {
+        let [cx, cy] = [pad.x - pin.x, pad.y - pin.y];
+        if (Math.hypot(cx - f.x, cy - f.y) > reach) continue;
+        // Settle on the pads: the mean of how far each seated pin is from the middle of its own pad.
+        const off = pts.map((q) => ({ q, pad: padAt(cx + q.x, cy + q.y) })).filter((m) => m.pad);
+        if (off.length) {
+          cx += off.reduce((sum, m) => sum + (m.pad!.x - (cx + m.q.x)), 0) / off.length;
+          cy += off.reduce((sum, m) => sum + (m.pad!.y - (cy + m.q.y)), 0) / off.length;
+        }
+        const s = score(pts, cx, cy);
+        const d = Math.hypot(cx - f.x, cy - f.y) + (extra ? 0.01 : 0);
+        if (!best || s > best.s + 1e-9 || (Math.abs(s - best.s) < 1e-9 && d < best.d)) best = { s, d, x: cx, y: cy, rotation: (((rotation + extra) % 360) + 360) % 360 };
+      }
+  }
+  if (!best || !good(best.s) || best.s < now + 0.25) return null;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return { x: r3(best.x), y: r3(best.y), rotation: best.rotation };
+}
+
 // ───────────────────────────── The whole board ─────────────────────────────
 
 const DESIGNATOR = /^([A-Z]{1,3})([0-9]{1,4})$/;
@@ -1006,6 +1057,18 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       dnp: lineOf.get(ref)?.dnp ?? false,
       footprintId: f.id,
     };
+    // Its own pins on the land's pads: a part whose pins do not all stand on copper where the land's middle puts
+    // them is moved to where they do (an axial resistor on the pair of holes its lead spacing fits), or turned
+    // half a turn when only that seats it.
+    const seated = body ? seatByPins(f, side, body, p.rotation) : null;
+    if (seated) {
+      p.x = seated.x;
+      p.y = seated.y;
+      if (seated.rotation !== p.rotation) {
+        p.rotation = seated.rotation;
+        p.turn = "pads";
+      }
+    }
     bodies.set(p, body);
     return p;
   };

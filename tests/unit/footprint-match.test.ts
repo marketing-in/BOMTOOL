@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { checkValue, compare, described, describedCheck, footprintKind, judgeRef, matchFootprints, matchHeldNote, matchNote, signature, type MatchLineIn, type MatchPlacementIn } from "@/lib/board/footprint-match";
+import { checkValue, compare, described, describedCheck, footprintKind, judgeRef, matchFootprints, matchHeldNote, matchNote, signature, type MatchLineIn, type MatchPlacementIn, copperCheck } from "@/lib/board/footprint-match";
 import { findMismatches } from "@/lib/bom/mismatch";
 
 describe("reading a footprint name", () => {
   it("finds chip sizes in plain, KiCad and IPC-7351 names", () => {
     expect(signature("0603")).toEqual({ kind: "chip", size: "0603" });
+    // A power transistor whose number names the board's package: the BoM's column is what is wrong.
+    expect(copperCheck({ pkg: "TO-252-3", catalogPkg: null, mpn: "IRF540NSTRLPBF", catalogConfirmed: true }, "TO-263")?.text).toBe("the pads are TO-263, BoM says TO-252-3 — the part number is a D2PAK: the BoM's package is wrong, the board is right");
+    expect(copperCheck({ pkg: "TO-252-3", catalogPkg: null, mpn: "HOUSE-1", catalogConfirmed: true }, "TO-263")?.text).toBe("the pads are TO-263, BoM says TO-252-3");
     // A hyphen typed as a space.
     expect(signature("SOD -123")).toEqual({ kind: "named", name: "SOD-123" });
     expect(signature("SOD 323")).toEqual({ kind: "named", name: "SOD-323" });
