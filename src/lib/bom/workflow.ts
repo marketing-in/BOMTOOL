@@ -119,17 +119,18 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 /** Done (green), needs attention (amber) or not started, where the data can say; null where it cannot. */
 export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
   return {
+    // A BoM given together with its Gerbers goes straight to the footprint check (step 3): its own page and the
+    // Gerber page are then done — what is left (a part to match, a footprint to settle) is the business of step 3
+    // and of Components, which say so themselves (Phase 65).
     bom: !f.mapped
       ? { state: "attention", note: "Columns still to map" }
       : !f.lines
         ? { state: "attention", note: "The BoM has no lines" }
-        : f.unmatched
+        : f.unmatched && !f.gerbers
           ? { state: "attention", note: `${plural(f.unmatched, "line")} not matched to a part` }
-          : { state: "done", note: `${plural(f.lines, "line")}, all matched` },
+          : { state: "done", note: f.unmatched ? `${plural(f.lines, "line")} · ${f.unmatched.toLocaleString("en-IN")} to match in Components` : `${plural(f.lines, "line")}, all matched` },
     gerbers: f.gerbers
-      ? f.placements
-        ? { state: "done", note: `Gerbers and ${plural(f.placements, "placement")}` }
-        : { state: "attention", note: "Gerbers, but no centroid file — part positions are estimated" }
+      ? { state: "done", note: f.placements ? `Gerbers and ${plural(f.placements, "placement")}` : "Gerbers read" }
       : f.placements
         ? { state: "attention", note: `Centroid file (${plural(f.placements, "placement")}) but no Gerbers — board size from the project spec` }
         : { state: "todo", note: "No Gerbers yet — the board is drawn from the project spec" },

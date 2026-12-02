@@ -68,16 +68,29 @@ describe("how far a BoM has got", () => {
     expect(s.feasibility).toBeNull();
     expect("quote" in s).toBe(false);
     expect(sectionStates(facts({ mapped: false })).bom).toEqual({ state: "attention", note: "Columns still to map" });
-    expect(sectionStates(facts({ placements: 0 })).gerbers?.state).toBe("attention");
+    // Gerbers with no centroid file: the parts are read off the board, and step 3 says how well.
+    expect(sectionStates(facts({ placements: 0 })).gerbers?.state).toBe("done");
+    // A centroid file with no Gerbers still needs a look.
+    expect(sectionStates(facts({ gerbers: false })).gerbers?.state).toBe("attention");
     expect(sectionStates(facts({ match: null })).match).toBeNull();
     const none = sectionStates(facts({ gerbers: false, placements: 0 }));
     expect([none.lines, none.parts, none.box, none.route, none.paste, none.line]).toEqual([null, null, null, null, null, null]);
   });
 
+  it("ticks the BoM and Gerber steps when the BoM came with its Gerbers: what is left is step 3's and Components'", () => {
+    const step = (key: string) => WORKFLOW.find((s) => s.key === key)!;
+    const together = sectionStates(facts({ unmatched: 3, placements: 0 }));
+    expect(stepState(step("bom"), together)).toEqual({ state: "done", note: "16 lines · 3 to match in Components" });
+    expect(stepState(step("gerbers"), together)).toEqual({ state: "done", note: "Gerbers read" });
+    // Columns still to map or no lines at all are still the BoM step's own.
+    expect(stepState(step("bom"), sectionStates(facts({ mapped: false })))?.state).toBe("attention");
+    expect(stepState(step("bom"), sectionStates(facts({ lines: 0 })))?.state).toBe("attention");
+  });
+
   it("rolls the sections up into the step, naming the section that needs a look", () => {
     const step = (key: string) => WORKFLOW.find((s) => s.key === key)!;
     // A one-section step keeps the section's own words.
-    expect(stepState(step("bom"), sectionStates(facts({ unmatched: 2 })))).toEqual({ state: "attention", note: "2 lines not matched to a part" });
+    expect(stepState(step("bom"), sectionStates(facts({ unmatched: 2, gerbers: false, placements: 0 })))).toEqual({ state: "attention", note: "2 lines not matched to a part" });
     expect(stepState(step("gerbers"), sectionStates(facts({ gerbers: false, placements: 0 })))).toEqual({ state: "todo", note: "No Gerbers yet — the board is drawn from the project spec" });
     expect(stepState(step("footprint"), sectionStates(facts({ mismatch: { level: "red", total: 3, note: "3 mismatches to settle" } })))).toEqual({ state: "attention", note: "Mismatches: 3 mismatches to settle" });
     // The bare board is its own step now.
@@ -95,7 +108,7 @@ describe("how far a BoM has got", () => {
     expect(fresh.next).toMatchObject({ n: 5, key: "board", path: "/build/board", state: "todo" });
 
     // The earliest step that needs a look comes first, even when later ones are done.
-    const unmatched = stepProgress(sectionStates(facts({ unmatched: 1, draft: { board: true, box: false } })));
+    const unmatched = stepProgress(sectionStates(facts({ unmatched: 1, gerbers: false, placements: 0, draft: { board: true, box: false } })));
     expect(unmatched.next).toMatchObject({ n: 1, key: "bom", note: "1 line not matched to a part" });
     expect(unmatched.look).toBe(1);
 
