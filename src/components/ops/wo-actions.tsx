@@ -82,7 +82,8 @@ export function WoActions(p: Props) {
           <PackageCheck className="size-4" /> Issue kit to line
         </Button>
       ) : null}
-      {p.canPlan && next ? (
+      {/* The last step of the flow is "Complete job" (wo-finish.tsx), which also gives back unissued stock. */}
+      {p.canPlan && next && next !== "DONE" ? (
         <Button variant="outline" className="h-10" disabled={pending} onClick={() => run(() => setWoStatus(p.id, next))}>
           → {WO_STATUS[next].label}
         </Button>

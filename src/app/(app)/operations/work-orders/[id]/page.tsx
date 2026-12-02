@@ -12,6 +12,7 @@ import { analyseWorkOrder } from "@/server/operations";
 import { PageHeader, Section, Stat, EmptyState } from "@/components/data/page-header";
 import { RiskDot } from "@/components/data/badges";
 import { WoActions } from "@/components/ops/wo-actions";
+import { WoFinish } from "@/components/ops/wo-finish";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const wo = await db.workOrder.findUnique({ where: { id: (await params).id }, select: { number: true } });
@@ -44,17 +45,20 @@ export default async function WorkOrderPage({ params }: { params: Promise<{ id: 
           </span>
         }
         actions={
-          <WoActions
-            id={wo.id}
-            status={wo.status}
-            lineId={wo.lineId}
-            plannedStart={wo.plannedStart?.toISOString().slice(0, 10) ?? null}
-            days={wo.plannedStart && wo.plannedEnd ? Math.max(1, Math.round((wo.plannedEnd.getTime() - wo.plannedStart.getTime()) / 86_400_000)) : 1}
-            lines={lines}
-            hasReservations={wo.reservations.some((x) => !x.issued)}
-            canPlan={can(user.role, "workorder.write")}
-            canStores={can(user.role, "inventory.write")}
-          />
+          <>
+            <WoActions
+              id={wo.id}
+              status={wo.status}
+              lineId={wo.lineId}
+              plannedStart={wo.plannedStart?.toISOString().slice(0, 10) ?? null}
+              days={wo.plannedStart && wo.plannedEnd ? Math.max(1, Math.round((wo.plannedEnd.getTime() - wo.plannedStart.getTime()) / 86_400_000)) : 1}
+              lines={lines}
+              hasReservations={wo.reservations.some((x) => !x.issued)}
+              canPlan={can(user.role, "workorder.write")}
+              canStores={can(user.role, "inventory.write")}
+            />
+            {can(user.role, "workorder.write") ? <WoFinish id={wo.id} number={wo.number} status={wo.status} back /> : null}
+          </>
         }
       />
 

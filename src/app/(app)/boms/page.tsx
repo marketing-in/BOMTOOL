@@ -10,6 +10,7 @@ import { bomCards } from "@/server/bom-cards";
 import { EmptyState, PageHeader } from "@/components/data/page-header";
 import { Button } from "@/components/ui/button";
 import { BomCard, ScoreLegend } from "@/components/bom/bom-card";
+import { BomBulkDelete } from "@/components/bom/bom-bulk-delete";
 
 export const metadata = { title: "BoMs" };
 
@@ -49,9 +50,13 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
           </span>
         }
         actions={
-          <Button asChild className="h-10">
-            <Link href="/boms/new"><Upload className="size-4" /> Upload BoM</Link>
-          </Button>
+          <span className="flex flex-wrap items-center gap-2">
+            {/* The overall delete: several BoMs, or only their Gerbers, at once. */}
+            {manage && all.length ? <BomBulkDelete rows={all.map((b) => ({ id: b.id, name: b.name, revision: b.revision, customer: b.customer, hasBoard: !!b.board || b.placements > 0 }))} /> : null}
+            <Button asChild className="h-10">
+              <Link href="/boms/new"><Upload className="size-4" /> Upload BoM</Link>
+            </Button>
+          </span>
         }
       />
       <Form action="/boms" className="mb-6 flex flex-wrap items-center gap-3">

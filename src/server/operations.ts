@@ -171,3 +171,32 @@ export async function issueToLine(id: string, userId: string) {
 export async function updateWorkOrder(id: string, data: Prisma.WorkOrderUpdateInput) {
   return db.workOrder.update({ where: { id }, data });
 }
+
+/**
+ * Completes a job: the work order is marked done (its finish stamped once) and stock still set aside for it and not
+ * issued goes back to the stores. Issued stock stays issued.
+ */
+export async function completeWorkOrder(id: string, userId: string) {
+  const wo = await db.workOrder.findUnique({ where: { id }, select: { status: true, startedAt: true, finishedAt: true } });
+  if (!wo) throw new Error("That work order no longer exists.");
+  if (wo.status === "DONE") return { released: 0, already: true };
+  const { released } = await releaseReservations(id, userId);
+  const now = new Date();
+  await db.workOrder.update({ where: { id }, data: { status: "DONE", finishedAt: wo.finishedAt ?? now, startedAt: wo.startedAt ?? undefined } });
+  return { released, already: false };
+}
+
+/**
+ * Removes a work order. Stock set aside for it and not issued goes back to the stores first; stock already issued
+ * to the line stays where it is (its movements are kept, without the work order). A job running on the line is
+ * not removed: complete it, or put it on hold, first.
+ */
+export async function removeWorkOrder(id: string, userId: string) {
+  const wo = await db.workOrder.findUnique({ where: { id }, select: { status: true, number: true } });
+  if (!wo) throw new Error("That work order no longer exists.");
+  if (wo.status === "IN_PROGRESS") throw new Error(`${wo.number} is running on the line. Complete it or put it on hold before removing it.`);
+  const { released } = await releaseReservations(id, userId);
+  await db.workOrder.delete({ where: { id } });
+  return { number: wo.number, released };
+}
+

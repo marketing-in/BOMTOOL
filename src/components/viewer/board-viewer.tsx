@@ -413,7 +413,7 @@ function AssembledBoard({
                 marking={p.marking ?? p.mpn}
                 sink={sinks.get(p.refDes)}
                 color={overlayColor(p, overlay)}
-                emissive={p.refDes === selected ? "#5a2f96" : selectedLine && p.lineId === selectedLine ? "#7b3fb5" : undefined}
+                emissive={p.refDes === selected ? "#1d56c9" : selectedLine && p.lineId === selectedLine ? "#3f7be0" : undefined}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelect(p.refDes);

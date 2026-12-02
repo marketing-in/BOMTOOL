@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { FullViewStage } from "@/components/ui/full-view";
 import { ControlGroup, EXTRUDE, ExploreCanvas, Segmented, Slider, Toggle, ViewButtons, useEased, useReducedMotion, type Vec3 } from "./scene";
 
-const SELECT = new THREE.Color("#5a2f96");
+const SELECT = new THREE.Color("#c0266e");
 type View = "angled" | "side" | "under";
 
 /** Box: centre x/y, z from z0 to z1. */

@@ -12,7 +12,7 @@ import { ControlGroup, ExploreCanvas, Slider, Toggle, ViewButtons, useEased, use
 /** A small square of the die, drawn far out of scale: real wires are nanometres wide. */
 const W = 24;
 const D = 16;
-const SELECT = new THREE.Color("#5a2f96");
+const SELECT = new THREE.Color("#c0266e");
 type View = "angled" | "side" | "top";
 const VIEWS: Record<View, Vec3> = { angled: [32, -48, 40], side: [0, -60, 12], top: [0, -0.01, 64] };
 

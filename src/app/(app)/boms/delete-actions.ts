@@ -44,3 +44,41 @@ export async function bomDeleteImpact(revisionId: string): Promise<{ impact?: Re
   return impact ? { impact } : { error: "That BoM revision no longer exists." };
 }
 
+/**
+ * The overall delete of the BoM list: several BoMs at once, or only their Gerbers (the BoMs stay). Typed "DELETE"
+ * to confirm. A BoM that work orders build is skipped and named; everything else goes. Says what was done.
+ */
+export async function deleteManyBoms(revisionIds: string[], what: "boms" | "gerbers", typed: string): Promise<{ error?: string; message?: string; skipped?: string[] }> {
+  const user = await requireUser("bom.write");
+  if (typed.trim().toUpperCase() !== "DELETE") return { error: "Type DELETE to confirm." };
+  const ids = [...new Set(revisionIds)].slice(0, 500);
+  if (!ids.length) return { error: "Nothing chosen." };
+  let done = 0;
+  const skipped: string[] = [];
+  for (const id of ids) {
+    if (what === "gerbers") {
+      const r = await removeBoardFiles(db, id);
+      if (r.boards || r.placements) {
+        done++;
+        await db.auditLog.create({ data: { userId: user.id, action: "board.remove", entity: "BomRevision", entityId: id, data: { ...r, bulk: true } } });
+      }
+      revalidatePath(`/boms/${id}`, "layout");
+      continue;
+    }
+    const impact = await revisionImpact(db, id);
+    if (!impact) continue;
+    const res = await deleteRevision(db, id);
+    if (!res.ok) {
+      skipped.push(`${impact.bomName} rev ${impact.revision} — ${res.error}`);
+      continue;
+    }
+    done++;
+    await db.auditLog.create({ data: { userId: user.id, action: "bom.delete", entity: "BomRevision", entityId: id, data: { bom: impact.bomName, revision: impact.revision, lines: impact.lines, bomDeleted: res.bomDeleted, bulk: true } } });
+  }
+  revalidatePath("/boms");
+  revalidatePath("/viewer");
+  revalidatePath("/");
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  return { message: what === "gerbers" ? `Gerbers deleted from ${n(done, "BoM")}` : `${n(done, "BoM")} deleted`, ...(skipped.length ? { skipped } : {}) };
+}
+

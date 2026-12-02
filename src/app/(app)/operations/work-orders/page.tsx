@@ -5,6 +5,7 @@ import { can } from "@/lib/rbac";
 import { PageHeader, EmptyState } from "@/components/data/page-header";
 import { RiskDot } from "@/components/data/badges";
 import { WoCreateForm } from "@/components/ops/wo-create-form";
+import { WoFinish } from "@/components/ops/wo-finish";
 import { WO_STATUS } from "@/lib/ops/labels";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +13,7 @@ export const metadata = { title: "Work orders" };
 
 export default async function WorkOrdersPage() {
   const user = await requireUser();
+  const edit = can(user.role, "workorder.write");
   const [wos, revisions, lines] = await Promise.all([
     db.workOrder.findMany({
       orderBy: [{ status: "asc" }, { plannedStart: "asc" }],
@@ -27,7 +29,7 @@ export default async function WorkOrdersPage() {
         <div className="overflow-hidden rounded-xl border bg-card">
           {wos.length ? (
             <div className="relative overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[960px] text-sm">
                 <thead className="text-left text-xs text-muted-foreground">
                   <tr className="border-b">
                     <th className="px-4 py-2.5 font-normal">WO</th>
@@ -37,6 +39,7 @@ export default async function WorkOrdersPage() {
                     <th className="px-4 py-2.5 font-normal">Start</th>
                     <th className="px-4 py-2.5 font-normal">Status</th>
                     <th className="px-4 py-2.5 text-right font-normal">Clear to build</th>
+                    {edit ? <th className="px-4 py-2.5 text-right font-normal"><span className="sr-only">Job</span></th> : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -60,6 +63,13 @@ export default async function WorkOrdersPage() {
                           <span className="font-semibold">{w.clearToBuildPct ?? "—"}%</span>
                         </span>
                       </td>
+                      {edit ? (
+                        <td className="px-4 py-2.5">
+                          <span className="flex justify-end gap-1.5">
+                            <WoFinish id={w.id} number={w.number} status={w.status} compact />
+                          </span>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>

@@ -17,7 +17,7 @@ const D = 26;
 const VIA_SCALE = 6;
 
 const COLOR = { copper: "#c27c43", core: "#cbbb80", prepreg: "#d9cd98", mask: "#1c6a3a", silk: "#f3f3ef", hole: "#26221e" };
-const SELECT = new THREE.Color("#5a2f96");
+const SELECT = new THREE.Color("#c0266e");
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Round = { x: number; y: number; r: number };

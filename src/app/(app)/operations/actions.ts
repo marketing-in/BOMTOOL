@@ -7,7 +7,7 @@ import type { Prisma, WorkOrderStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { bake, closeBag, openBag } from "@/lib/ops/msl";
-import { createWorkOrder, issueToLine, refreshCtb, releaseReservations, reserveForWorkOrder } from "@/server/operations";
+import { completeWorkOrder, createWorkOrder, issueToLine, refreshCtb, releaseReservations, removeWorkOrder, reserveForWorkOrder } from "@/server/operations";
 
 type Result = { error?: string; message?: string } | undefined;
 const fail = (e: unknown): Result => ({ error: e instanceof Error ? e.message : "Something went wrong." });
@@ -203,3 +203,37 @@ export async function mslAction(lotId: string, action: "open" | "close" | "bake"
   revalidatePath("/inventory");
   return { message: action === "open" ? "Bag opened — floor-life clock running" : action === "close" ? "Into dry storage — clock paused" : "Baked — floor life reset" };
 }
+
+/** "Complete job": done, and stock still set aside goes back to the stores. */
+export async function completeWo(id: string): Promise<Result> {
+  const user = await requireUser("workorder.write");
+  try {
+    const r = await completeWorkOrder(id, user.id);
+    if (r.already) return { message: "Already complete" };
+    await db.auditLog.create({ data: { userId: user.id, action: "wo.done", entity: "WorkOrder", entityId: id, data: { released: r.released } } });
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath("/operations", "layout");
+  revalidatePath("/inventory");
+  return { message: "Job complete" };
+}
+
+/** "Remove": deletes the work order after its unissued stock goes back. Returns to the list when `back` is set. */
+export async function removeWo(id: string, back = false): Promise<Result> {
+  const user = await requireUser("workorder.write");
+  let number: string;
+  try {
+    const r = await removeWorkOrder(id, user.id);
+    number = r.number;
+    await db.auditLog.create({ data: { userId: user.id, action: "wo.remove", entity: "WorkOrder", entityId: id, data: { number: r.number, released: r.released } } });
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath("/operations", "layout");
+  revalidatePath("/inventory");
+  revalidatePath("/boms", "layout");
+  if (back) redirect("/operations/work-orders");
+  return { message: `${number} removed` };
+}
+
