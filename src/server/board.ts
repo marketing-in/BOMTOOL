@@ -4,8 +4,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { expandRefDes } from "@/lib/refdes";
 import { classifyLayer, type LayerInfo } from "@/lib/board/layers";
-import { parseCentroid, splitPosFile, type PlacementRow } from "@/lib/board/centroid";
-import { readSheets } from "@/lib/bom/parse";
+import { readPlacementFile, type PlacementRow } from "@/lib/board/centroid";
 import { findParts, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { measureFab } from "@/lib/board/fab-measure";
 import type { PanelFacts } from "@/lib/board/panel";
@@ -101,23 +100,8 @@ export async function savePlacements(db: Db, revisionId: string, placements: Pla
 }
 
 export async function savePlacementsFromFile(db: Db, revisionId: string, name: string, bytes: Uint8Array) {
-  // A workbook's placement table can be on any sheet: take the first sheet that reads as one.
-  const tables = /\.pos$/i.test(name) ? [splitPosFile(new TextDecoder().decode(bytes))] : readSheets(bytes, name).map((s) => s.rows);
-  let read: ReturnType<typeof parseCentroid> | null = null;
-  let failure: unknown = null;
-  for (const rows of tables) {
-    try {
-      const r = parseCentroid(rows);
-      if (r.placements.length) {
-        read = r;
-        break;
-      }
-    } catch (e) {
-      failure ??= e;
-    }
-  }
-  if (!read) throw failure instanceof Error ? failure : new Error("No header with designator and X/Y columns found.");
-  const { placements, unit, skipped } = read;
+  // Whatever tool wrote it: a workbook (any sheet), a CSV, a table lined up with spaces, UTF-16, Eagle's mount files.
+  const { placements, unit, skipped } = readPlacementFile(bytes, name);
   await db.$transaction([
     db.placement.deleteMany({ where: { revisionId } }),
     db.placement.createMany({ data: placements.map((p) => ({ revisionId, ...p })) }),

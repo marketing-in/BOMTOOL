@@ -69,3 +69,6 @@ next-env.d.ts
 /.impeccable/review/
 /.impeccable/config.local.json
 .pgdata/
+
+# public open-hardware boards the reader is tested against (third parties' designs; npm run corpus:fetch)
+/.corpus/

@@ -1213,7 +1213,13 @@ type Layer = { type: string; side: string; svg: string };
  * reads the silkscreen with the BoM's designators as what it is expected to say, finds the footprints with the
  * drawn outlines as hints, and places.
  */
-export function placeFromLayers(layers: Layer[] | null | undefined, lines?: PlaceLine[] | null): PlaceResult & { footprints: number; labels: number } {
+/**
+ * The steps of reading a board from its layer drawings, each kept: the lettering and outlines of both silkscreens,
+ * the footprints the copper was grouped into, and the placing. `placeFromLayers` gives the result alone; the tools
+ * that draw or score a reading (scripts/placement-picture.ts, scripts/board-sweep.ts) need the steps, and take them
+ * from here so that what they show is what the application does.
+ */
+export function readBoardOnSilk(layers: Layer[] | null | undefined, lines?: PlaceLine[] | null): { footprints: Footprint[]; top: SilkSide; bottom: SilkSide; result: PlaceResult } {
   const svg = (side: string) => layers?.find((l) => l.type === "silkscreen" && l.side === side)?.svg;
   const lexicon = [...new Set((lines ?? []).flatMap((l) => boardRefs(l.refDes)))];
   const read = (side: "top" | "bottom"): SilkSide => {
@@ -1226,7 +1232,12 @@ export function placeFromLayers(layers: Layer[] | null | undefined, lines?: Plac
   const partOutlines = (s: SilkSide) =>
     s.outlines.filter((o) => s.labels.filter((l) => l.designator && enclosedBy(o, l.x, l.y)).length <= 1);
   const footprints = findFootprints(copperPads(layers), { outlines: { top: partOutlines(top), bottom: partOutlines(bottom) } });
-  return { ...placeFromSilk({ footprints, top, bottom, lines }), footprints: footprints.length, labels: [...top.labels, ...bottom.labels].filter((l) => l.designator).length };
+  return { footprints, top, bottom, result: placeFromSilk({ footprints, top, bottom, lines }) };
+}
+
+export function placeFromLayers(layers: Layer[] | null | undefined, lines?: PlaceLine[] | null): PlaceResult & { footprints: number; labels: number } {
+  const { footprints, top, bottom, result } = readBoardOnSilk(layers, lines);
+  return { ...result, footprints: footprints.length, labels: [...top.labels, ...bottom.labels].filter((l) => l.designator).length };
 }
 
 // ───────────────────────────── As parts found on a board (quick looks) ─────────────────────────────

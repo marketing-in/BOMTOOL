@@ -11,7 +11,30 @@ function extensionOf(fileName: string): string {
   return m ? m[0] : "";
 }
 
-function decodeText(bytes: Uint8Array): string {
+/** Whether a text file is UTF-16: its byte-order mark, or a zero byte in every other place of its first few hundred. */
+export function utf16Of(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  const n = Math.min(bytes.length, 400) & ~1;
+  if (n < 16) return null;
+  let [even, odd] = [0, 0];
+  for (let i = 0; i < n; i++) {
+    if (bytes[i] !== 0) continue;
+    if (i % 2) odd++;
+    else even++;
+  }
+  if (odd >= n * 0.35 && even <= n * 0.02) return "utf-16le";
+  if (even >= n * 0.35 && odd <= n * 0.02) return "utf-16be";
+  return null;
+}
+
+/**
+ * A text file's characters whatever it was saved as: UTF-8, Excel's cp1252 "CSV (Windows)", or UTF-16 (EasyEDA
+ * writes its BoM and its pick-and-place file so — read as UTF-8 they are a zero byte between every two letters).
+ */
+export function decodeText(bytes: Uint8Array): string {
+  const wide = utf16Of(bytes);
+  if (wide) return new TextDecoder(wide).decode(bytes).replace(/^\uFEFF/, "");
   const utf8 = new TextDecoder("utf-8").decode(bytes);
   // Excel "CSV (Windows)" exports are cp1252; fall back when UTF-8 decoding produced replacement chars.
   const text = utf8.includes("�") ? new TextDecoder("windows-1252").decode(bytes) : utf8;

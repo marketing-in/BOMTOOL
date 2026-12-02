@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 import { classifyLayer } from "./layers";
 import { normaliseBoardSet } from "./normalise";
-import { mapCentroidHeader } from "./centroid";
+import { mapCentroidHeader, placementsCsv, plainPlacementFile, readPlacementFile, type PlacementRow } from "./centroid";
 import { readSheets } from "@/lib/bom/parse";
 
 /** Does a spreadsheet hold a table with designators and X/Y (on any sheet)? */
@@ -84,19 +84,42 @@ export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles
   }
 
   const out: BoardFiles = { gerbers: [], centroid: null, skipped: [], panel: null, notes: [] };
+  const placementFiles: UploadFile[] = [];
   for (const f of flat) {
     const text = decoder.decode(f.bytes.subarray(0, Math.min(f.bytes.length, limits.entry)));
     const head = text.slice(0, 2000);
-    const looksCentroid = /pick|place|centroid|\.pos$|xy|position/i.test(f.name) || /designator|refdes|mid x|posx/i.test(head);
-    if ((looksCentroid || holdsPlacements(f)) && !/%FS|M48/.test(text.slice(0, 500))) out.centroid ??= f;
+    // By its name (Eagle's .mnt / .mnb mount files among them) or by what its first lines hold.
+    const looksCentroid = /pick|place|centroid|\.pos$|\.mn[tb]$|xy|position|(^|[-_ .])cpl([-_ .]|$)/i.test(f.name) || /designator|refdes|mid x|posx/i.test(head);
+    if ((looksCentroid || holdsPlacements(f)) && !/%FS|M48/.test(text.slice(0, 500))) placementFiles.push(f);
     else if (classifyLayer(f.name, text).type !== "unknown") out.gerbers.push({ name: f.name, text });
     else out.skipped.push(f.name);
+  }
+  // One plain file is used as it is. Several (one a side, as KiCad and Eagle write them), or one in a format of its
+  // own (UTF-16 from EasyEDA, a table lined up with spaces from Altium, Eagle's mount files), are read here and
+  // handed on as one plain table — so both sides arrive, whatever wrote them.
+  if (placementFiles.length === 1 && plainPlacementFile(placementFiles[0].bytes, placementFiles[0].name)) out.centroid = placementFiles[0];
+  else if (placementFiles.length) {
+    const rows = new Map<string, PlacementRow>();
+    const used: string[] = [];
+    for (const f of placementFiles) {
+      try {
+        const before = rows.size;
+        for (const p of readPlacementFile(f.bytes, f.name).placements) if (!rows.has(p.refDes)) rows.set(p.refDes, p);
+        if (rows.size > before) used.push(f.name);
+      } catch {
+        out.skipped.push(f.name);
+      }
+    }
+    if (rows.size) {
+      out.centroid = { name: used.length === 1 ? used[0].replace(/\.[^.]+$/, "") + ".csv" : "placements.csv", bytes: new TextEncoder().encode(placementsCsv([...rows.values()])) };
+      if (used.length > 1) out.notes.push(`${used.length} placement files read as one: ${used.join(", ")}.`);
+    } else out.centroid = placementFiles[0];
   }
   if (out.gerbers.length) {
     const set = normaliseBoardSet(out.gerbers);
     out.gerbers = set.gerbers;
     out.panel = set.panel;
-    out.notes = set.notes;
+    out.notes = [...out.notes, ...set.notes];
   }
   return out;
 }

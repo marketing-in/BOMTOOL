@@ -22,6 +22,31 @@ describe("board file upload", () => {
     expect(r.skipped).toEqual(["readme.md"]);
   });
 
+  it("reads one placement file a side as one, and a file in a format of its own as a plain table", () => {
+    const top = "Ref,Val,Package,PosX,PosY,Rot,Side\nR1,1k,R_0402,10,20,0,top\n";
+    const bottom = "Ref,Val,Package,PosX,PosY,Rot,Side\nC7,100n,C_0402,30,40,90,bottom\n";
+    const both = sortBoardFiles([
+      { name: "board-F_Cu.gbr", bytes: strToU8(gerber) },
+      { name: "board-top-pos.csv", bytes: strToU8(top) },
+      { name: "board-bottom-pos.csv", bytes: strToU8(bottom) },
+    ]);
+    const text = new TextDecoder().decode(both.centroid!.bytes);
+    expect(text).toContain('"R1","10","20","0","Top"');
+    expect(text).toContain('"C7","30","40","90","Bottom"');
+    expect(both.notes.join(" ")).toMatch(/2 placement files read as one/);
+    // Mount files with no header, named only by their extension.
+    const mounts = sortBoardFiles([
+      { name: "board.GTL", bytes: strToU8(gerber) },
+      { name: "board.mnt", bytes: strToU8("R1 10.00 20.00 0 1k 0402\n") },
+      { name: "board.mnb", bytes: strToU8("C7 30.00 40.00 90 100n 0402\n") },
+    ]);
+    expect(new TextDecoder().decode(mounts.centroid!.bytes)).toMatch(/"R1".*"Top"[\s\S]*"C7".*"Bottom"/);
+    // One plain file stays the customer's own file.
+    const plain = sortBoardFiles([{ name: "board-PickPlace.csv", bytes: strToU8(centroid) }]);
+    expect(plain.centroid?.name).toBe("board-PickPlace.csv");
+    expect(new TextDecoder().decode(plain.centroid!.bytes)).toBe(centroid);
+  });
+
   it("takes loose files as they are, and never mistakes a drill file for a centroid", () => {
     const r = sortBoardFiles([
       { name: "board-F_Cu.gbr", bytes: strToU8(gerber) },

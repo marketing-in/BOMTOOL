@@ -27,6 +27,8 @@
     "worker": "tsx scripts/worker.ts",
     "knowledge:sync": "tsx scripts/knowledge-sync.ts",
     "boms:refresh": "tsx --conditions=react-server scripts/boms-up-to-date.ts",
+    "corpus:fetch": "tsx scripts/board-corpus.ts",
+    "corpus:sweep": "tsx scripts/board-sweep.ts",
     "vendors:sync": "tsx scripts/vendors-sync.ts",
     "analyse": "tsx --conditions=react-server scripts/analyse.ts",
     "test:site": "npm run db:e2e:setup && playwright test zzz-site-ui",

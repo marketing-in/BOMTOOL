@@ -1,0 +1,1013 @@
+{
+ "version": 1,
+ "about": "Public open-hardware boards the placement reader is tested against. Paths are inside each repository at the pinned commit. Fetched by scripts/board-corpus.ts into .corpus/ (git-ignored); never copied into this repository.",
+ "boards": [
+  {
+   "id": "crkbd-cherry",
+   "repo": "https://github.com/foostan/crkbd",
+   "commit": "1747b2623b018a7b5acc6d1f7e316debad96a727",
+   "gerbers": [
+    "pcbs/corne-cherry/hotswap/jlcpcb/production_files/GERBER-corne-cherry.zip"
+   ],
+   "positions": [
+    "pcbs/corne-cherry/hotswap/jlcpcb/production_files/CPL-corne-cherry.csv"
+   ],
+   "bom": "pcbs/corne-cherry/hotswap/jlcpcb/production_files/BOM-corne-cherry.csv",
+   "license": "see LICENSE_CC in the repository",
+   "cad": "KiCad",
+   "kind": "split keyboard: SMD diodes, hot-swap sockets"
+  },
+  {
+   "id": "butterstick",
+   "repo": "https://github.com/butterstick-fpga/butterstick-hardware",
+   "commit": "0694ddfa9824a07f0c6c6981186e45f80187659c",
+   "gerbers": [
+    "hardware/ButterStick_r1.0/Production/ButterStick_gerbers_2021-01-10_22-45-55.zip"
+   ],
+   "positions": [
+    "hardware/ButterStick_r1.0/Production/ButterStick-r1.0a-bottom-pos.csv",
+    "hardware/ButterStick_r1.0/Production/ButterStick-r1.0a-top-pos.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "dense FPGA board, BGA, both sides"
+  },
+  {
+   "id": "orangecrab",
+   "repo": "https://github.com/orangecrab-fpga/orangecrab-hardware",
+   "commit": "c511d569fe2af39467041f888bc231020f40c6ac",
+   "gerbers": [
+    "hardware/orangecrab_r0.2.1/Production/OrangeCrab_r0.2.1_gerbers_20200718_203451.zip"
+   ],
+   "positions": [
+    "hardware/orangecrab_r0.2.1/Production/OrangeCrab-bottom-pos.csv",
+    "hardware/orangecrab_r0.2.1/Production/OrangeCrab-top-pos.csv"
+   ],
+   "bom": "hardware/orangecrab_r0.2.1/Production/OrangeCrab-bom.csv",
+   "license": "see LICENCE-CERN-OHL in the repository",
+   "cad": "KiCad",
+   "kind": "dense FPGA board, BGA, 0402, both sides"
+  },
+  {
+   "id": "vesc4",
+   "repo": "https://github.com/vedderb/bldc-hardware",
+   "commit": "f1c65014d0caab5d99d888fc3025377861ac6ae2",
+   "gerbers": [
+    "design/Gerber/Gerber.zip"
+   ],
+   "positions": [
+    "design/Gerber/BLDC_4-all.pos"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "motor controller: power MOSFETs, shunts, big capacitors"
+  },
+  {
+   "id": "sixpack-opto",
+   "repo": "https://github.com/bdring/6-Pack_CNC_Controller",
+   "commit": "da35544b3a810fb68ced42acd7741874112c5727",
+   "gerbers": [
+    "CNC_IO_Modules/4x_Opto_Input/V1p2/gerbers/"
+   ],
+   "positions": [
+    "CNC_IO_Modules/4x_Opto_Input/V1p2/gerbers/placement.csv"
+   ],
+   "bom": "CNC_IO_Modules/4x_Opto_Input/V1p2/gerbers/BOM.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "other",
+   "kind": "opto-isolated input module"
+  },
+  {
+   "id": "jumperless",
+   "repo": "https://github.com/Architeuthis-Flux/Jumperless",
+   "commit": "d6a272254bd9039febaee15ef3b87eb140f1f565",
+   "gerbers": [
+    "Hardware/KiCAD/Jumperless Rev 2/production/gerber.zip"
+   ],
+   "positions": [
+    "Hardware/KiCAD/Jumperless Rev 2/production/positions.csv"
+   ],
+   "bom": "Hardware/KiCAD/Jumperless Rev 2/production/bom.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "breadboard switch matrix: many ICs and LEDs"
+  },
+  {
+   "id": "tomu",
+   "repo": "https://github.com/im-tomu/tomu-hardware",
+   "commit": "82dee8e32ebf79712f4e99fa3542675b8a289a3f",
+   "gerbers": [
+    "releases/v0.4.6/gerber/"
+   ],
+   "positions": [
+    "releases/v0.4.6/gerber/tomu-bottom.pos",
+    "releases/v0.4.6/gerber/tomu-top.pos"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "tiny USB board"
+  },
+  {
+   "id": "hellen154",
+   "repo": "https://github.com/rusefi/hellen154hyundai",
+   "commit": "c59c600163b0ba2b3840996de5ac17ba80644904",
+   "gerbers": [
+    "boards/hellen154hyundai-a/board/hellen154hyundai-a-gerber.19sept2021.zip"
+   ],
+   "positions": [
+    "boards/hellen154hyundai-a/board/hellen154hyundai-a-CPL.19sept2021.csv"
+   ],
+   "bom": "boards/hellen154hyundai-a/board/hellen154hyundai-a-BOM.19sept2021.csv",
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "engine control unit: large mixed board"
+  },
+  {
+   "id": "hack",
+   "repo": "https://github.com/kitspace-forks/HACK",
+   "commit": "9ce81027df5e860ee78c101ade40bf73724c5ed6",
+   "gerbers": [
+    "kicad/gerber/hack-gerber.zip"
+   ],
+   "positions": [
+    "kicad/gerber/hack-bottom.pos",
+    "kicad/gerber/hack-top.pos"
+   ],
+   "license": "see LICENCE.txt in the repository",
+   "cad": "KiCad",
+   "kind": "small microcontroller board"
+  },
+  {
+   "id": "ulx3s",
+   "repo": "https://github.com/emard/ulx3s",
+   "commit": "6a92cec6b177191c5b0f80e260013a1f8ec147dd",
+   "gerbers": [
+    "plot/gerbers/"
+   ],
+   "positions": [
+    "plot/gerbers/ulx3s-bottom.pos",
+    "plot/gerbers/ulx3s-top.pos"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "KiCad",
+   "kind": "large FPGA board, BGA, both sides"
+  },
+  {
+   "id": "sangaboard",
+   "repo": "https://gitlab.com/bath_open_instrumentation_group/sangaboard",
+   "commit": "f6f854e32cd25353d8517adca04ee59ec879d45b",
+   "gerbers": [
+    "pcb_design/v0.4/gerbers/"
+   ],
+   "positions": [
+    "pcb_design/v0.4/pos_jlc.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "stepper motor driver board"
+  },
+  {
+   "id": "pt101a",
+   "repo": "https://github.com/kb-consulting/pt101a",
+   "commit": "91d3dda4def1d24874b182407aaca5989a38824a",
+   "gerbers": [
+    "output/"
+   ],
+   "positions": [
+    "output/lpa96-bottom.pos",
+    "output/lpa96-top.pos"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "small analogue board"
+  },
+  {
+   "id": "otterpill",
+   "repo": "https://github.com/Jana-Marie/OtterPill",
+   "commit": "f0e7371ea88523a160302d86425b684c089768ad",
+   "gerbers": [
+    "HW v1.2/gerber/OtterPill-gerber-v1.2.zip"
+   ],
+   "positions": [
+    "HW v1.2/gerber/OtterPill-bottom-pos.csv",
+    "HW v1.2/gerber/OtterPill-top-pos.csv"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "KiCad",
+   "kind": "microcontroller board, USB-C"
+  },
+  {
+   "id": "otter-iron",
+   "repo": "https://github.com/Jana-Marie/Otter-Iron",
+   "commit": "30869804de5b9dcf258fdd8d01b7f5dc086b3656",
+   "gerbers": [
+    "KiCAD/Otter-Iron/gerber/TS100C-gerber-v2.4.zip"
+   ],
+   "positions": [
+    "KiCAD/Otter-Iron/gerber/TS100C-bottom-pos.csv",
+    "KiCAD/Otter-Iron/gerber/TS100C-top-pos.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "soldering-iron controller: power stage on a narrow board"
+  },
+  {
+   "id": "nodemcu-pwr",
+   "repo": "https://github.com/nerdyscout/NodeMCU",
+   "commit": "c270c5d489bf80618f0e62e25ca7cf8e2eec90f6",
+   "gerbers": [
+    "PWR/gerbers/"
+   ],
+   "positions": [
+    "PWR/gerbers/PWR-both_pos.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "power supply add-on board"
+  },
+  {
+   "id": "pyr0piezo-th",
+   "repo": "https://github.com/pyr0ball/pyr0piezo",
+   "commit": "8826b14248044f37231b098a53dad11265a700d4",
+   "gerbers": [
+    "Hardware/Gerbers/DIY-Pyr0-Piezo-Boards/pP-DIY-Business-Card-TH/gerbers/"
+   ],
+   "positions": [
+    "Hardware/Gerbers/DIY-Pyr0-Piezo-Boards/pP-DIY-Business-Card-TH/PnP-pP-DIY-Business-Card-TH_back.txt",
+    "Hardware/Gerbers/DIY-Pyr0-Piezo-Boards/pP-DIY-Business-Card-TH/PnP-pP-DIY-Business-Card-TH_front.txt"
+   ],
+   "bom": "Hardware/Gerbers/DIY-Pyr0-Piezo-Boards/pP-DIY-Business-Card-TH/BOM-pP-DIY-Business-Card-TH.csv",
+   "license": "see LICENSE.md in the repository",
+   "cad": "Eagle",
+   "kind": "through-hole kit board"
+  },
+  {
+   "id": "driverino",
+   "repo": "https://github.com/weirdgyn/Driverino-Shield",
+   "commit": "ef166bb6f3c1a2921b1a545a4c518e29c493e1b7",
+   "gerbers": [
+    "PCB/Production/"
+   ],
+   "positions": [
+    "PCB/Production/Driverino-Shield-bottom.pos",
+    "PCB/Production/Driverino-Shield-top.pos"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "motor driver shield"
+  },
+  {
+   "id": "ottercast-amp",
+   "repo": "https://github.com/Ottercast/OtterCastAmp",
+   "commit": "0b5f7f9a8e4e43a5d39048b9a1fa03e5cf7fc9f7",
+   "gerbers": [
+    "gerber_v1.0/"
+   ],
+   "positions": [
+    "gerber_v1.0/OtterCastAmp-bottom-pos.csv",
+    "gerber_v1.0/OtterCastAmp-top-pos.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "audio amplifier board"
+  },
+  {
+   "id": "dropbot-control",
+   "repo": "https://github.com/sci-bots/dropbot-control-board.kicad",
+   "commit": "341d1f69fe9323a002c006869d64b08c10259395",
+   "gerbers": [
+    "manufacturing/default/gerbers/"
+   ],
+   "positions": [
+    "manufacturing/default/position/bottom_pos.pos",
+    "manufacturing/default/position/top_pos.pos"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "KiCad",
+   "kind": "instrument control board"
+  },
+  {
+   "id": "dropbot-hv",
+   "repo": "https://github.com/sci-bots/dropbot-40-channel-HV-switching-board.kicad",
+   "commit": "2c29b1a23b3f078d20bf85eb93dbb2829c98582f",
+   "gerbers": [
+    "manufacturing/default/gerbers/"
+   ],
+   "positions": [
+    "manufacturing/default/position/bottom_pos.pos",
+    "manufacturing/default/position/top_pos.pos"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "KiCad",
+   "kind": "high-voltage switching board: rows of opto-relays"
+  },
+  {
+   "id": "usbi2c",
+   "repo": "https://github.com/mlab-modules/USBI2C01",
+   "commit": "8fc108913f407128495c47fdca671d2adf68268c",
+   "gerbers": [
+    "hw/cam_profi/gbr/"
+   ],
+   "positions": [
+    "hw/cam_profi/assembly/PnP/USBI2C01_cpl_both_pos.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "small USB adapter module"
+  },
+  {
+   "id": "b-parasite",
+   "repo": "https://github.com/rbaron/b-parasite",
+   "commit": "bf15ebdea04510444007a2cd30b709951ef62fd7",
+   "gerbers": [
+    "kicad/gerber/"
+   ],
+   "positions": [
+    "kicad/parasite-top-pos.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "sensor board with a radio module"
+  },
+  {
+   "id": "super16-control-smt",
+   "repo": "https://github.com/matthewcieplak/super-sixteen",
+   "commit": "6bc18d8529e8f865d0811de09089a20e58b0ad52",
+   "gerbers": [
+    "kicad-control-board-smt/gerbers/"
+   ],
+   "positions": [
+    "kicad-control-board-smt/bom-jlc/kicad-control-board-smt-all-pos.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "sequencer control board: switches, LEDs, SMD"
+  },
+  {
+   "id": "pedal-stm32",
+   "repo": "https://github.com/GuitarML/GuitarPedalSTM32",
+   "commit": "72dfd26114fa515f8440eb86c7d32173be304a98",
+   "gerbers": [
+    "hardware/STM32H7B0_GuitarPedal/fab/JLCPCB/STM32H7_v3_gerbers_JLCPCB.zip"
+   ],
+   "positions": [
+    "hardware/STM32H7B0_GuitarPedal/fab/JLCPCB/STM32H7_GuitarPedal_v3-top-pos.csv"
+   ],
+   "license": "see LICENSE.txt in the repository",
+   "cad": "KiCad",
+   "kind": "digital guitar pedal: mixed SMD and through-hole"
+  },
+  {
+   "id": "pedal-fab",
+   "repo": "https://github.com/GasimovDev/guitar-pedal",
+   "commit": "aa8a1bb39db66c5394ed80ae95fc3026603bfc70",
+   "gerbers": [
+    "hardware/fab/gerbers/"
+   ],
+   "positions": [
+    "hardware/fab/cpl_jlc.csv"
+   ],
+   "bom": "hardware/fab/bom_jlc.csv",
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "digital guitar pedal"
+  },
+  {
+   "id": "aquanode",
+   "repo": "https://github.com/Projeto-Guarda-Rios/PCB",
+   "commit": "877a4c03c512af5442346fb60254233955a9f3b3",
+   "gerbers": [
+    "AquaNode - PCB/AquaNode - PCB/production/AquaNode-v1.1.zip"
+   ],
+   "positions": [
+    "AquaNode - PCB/AquaNode - PCB/production/AquaNode-v1.1_positions.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "sensor node board"
+  },
+  {
+   "id": "cs4344",
+   "repo": "https://github.com/sneakylizard123-4/CS4344",
+   "commit": "893fe2f341cabe91409e4b20bb1b5561c9a216be",
+   "gerbers": [
+    "kicad/production/CS4344.zip"
+   ],
+   "positions": [
+    "kicad/production/positions.csv"
+   ],
+   "bom": "kicad/production/bom.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "small audio DAC breakout"
+  },
+  {
+   "id": "ucap",
+   "repo": "https://github.com/alexDickhans/ucap",
+   "commit": "340b6ea24d617f5f8abd5eaf14036dbf2a273936",
+   "gerbers": [
+    "ucap/production/ucap.zip"
+   ],
+   "positions": [
+    "ucap/production/ucap-pos.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "capacitor bank / power board"
+  },
+  {
+   "id": "rc-controller",
+   "repo": "https://github.com/tyke01/bonk",
+   "commit": "db80d9d5b6e3ad1d2d93daa87a461badb196ac2e",
+   "gerbers": [
+    "production/RC_controller.zip"
+   ],
+   "positions": [
+    "production/positions.csv"
+   ],
+   "bom": "production/bom.csv",
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "radio-control handset board"
+  },
+  {
+   "id": "dual-stepper",
+   "repo": "https://github.com/nearby22gh/ESP32-Dual-Stepper-Controller",
+   "commit": "efc1b504e8cbecf024deaf316196f0edd38f4f99",
+   "gerbers": [
+    "manufacturing/GERBER-ESP32_S3_DualStepper.zip"
+   ],
+   "positions": [
+    "manufacturing/CPL-ESP32_S3_DualStepper.csv"
+   ],
+   "bom": "manufacturing/BOM-ESP32_S3_DualStepper.csv",
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "stepper controller with a 12 V input stage"
+  },
+  {
+   "id": "diybms-controller",
+   "repo": "https://github.com/stuartpittaway/diyBMSv4",
+   "commit": "7cfd12425bcd6d37e57d97b2f2049c3cde93a5d6",
+   "gerbers": [
+    "ControllerCircuit/export/controllercircuit_esp32_gerbers.zip"
+   ],
+   "positions": [
+    "ControllerCircuit/export/gerbers/ControllerCircuit-bottom_pos.csv",
+    "ControllerCircuit/export/gerbers/ControllerCircuit-top_pos.csv"
+   ],
+   "bom": "ControllerCircuit/export/ControllerCircuit_bom_jlc.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "battery management controller"
+  },
+  {
+   "id": "diybms-module",
+   "repo": "https://github.com/stuartpittaway/diyBMSv4",
+   "commit": "7cfd12425bcd6d37e57d97b2f2049c3cde93a5d6",
+   "gerbers": [
+    "ModuleV440/export/modulev440_gerbers.zip"
+   ],
+   "positions": [
+    "ModuleV440/export/gerbers/ModuleV440-bottom_pos.csv",
+    "ModuleV440/export/gerbers/ModuleV440-top_pos.csv"
+   ],
+   "bom": "ModuleV440/export/ModuleV440_bom_jlc.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "battery cell module, panel of small boards"
+  },
+  {
+   "id": "limesdr-usb",
+   "repo": "https://github.com/myriadrf/LimeSDR-USB",
+   "commit": "c6ea7cea27b90e94625b8e49b71ee2a10a5345bb",
+   "gerbers": [
+    "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/",
+    "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/"
+   ],
+   "positions": [
+    "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Pick Place/Pick Place for LimeSDR-USB_1v4.txt"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Altium",
+   "kind": "dense radio board, BGA, both sides"
+  },
+  {
+   "id": "limesdr-mini",
+   "repo": "https://github.com/myriadrf/LimeSDR-Mini",
+   "commit": "ade9b0663994bb039c69a5e3c7ce05b7ce727cbe",
+   "gerbers": [
+    "hardware/1v2/Project Outputs for LimeSDR_Mini_1v2/Gerber/",
+    "hardware/1v2/Project Outputs for LimeSDR_Mini_1v2/NC Drill/"
+   ],
+   "positions": [
+    "hardware/1v2/Project Outputs for LimeSDR_Mini_1v2/Pick Place/Pick Place for LimeSDR_Mini_1v2_Rounded_panel.txt"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Altium",
+   "kind": "dense radio board"
+  },
+  {
+   "id": "simplefoc-shield",
+   "repo": "https://github.com/simplefoc/Arduino-SimpleFOCShield",
+   "commit": "2a5743bc06b6fcdaf43618af9f81429b4e2c86b9",
+   "gerbers": [
+    "Gerber/"
+   ],
+   "positions": [
+    "Pick Place/PickAndPlace_SimpleFOCShieldV4_PcbDoc_2026_11_17.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "motor driver shield"
+  },
+  {
+   "id": "gamma-detector",
+   "repo": "https://github.com/OpenGammaProject/Open-Gamma-Detector",
+   "commit": "685173d8091ce5e1a90327eb50320cb20544d778",
+   "gerbers": [
+    "hardware/Gerber_PCB/"
+   ],
+   "positions": [
+    "hardware/PickAndPlace_PCB.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "detector board: analogue front end"
+  },
+  {
+   "id": "mini-sid",
+   "repo": "https://github.com/OpenGammaProject/Mini-SiD",
+   "commit": "a460599977fd8f95640d9b1cee65a297f3718a15",
+   "gerbers": [
+    "hardware/Gerber_PCB/"
+   ],
+   "positions": [
+    "hardware/PickAndPlace_PCB.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "small detector board"
+  },
+  {
+   "id": "tankpilot",
+   "repo": "https://github.com/ElectroIoT/ESP32-S3-TankPilot",
+   "commit": "3e359f22e53768f7a9b02f63f172a9f9b203e1e5",
+   "gerbers": [
+    "hardware/gerber/Gerber_PCB1_2026-11-10.zip"
+   ],
+   "positions": [
+    "hardware/assembly/PickAndPlace_PCB1_2026_11_10.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "sensor and relay board"
+  },
+  {
+   "id": "stepsister",
+   "repo": "https://github.com/AlexKokoschka/StepSister",
+   "commit": "a1dae6eff605f4ffc24d9b80eb8a85c5b5017f34",
+   "gerbers": [
+    "pcb/StepSister_Gerber_2026-09-22.zip"
+   ],
+   "positions": [
+    "pcb/StepSister_PickAndPlace_2026-09-22.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "stepper driver board"
+  },
+  {
+   "id": "pic-dip40",
+   "repo": "https://github.com/yashNooo/PIC16F877A-PCB",
+   "commit": "6d68d1401ea022348ba663878204f163034b05dc",
+   "gerbers": [
+    "Production/Gerber_PCB1_2026-11-07.zip"
+   ],
+   "positions": [
+    "Production/PickAndPlace_PCB1_2026_11_07.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "EasyEDA",
+   "kind": "through-hole microcontroller board: DIP-40, headers"
+  },
+  {
+   "id": "abraxas",
+   "repo": "https://github.com/isao-px/Abraxas_PCB",
+   "commit": "d48de6f7ca30569a8f76e69195f0f85ad9aecc47",
+   "gerbers": [
+    "Fabrication/Gerber_Abraxas_doable_PCB_Abraxas_doable_2026-10-19.zip"
+   ],
+   "positions": [
+    "Fabrication/PickAndPlace_PCB_Abraxas_doable_2026-10-19.csv"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "EasyEDA",
+   "kind": "controller board"
+  },
+  {
+   "id": "a4091",
+   "repo": "https://github.com/A4091/a4091-hardware",
+   "commit": "3d02b2ff412aede02afb54a6d2be32d291b1787a",
+   "gerbers": [
+    "production/ReA4091_Rev3_2022-10-19/ReA4091_Rev3_2022-10-19_Gerber.zip"
+   ],
+   "positions": [
+    "production/ReA4091_Rev3_2022-10-19/ReA4091_Rev3_2022-10-19_PickAndPlace.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "EasyEDA",
+   "kind": "computer expansion card: PLCC and through-hole connectors"
+  },
+  {
+   "id": "usbc-pd",
+   "repo": "https://github.com/halfstudents/One-button-based-5-20V-USB-C-PD-Voltage-Selector",
+   "commit": "e2deda1c23881a3fe962b0aa0364ae486363fcb6",
+   "gerbers": [
+    "Gerber_CH224K_CH32V003_PCB_CH224K_CH32V003_2026-07-13.zip"
+   ],
+   "positions": [
+    "PickAndPlace_PCB_CH224K_CH32V003_2026-07-16.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "EasyEDA",
+   "kind": "small USB-C power board"
+  },
+  {
+   "id": "espflight",
+   "repo": "https://github.com/espflight/hardware",
+   "commit": "5c62ba24becf34e137b48311c514e2ab11297d0e",
+   "gerbers": [
+    "fabrication/gerber/ESPFlight_Hardware_Reference_v1.0_Gerber.zip"
+   ],
+   "positions": [
+    "fabrication/pick-and-place/ESPFlight_Hardware_Reference_v1.0_PickAndPlace.csv"
+   ],
+   "bom": "fabrication/bom/ESPFlight_Hardware_Reference_v1.0_BOM.csv",
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "drone flight controller: motor MOSFETs"
+  },
+  {
+   "id": "snappergps",
+   "repo": "https://github.com/SnapperGPS/snappergps-pcb-2-1",
+   "commit": "e43f69f98ece210e3549a3e8214a2532dab07efa",
+   "gerbers": [
+    "CAMOutputs/GerberFiles/",
+    "CAMOutputs/DrillFiles/"
+   ],
+   "positions": [
+    "snappergps_board_2_1_0.mnb",
+    "snappergps_board_2_1_0.mnt"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "Eagle",
+   "kind": "small 4-layer receiver board"
+  },
+  {
+   "id": "filament-sensor",
+   "repo": "https://github.com/drspangle/infidel-sensor",
+   "commit": "7717a6b1fd698c42070c5623b51f9c4f136f5664",
+   "gerbers": [
+    "electrical/smt/EAGLE/filaSens_eagle_gerber.zip"
+   ],
+   "positions": [
+    "electrical/smt/gerber/filaSens_top_cpl.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "Eagle",
+   "kind": "small sensor board"
+  },
+  {
+   "id": "sjtwo",
+   "repo": "https://github.com/kammce/SJTwo",
+   "commit": "71c0454bd80e321cb968c9908375ef504d213592",
+   "gerbers": [
+    "gerbers/"
+   ],
+   "positions": [
+    "pick-and-place/SJTwo-RevE-pick-and-place.csv"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "DipTrace",
+   "kind": "microcontroller development board"
+  },
+  {
+   "id": "ugame",
+   "repo": "https://github.com/python-ugame/ugame-10-hardware",
+   "commit": "9bde264ba4399485b96ca13a2ded8def1d335441",
+   "gerbers": [
+    "gerber/"
+   ],
+   "positions": [
+    "gerber/ugame-10_pnp.txt"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "Fritzing",
+   "kind": "handheld game board"
+  },
+  {
+   "id": "pivr",
+   "repo": "https://gitlab.com/LouisLab/pivr",
+   "commit": "384e0c3020c049086e6189a13f40fca58e43b8a5",
+   "gerbers": [
+    "PiVR/Hardware/PCB/Standard/ExtendedGerber/"
+   ],
+   "positions": [
+    "PiVR/Hardware/PCB/Standard/ExtendedGerber/PiVR_PCB_v2.3_pnp.txt"
+   ],
+   "license": "see LICENSE.MD in the repository",
+   "cad": "Fritzing",
+   "kind": "LED driver board, through-hole"
+  },
+  {
+   "id": "pslab",
+   "repo": "https://github.com/fossasia/pslab-hardware",
+   "commit": "404aae216963ea0708e15bb84bde670a94ad3d83",
+   "gerbers": [
+    "output/Gerber/"
+   ],
+   "positions": [
+    "docs/position_files/PositionFile.csv"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "lab instrument board: dense analogue"
+  },
+  {
+   "id": "micro8088",
+   "repo": "https://github.com/skiselev/micro_8088",
+   "commit": "ddcee23a6ba3f6c0ca824c6e02b046b7c477a56c",
+   "gerbers": [
+    "gerber/"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "through-hole computer board: DIP ICs, sockets"
+  },
+  {
+   "id": "isa8-backplane",
+   "repo": "https://github.com/skiselev/isa8_backplane",
+   "commit": "9b7cbc4cee502fa7ebc55c9e69e967a281125492",
+   "gerbers": [
+    "gerber/"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "backplane: long edge connectors"
+  },
+  {
+   "id": "rc-one-ui",
+   "repo": "https://github.com/tebl/RC-ONE",
+   "commit": "b88cdd46b3486e2ef58706eb65a2a9796c6c9b30",
+   "gerbers": [
+    "RC1 UI/export/"
+   ],
+   "license": "see LICENSE.txt in the repository",
+   "cad": "KiCad",
+   "kind": "through-hole computer card"
+  },
+  {
+   "id": "cerberus2080",
+   "repo": "https://github.com/TheByteAttic/CERBERUS2080",
+   "commit": "2307f79e70afc66977851a0298b09823735bfb2f",
+   "gerbers": [
+    "CERBERUS 2080 Schematics and PCB/Gerber_CERBERUS 2080 PCB.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "large through-hole computer board"
+  },
+  {
+   "id": "minimal64",
+   "repo": "https://github.com/slu4coder/Minimal-64-Home-Computer",
+   "commit": "a51648b8163eb070f83dc5857197d992fc908012",
+   "gerbers": [
+    "Revision 1.2/Minimal_64_Rev1.2_Gerbers.zip"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "large through-hole logic board"
+  },
+  {
+   "id": "radiomusic",
+   "repo": "https://github.com/TomWhitwell/RadioMusic",
+   "commit": "0a3541afda6e2a5c96146a6b0617964d1ec29664",
+   "gerbers": [
+    "RadioMusicHardware/Gerbers/Rev 2.1 Gerbers March 2015/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Eagle",
+   "kind": "through-hole synthesizer module"
+  },
+  {
+   "id": "redox",
+   "repo": "https://github.com/mattdibi/redox-keyboard",
+   "commit": "55979e1f78d61375171b2c716a6c1ceb64a486ea",
+   "gerbers": [
+    "redox/pcb/rev1.0/gerber_files.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "keyboard: a through-hole diode beside every switch"
+  },
+  {
+   "id": "ergodash",
+   "repo": "https://github.com/omkbd/ErgoDash",
+   "commit": "4502790c81e6ea4f32031a5e6f63331e0a2b896e",
+   "gerbers": [
+    "PCB/Rev1.2/gerber/ergodash.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "keyboard: through-hole diodes"
+  },
+  {
+   "id": "sweep",
+   "repo": "https://github.com/davidphilipbarr/Sweep",
+   "commit": "8ba72a256d627567660ecc0b6f51bb18fa8badb5",
+   "gerbers": [
+    "Sweep Bling LP/gerbers/sweepbling-lp__pcb-gerber.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "keyboard: SMD diodes, reversible"
+  },
+  {
+   "id": "emontx",
+   "repo": "https://github.com/openenergymonitor/emontx3",
+   "commit": "411de96187900f694f9e8fefd7ba9a6e30ad99aa",
+   "gerbers": [
+    "hardware/V3.4.0/emonTxV3.4_GERBERS.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "Eagle",
+   "kind": "energy monitor: mixed through-hole and SMD"
+  },
+  {
+   "id": "arduino-uno",
+   "repo": "https://github.com/kitspace-forks/arduino-uno",
+   "commit": "5f10c3e4d9709344153aecf65faaef492ddcb0d1",
+   "gerbers": [
+    "gerbers/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Eagle",
+   "kind": "classic microcontroller board"
+  },
+  {
+   "id": "bus-pirate",
+   "repo": "https://github.com/kitspace-forks/Bus_Pirate",
+   "commit": "0ca376a0eedd116e3ffdbd5dfd5398a67fdba708",
+   "gerbers": [
+    "gerbers/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Eagle",
+   "kind": "small SMD tool board"
+  },
+  {
+   "id": "cseduino",
+   "repo": "https://github.com/jpralves/cseduino",
+   "commit": "fdd4f17f623e047a3bd46c20e6cd8c0b9608c42f",
+   "gerbers": [
+    "boards/2-layer/output/"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "through-hole microcontroller kit"
+  },
+  {
+   "id": "rc2014-z80",
+   "repo": "https://gitlab.com/salfter/rc2014-compat",
+   "commit": "b44bd75e7300a0476985057eb4eafe273a120a7b",
+   "gerbers": [
+    "z80-cpu/fabrication/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "through-hole CPU card"
+  },
+  {
+   "id": "rover-motor",
+   "repo": "https://github.com/nasa-jpl/open-source-rover",
+   "commit": "49b40f127852f0315e675f4df8ad38259ec02927",
+   "gerbers": [
+    "electrical/pcb/control_board/gerbers/gerber_files/motor_board/"
+   ],
+   "license": "see LICENSE.txt in the repository",
+   "cad": "KiCad",
+   "kind": "motor board: connectors and drivers"
+  },
+  {
+   "id": "flypi",
+   "repo": "https://github.com/amchagas/Flypi",
+   "commit": "ed854abd75b9fc5c31330807f35084579e23a9c3",
+   "gerbers": [
+    "PCB/flypi_pcb_kicad/gerber.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "through-hole lab board"
+  },
+  {
+   "id": "spikeling",
+   "repo": "https://github.com/BadenLab/Spikeling",
+   "commit": "05ed23187e42204304b7ff6d435eb4cd60a2c97c",
+   "gerbers": [
+    "PCB/gerber.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "through-hole teaching board"
+  },
+  {
+   "id": "ardutouch",
+   "repo": "https://github.com/maltman23/ArduTouch",
+   "commit": "8b6c6f74e6caccc06b18a877d0dd7ddb7823f2fe",
+   "gerbers": [
+    "Gerbers/ArduTouch_gerbers.zip"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "Eagle",
+   "kind": "through-hole synthesizer kit"
+  },
+  {
+   "id": "particle-detector",
+   "repo": "https://github.com/ozel/DIY_particle_detector",
+   "commit": "325aa66ac0e56c136b4f35237e735ac6e7493e0a",
+   "gerbers": [
+    "hardware/V1.2/gerbers/"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "analogue detector, through-hole and SMD"
+  },
+  {
+   "id": "mixtape-neo",
+   "repo": "https://github.com/8BitMixtape/8BitmixtapeNEO_ShenzhenReady",
+   "commit": "d8f86818c2ad3206abc9b7a0ed26dfdf672dba10",
+   "gerbers": [
+    "B002_GerberFiles/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "through-hole kit with LEDs"
+  },
+  {
+   "id": "upduino",
+   "repo": "https://github.com/tinyvision-ai-inc/UPduino-v3.0",
+   "commit": "e2b944b45849d28b6c6c953b7a9a5667797935a0",
+   "gerbers": [
+    "Board/v1.0/upduino_3.0_gerber.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "KiCad",
+   "kind": "small FPGA board"
+  },
+  {
+   "id": "tinyups",
+   "repo": "https://github.com/wagiminator/ATtiny13-TinyUPS",
+   "commit": "4b02f4429617ab1191ce7fa15aa8c65f10a2d56d",
+   "gerbers": [
+    "hardware/TinyUPS_gerber.zip"
+   ],
+   "license": "see LICENSE in the repository",
+   "cad": "EasyEDA",
+   "kind": "small power board"
+  },
+  {
+   "id": "ideal-diode",
+   "repo": "https://github.com/InaneCoding/KOS01_IdealDiode20A",
+   "commit": "61fcdd7f007040bcf7b4e579f6e848b230cee084",
+   "gerbers": [
+    "pcb/gerbers/"
+   ],
+   "license": "see LICENSE.md in the repository",
+   "cad": "KiCad",
+   "kind": "high-current power board"
+  },
+  {
+   "id": "eez-aux-ps",
+   "repo": "https://github.com/eez-open/modular-psu",
+   "commit": "c3d30a6210cdd23bfa65dfc6d33a673687253be2",
+   "gerbers": [
+    "aux-ps/EDA files/Eagle (obsolete)/Gerber files/"
+   ],
+   "license": "see LICENSE.TXT in the repository",
+   "cad": "Eagle",
+   "kind": "auxiliary power supply: transformers, through-hole power parts"
+  },
+  {
+   "id": "super16-control-tht",
+   "repo": "https://github.com/matthewcieplak/super-sixteen",
+   "commit": "6bc18d8529e8f865d0811de09089a20e58b0ad52",
+   "gerbers": [
+    "kicad-control-board/gerbers/"
+   ],
+   "license": "no licence file at the top of the repository — see its README",
+   "cad": "KiCad",
+   "kind": "sequencer control board, through-hole version"
+  }
+ ]
+}
