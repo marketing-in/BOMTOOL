@@ -8,9 +8,12 @@
  *
  * A line is only touched when it is still the line the file gave: same part number, maker, description, package,
  * designators, quantity and not-fitted mark. A line someone changed in the app since (designators split off to
- * another line, say) keeps its checks, and so does a line the app added. Lines are never added or removed here.
+ * another line, say) keeps its checks, and so does a line the app added. No line is added. The one line that can go
+ * is a row an older reader took for a part and today's reader knows is a note about the bare board — and only while
+ * it is still bare: no designators, no quantity, no part chosen, nothing placed (`boardNoteLines`).
  */
-import { LINE_CHECKS_VERSION } from "./scrub";
+import type { ColumnMapping } from "./fields";
+import { isBoardNoteRow, LINE_CHECKS_VERSION } from "./scrub";
 import { DISTRIBUTOR_PNS_VERSION } from "@/knowledge/distributor-pns";
 
 export type SavedLine = { id: string; lineNo: number; rawMpn: string | null; rawManufacturer: string | null; rawDescription: string | null; rawPackage: string | null; refDes: string | null; qtyPerBoard: number; dnp: boolean; issues: string[] };
@@ -21,16 +24,41 @@ const same = (a: string | null | undefined, b: string | null | undefined) => (a 
 /** The saved lines whose checks differ from today's reading of the same file, with the checks to keep instead. */
 export function staleChecks(saved: SavedLine[], read: ReadLine[]): { id: string; lineNo: number; issues: string[] }[] {
   const today = new Map(read.map((l) => [l.lineNo, l]));
+  const untouchedBy = (s: SavedLine, r: ReadLine) => same(s.rawMpn, r.rawMpn) && same(s.rawManufacturer, r.rawManufacturer) && same(s.rawDescription, r.description) && same(s.rawPackage, r.package) && same(s.refDes, r.refDes) && s.qtyPerBoard === Math.ceil(r.qty) && s.dnp === r.dnp;
+  // A row that is no longer read as a line shifts the numbers after it: such a line is found by what it says, when
+  // only one line of the file says it.
+  const saying = (mpn: string | null, maker: string | null, description: string | null, pkg: string | null, refDes: string | null, qty: number) => [mpn, maker, description, pkg, refDes].map((v) => (v ?? "").trim()).join("\u0001") + "\u0001" + qty;
+  const byWords = new Map<string, ReadLine | null>();
+  for (const r of read) {
+    const k = saying(r.rawMpn, r.rawManufacturer, r.description, r.package, r.refDes, Math.ceil(r.qty));
+    byWords.set(k, byWords.has(k) ? null : r);
+  }
   const out: { id: string; lineNo: number; issues: string[] }[] = [];
   for (const s of saved) {
-    const r = today.get(s.lineNo);
+    const there = today.get(s.lineNo);
+    const r = there && untouchedBy(s, there) ? there : byWords.get(saying(s.rawMpn, s.rawManufacturer, s.rawDescription, s.rawPackage, s.refDes, s.qtyPerBoard));
     if (!r) continue;
-    const untouched = same(s.rawMpn, r.rawMpn) && same(s.rawManufacturer, r.rawManufacturer) && same(s.rawDescription, r.description) && same(s.rawPackage, r.package) && same(s.refDes, r.refDes) && s.qtyPerBoard === Math.ceil(r.qty) && s.dnp === r.dnp;
+    const untouched = untouchedBy(s, r);
     if (!untouched) continue;
     if (s.issues.length === r.issues.length && s.issues.every((x, i) => x === r.issues[i])) continue;
     out.push({ id: s.id, lineNo: s.lineNo, issues: r.issues });
   }
   return out;
+}
+
+export type KeptLine = { id: string; rawRow: unknown; refDes: string | null; qtyPerBoard: number; partId: string | null; placements: number };
+
+/**
+ * Saved lines that are no part at all: the row each was read from is, to today's reader, a note about the bare board
+ * ("PCB LAYERS" under the part numbers, "4" under the makers). Only a line still as bare as the day it was read is
+ * named — no designators, no quantity, no part chosen, nothing placed on it — so nothing anybody did can be lost;
+ * the row itself stays in the uploaded file as kept.
+ */
+export function boardNoteLines(saved: KeptLine[], mapping: ColumnMapping): string[] {
+  return saved
+    .filter((l) => !l.refDes?.trim() && l.qtyPerBoard === 0 && !l.partId && l.placements === 0)
+    .filter((l) => Array.isArray(l.rawRow) && l.rawRow.every((c) => typeof c === "string" || c === null) && isBoardNoteRow((l.rawRow as (string | null)[]).map((c) => c ?? ""), mapping))
+    .map((l) => l.id);
 }
 
 /**

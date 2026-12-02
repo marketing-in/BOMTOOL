@@ -27,7 +27,7 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
   },
   footprint: { title: "Wrong footprint on the board", level: "red", ask: "Ask the customer whether the BoM package or the board's land pattern is right before buying.", count: (n) => `${plural(n, "footprint")} ${n === 1 ? "differs" : "differ"}` },
   "not-on-board": { title: "In the BoM, not on the board", level: "red", ask: "The part has nowhere to go. Ask for the missing placement or a corrected BoM.", count: (n) => `${plural(n, "designator")} not on the board` },
-  "not-in-bom": { title: "On the board, not in the BoM", level: "red", ask: "A pad with no part. Ask whether it is fitted (add a line) or do-not-populate.", count: (n) => `${plural(n, "placed part")} not in the BoM` },
+  "not-in-bom": { title: "On the board, not in the BoM", level: "red", ask: "A pad with no part. Ask whether it is fitted (add a line) or do-not-populate.", count: (n) => `${plural(n, "part")} on the board not in the BoM` },
   value: {
     title: "Value differs between BoM and board",
     level: "red",

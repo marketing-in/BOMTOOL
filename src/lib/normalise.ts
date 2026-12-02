@@ -65,7 +65,8 @@ export function resolveManufacturer(raw: string | null | undefined, index: Alias
   if (plain && index.has(plain)) return index.get(plain)!;
   // A distributor's "maker / brand" ("Vishay / Vitramon", "Infineon / IR", "onsemi / Fairchild"): the maker is the
   // first of the two that is known. A name with a slash of its own ("C&K / ITT") was tried whole above.
-  const sides = raw.split(/\s+\/\s+/).filter((part) => part.trim());
+  // The same with no spaces round the slashes, as one maker's brands are run together ("Maker BrandA/BrandB/BrandC").
+  const sides = raw.split(/\s*\/\s*/).filter((part) => part.trim());
   if (sides.length > 1)
     for (const side of sides) {
       const k = normaliseManufacturerKey(side);

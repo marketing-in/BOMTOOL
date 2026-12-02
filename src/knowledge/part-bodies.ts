@@ -15,7 +15,7 @@
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 4;
+export const PART_BODIES_VERSION = 5;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -447,8 +447,13 @@ const SURFACE_LEADS = /\bSMD\b|\bSMT\b|\bSURF(?:ACE)?\b|GULL|LEAD\s?BEND|\bSOP\b
  */
 const gullDip = (pins: number, color = BLACK) => spec("gullwing", null, (pins / 2 - 1) * 2.54 + 2.1, 6.5, 3.5, color, pins, 2.54);
 
-/** Axial power resistors (wirewound, cement, metal oxide): body length, diameter and lead spacing by their rating, mm. */
+/**
+ * Axial resistors by their rating: body length, diameter and the usual lead spacing, mm. The spacing is only the
+ * usual one — the leads are bent to the board's holes, and the land's own spacing replaces it (`leadsOnCopper`).
+ */
 const AXIAL_POWER: [number, [number, number, number]][] = [
+  [0.125, [3.2, 1.8, 7.62]],
+  [0.25, [6.3, 2.4, 10.16]],
   [0.5, [9, 3.2, 12.7]],
   [1, [11, 4.5, 15.2]],
   [2, [15, 5, 20.3]],
@@ -457,6 +462,92 @@ const AXIAL_POWER: [number, [number, number, number]][] = [
   [7, [24, 8.5, 33]],
   [10, [44.5, 9.5, 53.3]],
 ];
+
+/** The rating a line states, W: "1/4W", "0.25W", "0.6 W", "2W", "5 WATT". Null when it states none. */
+export function wattsOf(t: string): number | null {
+  const frac = t.match(/(?:^|[^0-9./])(\d)\s?\/\s?(\d{1,2})\s?W(?:ATTS?)?\b/);
+  if (frac && Number(frac[2]) > 0) return Number(frac[1]) / Number(frac[2]);
+  const plain = t.match(/(?:^|[^0-9./])(\d{1,2}(?:\.\d+)?|\.\d+)\s?W(?:ATTS?)?\b/);
+  return plain ? Number(plain[1]) : null;
+}
+
+// --- Through-hole diodes ------------------------------------------------------------------------------------------
+
+const GLASS = "#b5532a";
+const BAND_SILVER = "#c9cdd1";
+const BAND_BLACK = "#1b1b1d";
+type AxialDiode = { name: string; size: [number, number, number]; glass?: boolean };
+/**
+ * Axial diode packages (JEDEC DO-204 and the names they go by): body length, diameter and the usual lead spacing,
+ * mm. A diode's leads are bent to the board like a resistor's, so the spacing is the land's in the end.
+ */
+const AXIAL_DIODES: Record<string, AxialDiode> = {
+  "DO-34": { name: "DO-34", size: [3.04, 1.6, 7.62], glass: true },
+  "DO-35": { name: "DO-35", size: [3.9, 1.85, 7.62], glass: true },
+  "DO-7": { name: "DO-7", size: [7.6, 2.7, 12.7], glass: true },
+  "R-1": { name: "R-1", size: [3.3, 2.5, 7.62] },
+  "DO-41": { name: "DO-41", size: [5.2, 2.7, 10.16] },
+  "DO-15": { name: "DO-15", size: [7.6, 3.6, 12.7] },
+  "SOD-57": { name: "SOD-57", size: [4.5, 3.6, 10.16] },
+  "SOD-64": { name: "SOD-64", size: [5, 4.5, 12.7] },
+  "T-18": { name: "T-18", size: [8.9, 3.7, 15.24] },
+  "DO-201": { name: "DO-201", size: [9.5, 5.3, 15.24] },
+  "R-6": { name: "R-6", size: [9.1, 9.1, 20.32] },
+};
+/** How a line writes those packages, the longer names first. [pattern, package]. */
+const AXIAL_DIODE_NAMES: [RegExp, keyof typeof AXIAL_DIODES][] = [
+  [/DO-?\s?204-?\s?A[HA]\b|DO-?\s?35\b/, "DO-35"],
+  [/DO-?\s?204-?\s?AG\b|DO-?\s?34\b/, "DO-34"],
+  [/DO-?\s?204-?\s?AL\b|DO-?\s?41\b/, "DO-41"],
+  [/DO-?\s?204-?\s?AC\b|DO-?\s?15\b/, "DO-15"],
+  [/DO-?\s?201(?:-?\s?A[DE])?\b|DO-?\s?27\b|DO-?\s?204-?\s?AR\b/, "DO-201"],
+  [/DO-?\s?7\b/, "DO-7"],
+  [/\bR-?6\b|\bP-?600\b/, "R-6"],
+  [/\bR-?1\b/, "R-1"],
+  [/SOD-?\s?57\b/, "SOD-57"],
+  [/SOD-?\s?64\b/, "SOD-64"],
+  [/\bT-?18\b|\b017AA\b/, "T-18"],
+];
+const AXIAL_DIODE_WORDS = new RegExp(AXIAL_DIODE_NAMES.map(([re]) => re.source).join("|"));
+/**
+ * Diode families whose part number alone names the axial package: the JEDEC 1N series and the makers' own series
+ * that every distributor lists in one package only. [pattern on the part number, package].
+ */
+const AXIAL_DIODE_BY_NUMBER: [RegExp, keyof typeof AXIAL_DIODES][] = [
+  // Small-signal and 500 mW zener diodes in glass.
+  [/^1N(?:4148|4448|4150|914[AB]?|52[2-8]\d[A-D]?|7[45]\d[A-D]?|9[5-9]\d[A-D]?)(?![0-9])/, "DO-35"],
+  [/^(?:BAT4[1-36]|BZX55|BZX79)(?![0-9])/, "DO-35"],
+  [/^BAT8[56](?![0-9])/, "DO-34"],
+  // 1 A rectifiers, fast and Schottky; 1 W zener diodes; 400 W suppressors.
+  [/^1N(?:400[1-7]|493[3-7]|581[7-9]|47[2-6]\d[A-D]?)(?![0-9])/, "DO-41"],
+  [/^(?:UF400[1-7]|FR10[1-7]|HER10[1-8]|BA15[7-9]|SB1(?:[2-9]0|100)|MUR1[1-6]0|BZX85)(?![0-9])|^P4KE\d/, "DO-41"],
+  // 1.5–2 A rectifiers; 600 W suppressors.
+  [/^1N539[1-9](?![0-9])/, "DO-15"],
+  [/^(?:RL20[1-7]|FR20[1-7]|HER20[1-8]|UF200[1-7]|SB2(?:[2-9]0|100))(?![0-9])|^P6KE\d/, "DO-15"],
+  // 3–5 A rectifiers and Schottky; 1500 W suppressors.
+  [/^1N(?:540[0-8]|582[0-2])(?![0-9])/, "DO-201"],
+  [/^(?:UF540[0-8]|FR30[1-7]|HER30[1-8]|SB[35](?:[2-9]0|100)|MUR4[1-6]0)(?![0-9])|^1\.5KE\d/, "DO-201"],
+  // 5 W zener diodes.
+  [/^1N53[3-8]\d[A-D]?(?![0-9])/, "T-18"],
+  // 6 A and 10 A rectifiers; 5 kW suppressors.
+  [/^(?:6A|10A)(?:05|10|[1-8])G?(?![0-9A-Z])|^P600[A-M](?![0-9A-Z])|^5KP\d/, "R-6"],
+];
+/** The endings that make the same number a surface-mount part: 1N4148W / WS / WT, 1N5819HW, 1N4007FL, 1N4148UR. */
+const SURFACE_ENDING = /^[A-Z0-9.]*?\d(?:WS?|WT|HW|FL|UR|US)(?:$|[^A-Z0-9])/;
+
+/** The axial diode package a part number names, or null. */
+export function axialDiodeOf(mpn: string | null | undefined): string | null {
+  const m = (mpn ?? "").toUpperCase().trim();
+  if (!m || SURFACE_ENDING.test(m)) return null;
+  return AXIAL_DIODE_BY_NUMBER.find(([re]) => re.test(m))?.[1] ?? null;
+}
+
+const axialDiode = (pkg: keyof typeof AXIAL_DIODES): BodySpec => {
+  const d = AXIAL_DIODES[pkg];
+  const [len, dia, pitch] = d.size;
+  // Glass diodes are orange with a black band; moulded ones black with a silver band. The band is the cathode.
+  return { ...spec("can", "axial", len, dia, dia, d.glass ? GLASS : BLACK, 2, pitch), band: d.glass ? BAND_BLACK : BAND_SILVER };
+};
 
 // --- Power transistors by their part number ----------------------------------------------------------------------
 
@@ -902,11 +993,37 @@ export const PART_BODIES: BodyRecogniser[] = [
       // Only resistors: an axial diode or inductor has its own look.
       if (!/\bRES(?:ISTORS?)?\b|WIRE\s?-?WOUND|OHM/.test(l.text) && !/^R\d/.test(l.refDes)) return null;
       if (/\bSMD\b|\bSMT\b|SURFACE\s+MOUNT|\bCHIP\b/.test(l.text) && !/THROUGH\s+HOLE/.test(l.text)) return null;
-      const w = Number(l.text.match(/(?:^|[^0-9.])(\d{1,2}(?:\.\d+)?)\s?W(?:ATTS?)?\b/)?.[1] ?? 0);
-      const [len, dia, pitch] = ([...AXIAL_POWER].reverse().find(([rating]) => w >= rating) ?? AXIAL_POWER[1])[1];
+      // No rating said: the common quarter-watt part unless the words name a power resistor.
+      const w = wattsOf(l.text) ?? (/WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE/.test(l.text) ? 1 : 0.25);
+      const [len, dia, pitch] = ([...AXIAL_POWER].reverse().find(([rating]) => w >= rating - 1e-9) ?? AXIAL_POWER[0])[1];
       return { ...spec("can", "axial", len, dia, dia, "#d8d4c8", 2, pitch) };
     },
-    source: "typical axial wirewound / cement resistors by rating: 5 W ≈ 16.5 × 7 mm on 25.4 mm lead spacing (family values)",
+    source: "typical axial resistors by rating: 1/4 W 6.3 × 2.4 mm, 1/2 W 9 × 3.2, 2 W 15 × 5, 5 W ≈ 16.5 × 7 mm (family values); the lead spacing is the land's",
+  },
+  {
+    id: "axial-diode-by-part-number",
+    mpn: /^(?:1N\d{3,4}|1\.5KE|[A-Z]{2,4}\d|6A|10A)/,
+    body: (l) => {
+      const pkg = axialDiodeOf(l.mpn);
+      if (!pkg) return null;
+      // The same number is sold for the surface too ("1N4148W", "SMD"): then the words say so and another rule reads it.
+      if (/\bSMD\b|\bSMT\b|SURFACE\s+MOUNT|\bSOD-?\s?(?:123|323|523|80)|MINI-?MELF|\bSM[ABC]\b|DO-?214/.test(l.text)) return null;
+      return axialDiode(pkg as keyof typeof AXIAL_DIODES);
+    },
+    source: "JEDEC registrations and the makers' series: 1N400x / UF400x DO-41, 1N4148 DO-35, 1N540x / 1.5KE DO-201AD, P6KE DO-15, 6A / P600 R-6",
+  },
+  {
+    id: "axial-diode",
+    description: AXIAL_DIODE_WORDS,
+    pkg: AXIAL_DIODE_WORDS,
+    body: (l, m) => {
+      const pkg = AXIAL_DIODE_NAMES.find(([re]) => re.test(m[0]))?.[1];
+      if (!pkg) return null;
+      // "R-1" and "R-6" are short: only on a line that is a diode's.
+      if ((pkg === "R-1" || pkg === "R-6" || pkg === "T-18" || pkg === "DO-7") && !/DIODE|RECT|ZENER|\bTVS\b|SCHOTTKY|SUPPRESS/.test(l.text) && !/^[DV]\d/.test(l.refDes)) return null;
+      return axialDiode(pkg);
+    },
+    source: "JEDEC DO-204: DO-35 (AH) 3.9 × 1.85 mm glass, DO-41 (AL) 5.2 × 2.7, DO-15 (AC) 7.6 × 3.6, DO-201AD 9.5 × 5.3, R-6 / P600 9.1 × 9.1 mm",
   },
   {
     id: "mlcc-by-part-number",

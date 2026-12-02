@@ -83,6 +83,20 @@ describe("matching a BoM against a board", () => {
     expect(matchNote(m)).toBe("3 designators do not match the board");
   });
 
+  it("counts a name the board prints at a land of its own, with no BoM line, as on the board and not in the BoM", () => {
+    const lines = [line(1, "R1, R2", "0603")];
+    const placed = [at("R1", "R_0603"), at("R2", "R_0603")];
+    expect(matchFootprints(lines, placed).level).toBe("green");
+    // Read off the silkscreen: D5 is printed between two holes, R2 again in a table (already placed: not counted twice).
+    const m = matchFootprints(lines, placed, null, [{ refDes: "D5", x: 12, y: 8, side: "TOP", copper: "1×2 through-hole, 10.16 mm" }, { refDes: "R2", x: 40, y: 40, side: "TOP", copper: "0603" }]);
+    expect(m.counts).toEqual({ match: 2, mismatch: 0, check: 0, "not-on-board": 0, "not-in-bom": 1 });
+    expect(m.refs.find((r) => r.ref === "D5")).toMatchObject({ status: "not-in-bom", footprint: "1×2 through-hole, 10.16 mm", x: 12, y: 8, lineNo: null });
+    expect(m.summary).toContain("1 part on the board not in the BoM");
+    // A line marked not fitted names it: then it is no surprise.
+    const dnp = matchFootprints([...lines, { ...line(2, "D5", "DO-41"), dnp: true }], placed, null, [{ refDes: "D5", x: 12, y: 8, side: "TOP", copper: "1×2 through-hole, 10.16 mm" }]);
+    expect(dnp.counts["not-in-bom"]).toBe(0);
+  });
+
   it("is amber when the only doubts are names it cannot read", () => {
     const m = matchFootprints([line(1, "R1", "0603"), line(2, "U9", null)], [at("R1", "0603"), at("U9", "QFN-24")]);
     expect(m.level).toBe("amber");

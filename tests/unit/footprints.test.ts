@@ -418,3 +418,57 @@ describe("boards drawn another way", () => {
     expect(findFootprints(both([], pins(10, 10, 13, 2, 2, 2, 1.3, 0.8)))[0].read.label).toBe("2×13 through-hole, 2 mm");
   });
 });
+
+describe("a part lying between two holes", () => {
+  // An axial resistor: 2 mm rings on 1 mm holes 15.5 mm apart, its body printed between them up to the pads.
+  const holes = (x: number, y: number, d = 15.5, v = false) => (v ? [ring(x, y, 2, 1), ring(x, y + d, 2, 1)] : [ring(x, y, 2, 1), ring(x + d, y, 2, 1)]);
+  const print = (x: number, y: number, d = 15.5, wide = 5, v = false): OutlineHint => (v ? { x0: x - wide / 2, y0: y + 1.1, x1: x + wide / 2, y1: y + d - 1.1 } : { x0: x + 1.1, y0: y - wide / 2, x1: x + d - 1.1, y1: y + wide / 2 });
+
+  it("ties two holes far apart into one part when its body is printed between them", () => {
+    const fps = findFootprints(both([], holes(10, 10)), { outlines: { top: [print(10, 10)] } });
+    expect(fps).toHaveLength(1);
+    expect(fps[0]).toMatchObject({ tht: true, rotation: 0 });
+    expect(fps[0].read.label).toBe("1×2 through-hole, 15.5 mm");
+    // Standing the other way, and a quarter-watt part on 11 mm.
+    expect(findFootprints(both([], holes(10, 10, 11, true)), { outlines: { top: [print(10, 10, 11, 2.4, true)] } })[0]).toMatchObject({ rotation: 90 });
+  });
+
+  it("goes by the print where the copper alone ties each hole to its neighbour", () => {
+    // Two resistors side by side, 3 mm apart: each hole's nearest alike hole is the other resistor's.
+    const two = [...holes(10, 10), ...holes(10, 13)];
+    const lengths = (fps: Footprint[]) => fps.map((f) => f.read.pitch).sort();
+    expect(lengths(findFootprints(both([], two)))).toEqual([3, 3]);
+    expect(lengths(findFootprints(both([], two), { outlines: { top: [print(10, 10, 15.5, 2.4), print(10, 13, 15.5, 2.4)] } }))).toEqual([15.5, 15.5]);
+  });
+
+  it("keeps parts end to end apart: each pair is the one with a body between", () => {
+    // The right hole of the first and the left hole of the second are 2.5 mm apart, nearer than either's own mate.
+    const fps = findFootprints(both([], [...holes(10, 10), ...holes(28, 10)]), { outlines: { top: [print(10, 10), print(28, 10)] } });
+    expect(fps.map((f) => [f.x, f.pads.length])).toEqual([[17.75, 2], [35.75, 2]]);
+  });
+
+  it("takes a diode's square cathode pad and round anode pad as one part, and the symbol drawn inside the body with it", () => {
+    const diode = [ring(10, 10, 2.2, 1.26, "rect"), ring(25.86, 10, 2.2, 1.26)];
+    const symbol: OutlineHint = { x0: 16.5, y0: 8.5, x1: 19.5, y1: 11.5 };
+    const fps = findFootprints(both([], diode), { outlines: { top: [symbol, print(10, 10, 15.86, 5.3)] } });
+    expect(fps).toHaveLength(1);
+    expect(fps[0].pads).toHaveLength(2);
+  });
+
+  it("does not tie holes across a print that has a pin inside it, or that lies nearer one hole than the other", () => {
+    // A part standing on a pin inside its outline, two unrelated holes on the outline's line beyond it.
+    const standing = [ring(10, 10, 2, 1), ring(18, 10, 2, 1), ring(26, 10, 2, 1)];
+    expect(findFootprints(both([], standing), { outlines: { top: [{ x0: 11.5, y0: 6, x1: 24.5, y1: 14 }] } }).some((f) => f.pads.length === 2 && f.read.pitch === 16)).toBe(false);
+    // A print close to the left holes and far from the right ones is not a body between the two: the copper decides.
+    const two = [...holes(10, 10), ...holes(10, 13)];
+    const lopsided = [{ x0: 11.1, y0: 9, x1: 17, y1: 11 }, { x0: 11.1, y0: 12, x1: 17, y1: 14 }];
+    expect(findFootprints(both([], two), { outlines: { top: lopsided } }).map((f) => f.read.pitch).sort()).toEqual([3, 3]);
+  });
+
+  it("counts a hole flashed twice as one lead", () => {
+    const twice = [...holes(10, 10), ring(10.03, 10.03, 1.8, 1)];
+    const fps = findFootprints({ top: twice, bottom: holes(10, 10) }, { outlines: { top: [print(10, 10)] } });
+    expect(fps).toHaveLength(1);
+    expect(fps[0].pads).toHaveLength(2);
+  });
+});

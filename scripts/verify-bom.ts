@@ -16,7 +16,7 @@ import { BOM_FIELD_LABEL } from "@/lib/bom/fields";
 import { scrubRows } from "@/lib/bom/scrub";
 import { readIssue } from "@/lib/bom/issues";
 import { buildAliasIndex, resolveManufacturer } from "@/lib/normalise";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs as expandRefDes } from "@/lib/refdes";
 import { signature, copperCheck, describedCheck } from "@/lib/board/footprint-match";
 import { checkSupplierPn, DIGIKEY_PREFIX, type Distributor } from "@/knowledge/distributor-pns";
 import { bodyForLine } from "@/lib/board/bodies";

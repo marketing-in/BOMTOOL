@@ -144,6 +144,7 @@ export const footprintMatchFor = cache(async (revisionId: string): Promise<Footp
     })),
     placements.map(({ snap, ...p }) => (snap === "silk" ? { ...p, onPads: true, fits: differs.has(p.refDes) ? false : unchecked.has(p.refDes) || !silk ? null : true } : p)),
     fit,
+    silk?.unlisted,
   );
 });
 

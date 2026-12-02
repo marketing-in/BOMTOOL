@@ -339,3 +339,36 @@ describe("the board's own way of writing designators", () => {
     expect(spellByStyle(roos.slice(0, 3), styles, new Set())).toBeNull();
   });
 });
+
+describe("a coarse-grid CAD font", () => {
+  // Letters on a 4 × 6 grid of 0.15 mm, as a small default CAD font draws them: an R whose bowl comes two thirds of
+  // the way down, a 4 with its bar at half height, a V with upright sides that meet in a point, a 1 with a foot.
+  const grid: Record<string, string> = {
+    R: "0,0 0,6 3,6 4,5 4,3 3,2 0,2|2,2 4,0",
+    V: "0,6 0,2 2,0 4,2 4,6",
+    "1": "0,0 2,0 1,0 1,6 0,5",
+    "2": "4,0 0,0 4,4 4,5 3,6 1,6 0,5",
+    "3": "0,5 1,6 3,6 4,5 4,4 3,3 2,3 3,3 4,2 4,1 3,0 1,0 0,1",
+    "4": "3,0 3,6 0,3 4,3",
+  };
+  const coarse = (text: string, x: number, y: number) =>
+    [...text]
+      .map((ch, i) =>
+        grid[ch]
+          .split("|")
+          .map((line) => `M ${line.split(" ").map((p) => p.split(",").map(Number)).map(([gx, gy]) => `${mm(x + i * 0.9 + gx * 0.15)} ${mm(y + gy * 0.15)}`).join(" ")}`)
+          .join(" "),
+      )
+      .join(" ");
+
+  it("reads its designators surely, with no BoM to help", () => {
+    const { labels } = readSilk(drawing(stroked([coarse("R24", 10, 10), coarse("R42", 20, 10), coarse("V21", 30, 10), coarse("R31", 40, 10)].join(" "))));
+    expect(labels.map((l) => l.text).sort()).toEqual(["R24", "R31", "R42", "V21"]);
+    for (const l of labels) expect(l.confidence).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it("does not turn a U into a V: a U's bottom is flat or round", () => {
+    const { labels } = readSilk(drawing(stroked(word({ text: "U12", x: 12, y: 12 }))));
+    expect(labels.map((l) => l.text)).toEqual(["U12"]);
+  });
+});

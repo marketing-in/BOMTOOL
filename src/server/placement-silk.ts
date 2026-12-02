@@ -6,7 +6,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { placeFromLayers, type PlaceReport } from "@/lib/board/place-from-silk";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 import { PART_BODIES_VERSION } from "@/knowledge/part-bodies";
 
 type Db = PrismaClient;
@@ -18,7 +18,7 @@ type Layer = { type: string; side: string; svg: string };
  * pins. Raise either and a board read before is read once more the next time it is looked at, so a saved BoM gets
  * the better placing without being uploaded again.
  */
-const READER = 4;
+const READER = 6;
 export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
@@ -33,6 +33,8 @@ export type SilkRun = {
   labels: number;
   missing: string[];
   extra: string[];
+  /** The same names with the land each is printed at: on the board, in no BoM line (not fitted, or left out of the BoM). */
+  unlisted?: PlaceReport["extra"];
   unlettered: number;
   mismatches: PlaceReport["mismatches"];
   /** Placed designators whose line says nothing the land could be checked against. */
@@ -113,7 +115,7 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     lines.map((l) => ({ refDes: l.refDes, mpn: l.rawMpn ?? l.part?.mpn, description: l.rawDescription ?? l.part?.description, pkg: l.rawPackage ?? l.part?.package?.name, dnp: l.dnp })),
   );
   const lineOf = new Map<string, string>();
-  for (const l of lines) for (const ref of expandRefDes(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l.id);
+  for (const l of lines) for (const ref of boardRefs(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l.id);
   const run: SilkRun = {
     version: SILK_READER,
     placed: res.placements.length,
@@ -122,6 +124,7 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     labels: res.labels,
     missing: res.report.missing,
     extra: res.report.extra.map((e) => e.refDes),
+    ...(res.report.extra.length ? { unlisted: res.report.extra } : {}),
     unlettered: res.report.unlettered.length,
     mismatches: res.report.mismatches,
     unchecked: res.report.unchecked,

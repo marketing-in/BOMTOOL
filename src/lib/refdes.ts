@@ -29,3 +29,16 @@ export function expandRefDes(input: string | null | undefined): string[] {
 export function countRefDes(input: string | null | undefined): number {
   return expandRefDes(input).length;
 }
+
+/**
+ * Whether a token of the designator column names a place on the board. A designator has a number ("R12", "X1A") or
+ * is a few letters ("BT", "LED"); a plain word of five letters or more ("WASHERS", "STANDOFF", "LABEL") is the
+ * name of hardware somebody wrote where designators go — it is fitted by hand and printed nowhere on the board.
+ */
+export const isDesignator = (token: string): boolean => /\d/.test(token) || token.replace(/[^A-Za-z]/g, "").length < 5;
+
+/** The designators of a cell that the board can carry: `expandRefDes` without the names of hardware. */
+export function boardRefs(input: string | null | undefined): string[] {
+  return expandRefDes(input).filter(isDesignator);
+}
+

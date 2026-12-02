@@ -4,7 +4,7 @@
 
 // A part can name its model outright (p.model: the app sets it from what the BoM line says the part is, with
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
-const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial']);
+const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal']);
 
 export function modelKind(p){
  if(p.model&&MODELS.has(p.model))return p.model;
@@ -91,6 +91,7 @@ export function buildBody(THREE,p,s,{mat,partPads}){
  switch(kind){
   case 'axial':{const r=Math.min(d,h)/2;geo=new THREE.CylinderGeometry(r,r,w,32);geo.rotateZ(Math.PI/2);material=mat(tone(0xd8d4c8),.02,.62);break}
   case 'buzzer':{const r=Math.min(w,d)/2;geo=new THREE.CylinderGeometry(r,r,h,40);material=mat(0x1b1b1d,.08,.55);break}
+  case 'terminal':{geo=new THREE.BoxGeometry(w,h,d);material=mat(tone(0x2f8a43),.05,.55);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
   case 'smdcan':{geo=new THREE.BoxGeometry(w*1.04,h*.1,d*1.04);geo.translate(0,-h*.45,0);material=black;break}
   case 'tantalum':{geo=new THREE.BoxGeometry(w*.86,h,d);material=mat(0xd2a03a,.05,.55);break}
@@ -163,7 +164,17 @@ export function buildBody(THREE,p,s,{mat,partPads}){
    for(const sgn of [-1,1]){
     const run=add(mesh,new THREE.CylinderGeometry(lead,lead,out,10),metal,sgn*(w/2+out/2),0,0);run.rotation.z=Math.PI/2;
     add(mesh,new THREE.CylinderGeometry(lead,lead,h/2+.02,10),metal,sgn*reach,-(h/2+.02)/2,0);
-    add(mesh,new THREE.CylinderGeometry(r*1.02,r*1.02,w*.05,24),mat(0xb9b5a8,.05,.6),sgn*(w/2-w*.025),0,0).rotation.z=Math.PI/2}
+    // A resistor's end caps; a diode has none.
+    if(!p.band)add(mesh,new THREE.CylinderGeometry(r*1.02,r*1.02,w*.05,24),mat(0xb9b5a8,.05,.6),sgn*(w/2-w*.025),0,0).rotation.z=Math.PI/2}
+   // A diode's band round its cathode end (pin 1, −x).
+   if(p.band)add(mesh,new THREE.CylinderGeometry(r*1.03,r*1.03,w*.14,28),mat(parseInt(String(p.band).replace('#',''),16),.3,.5),-(w/2-w*.16),0,0).rotation.z=Math.PI/2;
+   break}
+  case 'terminal':{// A screw terminal block: a slotted screw head on top of each pole, its wire entry in the front face.
+   const poles=Math.max(1,n),step=w/poles,r=Math.min(step,d)*.24;
+   for(let i=0;i<poles;i++){const x=(i-(poles-1)/2)*step;
+    add(mesh,new THREE.CylinderGeometry(r,r,h*.05,20),metal,x,h/2+h*.025,-d*.14);
+    add(mesh,new THREE.BoxGeometry(r*1.6,h*.02,r*.26),mat(0x3d4043,.6,.45),x,h/2+h*.055,-d*.14);
+    add(mesh,new THREE.BoxGeometry(step*.52,h*.36,d*.04),mat(0x101112,.2,.75),x,-h*.14,d/2+d*.005)}
    break}
   case 'buzzer':{const r=Math.min(w,d)/2;
    // A board-mount sounder: a black can with a raised rim, the sound hole in the middle of its top, and the "+" of

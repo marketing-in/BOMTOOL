@@ -2,7 +2,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
-import { bodyFor, bodyForLine, bodyFromCopper, headerOnCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
+import { bodyFor, bodyForLine, bodyFromCopper, fitToCopper, pinsToCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
 import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
 import { bodyOnLand, landWords } from "@/lib/board/place-from-silk";
 import { resolveMount } from "@/lib/board/mount";
@@ -130,11 +130,12 @@ export async function viewerDataWithAnalysis(
     // The customer's own words first: what their line names is what goes on the board. A catalogue part we matched
     // to the line may be our guess (matched by value, say), so its package and part number come after.
     const own = line?.rawMpn || line?.rawDescription || line?.rawPackage ? bodyForLine({ mpn: line?.rawMpn, description: line?.rawDescription, pkg: line?.rawPackage ?? footprint, refDes: ref }) : null;
-    if (own) return headerOnCopper(own, copper);
-    if (pkg) return bodyFor(pkg, { category: p?.category.slug ?? null, mpn: p?.mpn });
+    if (own) return fitToCopper(own, copper);
+    // A catalogue axial package knows its body, not how far apart this board's holes are.
+    if (pkg) return pinsToCopper(bodyFor(pkg, { category: p?.category.slug ?? null, mpn: p?.mpn }), copper);
     const said = bodyForLine({ mpn: p?.mpn ?? line?.rawMpn, description: p?.description ?? line?.rawDescription, pkg: line?.rawPackage ?? footprint, refDes: ref });
     // A header's line seldom says one row or two; its drilled pads do.
-    if (said) return headerOnCopper(said, copper);
+    if (said) return fitToCopper(said, copper);
     // No words that describe the part (a BoM made from a quick look): its designator and its land say between them
     // what it is, as the quick look drew it.
     const onLand = copper ? bodyOnLand(ref, copper) : null;

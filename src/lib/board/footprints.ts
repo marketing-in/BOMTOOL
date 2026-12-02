@@ -243,7 +243,10 @@ function openVias(tht: CopperPad[]): Set<CopperPad> {
 
 /** The lead pads of the board, once each (a plated hole shows on both sides), without the open vias. */
 function leadPads(pads: CopperPads): CopperPad[] {
-  const top = pads.top.filter((p) => p.hole > 0);
+  // A hole flashed twice on one layer (two pads a few hundredths apart, as some exports draw a part's pin and the
+  // net's own pad) is one lead: the larger pad stands for both.
+  const top: CopperPad[] = [];
+  for (const p of pads.top.filter((q) => q.hole > 0).sort((a, b) => area(b) - area(a))) if (!top.some((q) => Math.abs(q.x - p.x) <= 0.15 && Math.abs(q.y - p.y) <= 0.15)) top.push(p);
   const onTop = indexOf(top);
   const all = [...top, ...pads.bottom.filter((p) => p.hole > 0 && !onTop(p.x - 0.15, p.y - 0.15, p.x + 0.15, p.y + 0.15).length)];
   const vias = openVias(all);
@@ -308,8 +311,53 @@ function outlinedParts(leads: CopperPad[], hints: OutlineHint[]): { groups: Grou
   return { groups, rest: leads.filter((p) => !claimed.has(p)) };
 }
 
+/**
+ * A part lying between two holes, told by its body printed between them. An axial resistor, diode, inductor or fuse
+ * has its leads bent to holes 7 to 30 mm apart — further apart than a neighbour's hole — so nothing in the copper says
+ * which two holes are one part. The silkscreen does: the body is drawn (often with its symbol and its two leads) on
+ * the line from one hole to the other. One lead pad just past each end of the printed body, on its centre line, the
+ * body about midway between them, no pad inside it and none on the line between: the two are one part.
+ */
+function drawnBetween(leads: CopperPad[], hints: OutlineHint[]): { groups: Group[]; rest: CopperPad[] } {
+  if (!hints.length || leads.length < 2) return { groups: [], rest: leads };
+  const inBox = indexOf(leads);
+  /** How far a pad's centre may stand inside the end of the print: lead lines are drawn up to the pad. */
+  const INSIDE = 1.3;
+  const found: { a: CopperPad; b: CopperPad; axis: Axis; cover: number }[] = [];
+  for (const h of hints) {
+    const axis: Axis = h.x1 - h.x0 >= h.y1 - h.y0 ? "x" : "y";
+    const [e0, e1, c0, c1] = axis === "x" ? [h.x0, h.x1, h.y0, h.y1] : [h.y0, h.y1, h.x0, h.x1];
+    const [long, short] = [e1 - e0, c1 - c0];
+    if (long < 3 || long > 45 || short < 0.8 || short > 14 || long < 1.2 * short) continue;
+    const mid = (c0 + c1) / 2;
+    const reach = Math.max(2.5, long * 0.5);
+    const near = (axis === "x" ? inBox(e0 - reach, c0 - 0.5, e1 + reach, c1 + 0.5) : inBox(c0 - 0.5, e0 - reach, c1 + 0.5, e1 + reach)).filter((p) => p.hole < SCREW_HOLE);
+    // A pin inside the print is a part standing on its pins (a radial capacitor, a relay), not one lying between two.
+    if (near.some((p) => at(p, axis) > e0 + INSIDE && at(p, axis) < e1 - INSIDE && at(p, cross(axis)) > c0 && at(p, cross(axis)) < c1)) continue;
+    const onLine = near.filter((p) => Math.abs(at(p, cross(axis)) - mid) <= Math.max(0.5, short * 0.2));
+    const a = onLine.filter((p) => at(p, axis) <= e0 + INSIDE).sort((p, q) => at(q, axis) - at(p, axis))[0];
+    const b = onLine.filter((p) => at(p, axis) >= e1 - INSIDE).sort((p, q) => at(p, axis) - at(q, axis))[0];
+    if (!a || !b || a === b || Math.abs(a.hole - b.hole) > 0.35) continue;
+    const pitch = at(b, axis) - at(a, axis);
+    // The body sits in the middle: a print nearer one hole than the other is something else's.
+    if (Math.abs(e0 - at(a, axis) - (at(b, axis) - e1)) > 0.6 + 0.15 * pitch) continue;
+    found.push({ a, b, axis, cover: long / pitch });
+  }
+  const claimed = new Set<CopperPad>();
+  const groups: Group[] = [];
+  // The print that fills most of the way between its two holes first: the body, before the symbol drawn inside it.
+  for (const f of found.sort((p, q) => q.cover - p.cover)) {
+    if (f.cover < 0.45 || claimed.has(f.a) || claimed.has(f.b)) continue;
+    claimed.add(f.a).add(f.b);
+    groups.push({ pads: [f.a, f.b], rotation: turn(f.axis), kind: "tht-row" });
+  }
+  return { groups, rest: leads.filter((p) => !claimed.has(p)) };
+}
+
 function throughHole(all: CopperPad[], hints: OutlineHint[]): Group[] {
-  const { groups: outlined, rest: leads } = outlinedParts(all, hints);
+  const { groups: boxed, rest: unboxed } = outlinedParts(all, hints);
+  const { groups: lying, rest: leads } = drawnBetween(unboxed, hints);
+  const outlined = [...boxed, ...lying];
   if (!leads.length) return outlined;
   const inBox = indexOf(leads);
   // Rows: alike pads on one line at one pitch, nothing else between two neighbours.

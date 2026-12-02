@@ -48,6 +48,12 @@ A board is read right when every name sits on the land its own silkscreen prints
 | One box over the tabs of two transistors; their leads named as "1812" chips, one with a neighbour's name | Tabs of two-lead DPAKs paired with each other | `footprints.ts` `tabOfLeads`, `tiles` |
 | Half an opto-coupler or SMD DIP named "1206", the other half dashed | Rows at 2.54 mm with nearly square pads | `footprints.ts` `dipLands` |
 | A long resistor outline with a 2-pin row at one end and a lone pad at the other | An axial part drawn for two lead spacings | `footprints.ts` (axial, in `throughHole`) |
+| A board of leaded resistors and diodes where every hole is its own dashed box, and names sit on a neighbour's holes (half the BoM "missing") | Axial parts: two holes 7–30 mm apart are one part only because its body is printed between them | `footprints.ts` `drawnBetween` (body outline midway between two lead pads, none inside it) |
+| An axial part's name on two wire pads beside it, its own long land dashed | The body was laid on a land it cannot span; the part's family pitch was trusted | `place-from-silk.ts` `axialCost`, `lies` in `tie`; `bodies.ts` `leadsOnCopper` |
+| A lone pad right on top of a lead pad, a pair that will not form | The same hole flashed twice on one layer | `footprints.ts` `leadPads` (one lead per hole) |
+| A clearly printed name not read at all, or read at 0.4–0.6 confidence; a V read as U | A CAD font that draws some letters another way (R with a deep bowl, 4 with the bar at half height, V with upright sides) | `src/lib/board/silk-font.ts`: measure the glyph on its own grid and add the shape; `tests/unit/silk-read.test.ts` |
+| Names in the BoM's own lettering (V9 on a board of V1…V40, X3B beside X3A) not listed as "on the board, not in the BoM" | Letters no usual designator starts with, or a letter after the number | `place-from-silk.ts` `bomWay`: the BoM's own convention counts |
+| A hardware word ("WASHERS", "STANDOFF") reported missing from the silkscreen | A name written in the designator column | `src/lib/refdes.ts` `boardRefs` / `isDesignator` |
 | A name ✗ in red beside a free land that fits it | The label was read but the tie cost too much: check the line's body (step 3) | `place-from-silk.ts` `wantOf`, `misfit` |
 | A BoM designator "missing" whose look-alike is printed (DO1 / D01) | Letter O and figure 0, I and 1 | `place-from-silk.ts` `lookAlike` — and report it |
 | Two lands for one connector (2.54 mm and 2.00 mm), the name on the wrong one | The line's body has the wrong pitch | `src/knowledge/part-bodies.ts` (step 3) |
@@ -75,6 +81,8 @@ what is systematically wrong. Fix the kind, never the board:
 | One part "off its land by N mm" on a land with more pads than pins | A land drawn for two lead spacings or two parts | `place-from-silk.ts` `seatByPins` seats it; check its body's pitch |
 | A part "turned 180°" | Nothing on the board said which way round; the pins do | `seatByPins`, or the mark it should have read (`turnOf`) |
 | A tab part drawn small on a big land | The BoM's package column is wrong; the part number says | `src/knowledge/part-bodies.ts` `POWER_BY_NUMBER` |
+| Every `axial` part "pitch differs" or "no land fits" | An axial part has no pitch of its own: its leads are bent to the holes | `src/lib/board/bodies.ts` `leadsOnCopper` (the land's pitch; the body shortened only if it has no room) |
+| A terminal block "off its land", one pole on two holes | High-current blocks stand on two solder pins a pole | `bodies.ts` `terminalOnCopper` (`solder`), `lands.ts` |
 | Transformers, relays, modules "no land fits" | No standard pin layout: a known gap | say so in the report |
 | Every part of a board is off | The Gerbers are another board's, or the placement file's frame is not the board's | the board is already red in step 3 |
 
@@ -91,11 +99,18 @@ could not be compared with BUZZER". Every such line needs a body: `bodyForLine` 
 | Buzzer, sounder | BUZZER, SOUNDER, MAGNETIC TRANSDUCER; LS / BZ designators; a circle on the silkscreen | shape `buzzer`: Ø12 × 9.5 mm on 7.6 mm (Ø9 on 5 mm) |
 | Opto-coupler, SMD | OPTOCOUPLER / PHOTOCOUPLER + SMD, SURF, LEAD BEND, "(TP1"; SMD-4, DIP-8 SMD | gull-wing at 2.54 mm, 4 / 6 / 8 pins, no `dip` shape |
 | DIP with bent-out leads | "DIP-8 SMD", "SMD DIP-6" | the same: surface-mount, not through-hole |
-| Axial power resistor | WIREWOUND, CEMENT, METAL OXIDE, "Axial" + a resistor's words or an R designator | shape `axial`, sized by the watts |
+| Axial resistor | WIREWOUND, CEMENT, METAL OXIDE, "Axial" + a resistor's words or an R designator | shape `axial`, sized by the watts — `wattsOf` reads "1/4W", "0.25W", "0.6 W", "2W" (a fraction is not its denominator) |
+| Through-hole diode, every kind | the package in words: DO-35 / DO-204AH, DO-34, DO-41 / DO-204AL, DO-15 / DO-204AC, DO-201 / DO-201AD / DO-27, R-1, R-6 / P600, DO-7, SOD-57, SOD-64, T-18 — written "DO41", "DO-41" or "DO 41"; or the number alone: 1N400x, UF400x, 1N581x, 1N47xx, BZX85, P4KE → DO-41 · 1N4148, 1N914, BAT4x, BZX55 / 79, 1N52xx → DO-35 · 1N540x, UF540x, 1N582x, SB3xx / SB5xx, MUR4x0, 1.5KE → DO-201 · P6KE, 1N539x, RL20x → DO-15 · 6A / 10A, P600, 5KP → R-6 · 1N53xx → T-18 (`axialDiodeOf`) | shape `axial` with a `band` (the cathode, at pin 1): glass orange with a black band, moulded black with a silver band. Not when the number ends W / WS / HW / FL / UR or the line says SMD / SOD-123 / SMA |
+| Diode, which way round | the diode symbol printed by it; through the board, the one square pad of its two holes is the cathode | `place-from-silk.ts` `turnOf` — the two must agree where a board has both |
+| Screw terminal block | TERM BLOCK n POS; any land of n × 2 holes | shape `terminal`, model `terminal` (green, a screw a pole) |
 | Wire-to-board header | JST VH 3.96 mm, XH 2.5 mm, Molex KK; "2 Positions Header 0.156\" (3.96mm)" | `kk-header`, pins and pitch from the line |
 | Molex Milli-Grid | 55959-, 87831-, 87832-, 87833-xx… (circuits = first two digits) | `box-header`, two rows at 2.00 mm |
 | Diode package with a space | "SOD -123", "SOD 323" | read as SOD-123 / SOD-323 |
 | Power transistor | its own number: IRFR… DPAK, IRFS… and …S D2PAK, STD / STB / STP, MJD / MJB, NTD / NTB, FQD / FQB, SUD / SUM, AOD / AOB | the package the number names, whatever the package column says |
+
+Lead-formed parts (axial resistors, diodes, inductors) have **no pitch of their own**: never rank or seat them by
+the family's usual spacing. The board's holes say it (`leadsOnCopper`), and a body that cannot lie between two holes
+stands upright on them.
 
 A new **shape** is five places, or the 3D view falls back to a grey box: `BodyShape` and `THROUGH_HOLE_SHAPES` in
 `src/lib/board/bodies.ts`, `SHAPE_MODEL` there, the model in `src/vendor/circuitflow/partModels.js` (its name in
@@ -185,6 +200,9 @@ rules, no AI, the same for every board — but only for what says it is newer:
 Then prove it: `npm run boms:refresh` says what it replaced; run it again and it must say nothing was done;
 `scripts/placement-regress.ts` before and after must differ only where the fix was meant. Never write a rule that
 names one board, customer, designator or part number — if only one board needs it, the rule is not found yet.
+
+A reading already stored with the current version is not read again: when the reader changes twice in one piece of
+work, raise `READER` again (or the saved boards keep the first of the two readings).
 
 Why an old board can still look the same: its parts were placed by a pick-and-place file (the reader does not
 replace those), its line was edited in the app (its checks are left alone), or the change is not on the live site

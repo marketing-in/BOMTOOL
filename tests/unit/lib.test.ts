@@ -3,7 +3,7 @@ import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
 import { convert, formatMoney, formatMoneyCompact, priceAtQty, MOCK_FX } from "@/lib/currency";
 import { buildAliasIndex, normaliseManufacturerKey, normaliseMpn, resolveManufacturer } from "@/lib/normalise";
 import { parseSiValue } from "@/lib/units";
-import { countRefDes, expandRefDes } from "@/lib/refdes";
+import { boardRefs, countRefDes, expandRefDes, isDesignator } from "@/lib/refdes";
 import { scoreToRisk, LIFECYCLE_RISK } from "@/lib/risk";
 import { bestOffer } from "@/lib/pricing";
 import { can } from "@/lib/rbac";
@@ -58,6 +58,12 @@ describe("normalisation", () => {
     expect(resolveManufacturer("Acme Parts Ltd", index)).toBeNull();
     expect(resolveManufacturer("ON Semiconductor", index)).toBe("onsemi");
     expect(resolveManufacturer(undefined, index)).toBeNull();
+  });
+  it("reads one maker's brands run together with slashes as that maker", () => {
+    const index = buildAliasIndex([{ name: "Acme", aliases: ["Acme Beta", "Gamma Works"] }]);
+    expect(resolveManufacturer("Acme Beta/Delta/Epsilon Parts", index)).toBe("Acme");
+    expect(resolveManufacturer("Delta/Gamma Works", index)).toBe("Acme");
+    expect(resolveManufacturer("Delta/Epsilon", index)).toBeNull();
   });
   it("reads a distributor's \"maker / brand\" as the maker", () => {
     const index = buildAliasIndex([
@@ -117,6 +123,14 @@ describe("refdes", () => {
   });
   it("keeps unrecognised tokens", () => {
     expect(expandRefDes("C5-R9")).toEqual(["C5-R9"]);
+  });
+  it("does not take the name of hardware written in the designator column for a place on the board", () => {
+    expect(["R12", "X1A", "BT", "LED", "J"].every(isDesignator)).toBe(true);
+    expect(["WASHERS", "STANDOFF", "LABEL", "SCREWS"].some(isDesignator)).toBe(false);
+    expect(boardRefs("R1, R2, WASHERS")).toEqual(["R1", "R2"]);
+    expect(boardRefs("STANDOFF")).toEqual([]);
+    // Nothing is dropped from the cell itself.
+    expect(expandRefDes("WASHERS")).toEqual(["WASHERS"]);
   });
 });
 

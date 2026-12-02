@@ -1,5 +1,5 @@
 import { normaliseMpn, resolveManufacturer, type AliasIndex } from "@/lib/normalise";
-import { countRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 import type { BomField, ColumnMapping } from "./fields";
 import { isBareBoardLine } from "./bare-board";
 import { checkLine, checkToIssue } from "./line-checks";
@@ -143,11 +143,27 @@ function isContentRow(row: string[], mapping: ColumnMapping): boolean {
   return (["mpn", "qty", "refDes"] as BomField[]).some((f) => pick(row, mapping, f));
 }
 
+/**
+ * A note about the bare board written under the lines, in whatever columns it fell into ("PCB LAYERS" under the part
+ * numbers, "4" under the makers): a row with no designators and no quantity whose cells together read as the
+ * board's spec. Its words, or null.
+ */
+function boardNote(row: string[], mapping: ColumnMapping): string | null {
+  if (pick(row, mapping, "refDes") || pick(row, mapping, "qty")) return null;
+  const text = row.map((c) => c?.trim()).filter(Boolean).join(" ");
+  return isBareBoardLine(text, null) ? text : null;
+}
+
+/** Whether a row as uploaded is such a note: what a line saved from it by an older reader is checked against. */
+export const isBoardNoteRow = (row: string[], mapping: ColumnMapping): boolean => !!boardNote(row, mapping);
+
 /** The bare board's line, when the BoM has one: its text and the customer's code for the board. */
 export function findBareBoard(rows: string[][], headerRow: number, mapping: ColumnMapping): { text: string; customerPn: string | null } | null {
   for (const row of rows.slice(headerRow + 1)) {
     const text = pick(row, mapping, "description") ?? pick(row, mapping, "value");
     if (isBareBoardLine(text, pick(row, mapping, "refDes"))) return { text: text!, customerPn: pick(row, mapping, "customerPn") };
+    const note = boardNote(row, mapping);
+    if (note) return { text: note, customerPn: null };
   }
   return null;
 }
@@ -162,7 +178,7 @@ function supplierOf(pn: string | null, header: string | undefined): string | nul
  * Raise when a line check is added or changed (here or in src/lib/bom/line-checks.ts): saved BoMs are then read
  * again once and their lines' checks replaced (src/server/up-to-date.ts).
  */
-export const LINE_CHECKS_VERSION = 1;
+export const LINE_CHECKS_VERSION = 2;
 
 export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMapping, aliases: AliasIndex): ScrubbedLine[] {
   const lines: ScrubbedLine[] = [];
@@ -174,7 +190,7 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     const description = pick(row, mapping, "description");
     const value = pick(row, mapping, "value");
     // The bare board's own line is the board's spec, not a component (src/lib/bom/bare-board.ts).
-    if (isBareBoardLine(description ?? value, refDes)) continue;
+    if (isBareBoardLine(description ?? value, refDes) || boardNote(row, mapping)) continue;
     const written = mpnInText(description);
     const named = splitMpns(rawMpn);
     const mpn = named[0] ?? null;
@@ -193,7 +209,8 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     const manufacturer = resolveManufacturer(rawManufacturer, aliases);
     const dnpCell = pick(row, mapping, "dnp");
 
-    const refCount = countRefDes(refDes);
+    // A word in the designator column ("WASHERS") names hardware, not a place on the board: it is not counted.
+    const refCount = boardRefs(refDes).length;
     let qty = parseQty(pick(row, mapping, "qty"));
     if (qty === null) {
       if (refCount) {

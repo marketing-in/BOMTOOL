@@ -57,6 +57,13 @@ export type BodySpec = {
    * itself is known (src/lib/board/kicad-body.ts); otherwise it is estimated from the body.
    */
   land?: [number, number];
+  /** A polarised axial part's band (a diode's cathode), its colour: drawn round the body's pin-1 end (−x). */
+  band?: string;
+  /**
+   * The solder pins in one row, when they are not one per pole: [how many, how far apart in mm]. A high-current
+   * terminal block stands on two pins a pole; the land drilled for it says so (`terminalOnCopper`).
+   */
+  solder?: [number, number];
 };
 
 /**
@@ -83,6 +90,7 @@ export const SHAPE_MODEL: Partial<Record<BodyShape, string>> = {
   electrolytic: "electrolytic",
   buzzer: "buzzer",
   axial: "axial",
+  terminal: "terminal",
 };
 
 type PkgLike = { family?: string | null; name?: string | null; lengthMm?: number | null; widthMm?: number | null; heightMm?: number | null; pinCount?: number | null; pitchMm?: number | null };
@@ -206,6 +214,41 @@ export function headerOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"
   const r2 = (v: number) => Math.round(v * 100) / 100;
   return { ...body, length: r2(cols * pitch), width: r2(rows * pitch) };
 }
+
+/**
+ * An axial part on the holes drilled for it. Its leads are bent to the board, so the spacing of its pins is the
+ * land's and never the part's own: a quarter-watt resistor sits on 7.5, 10 or 15 mm as the designer chose. The body
+ * keeps its size, shortened only when the holes leave less room than the family's usual body needs (a small-size
+ * 2 W resistor on 15 mm). Only on a two-hole land; any other body, and any other copper, comes back as it is.
+ */
+export function leadsOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec {
+  if (body.shape !== "axial") return body;
+  const m = copper?.label.match(/^1×2 through-hole, (\d+(?:\.\d+)?) mm/);
+  const pitch = m ? Number(m[1]) : 0;
+  if (!(pitch >= 2)) return body;
+  // Room for the bend at each end: a lead leaves the body straight for about a millimetre before it turns down.
+  const room = pitch - 2.4;
+  const length = body.length > room && room >= body.width ? Math.round(room * 100) / 100 : body.length;
+  return { ...body, pitch, length };
+}
+
+/**
+ * A terminal block on a row of holes that is a whole multiple of its poles: two (or three) solder pins a pole, as
+ * high-current blocks have. The poles stay what the line says; the pins stand where the holes are.
+ */
+export function terminalOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec {
+  if (body.shape !== "terminal" || body.pins < 1) return body;
+  const m = copper?.label.match(/^1×(\d+) through-hole, (\d+(?:\.\d+)?) mm/);
+  const [holes, pitch] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
+  if (!(pitch > 0) || holes === body.pins || holes % body.pins !== 0 || holes / body.pins > 3) return body;
+  return { ...body, solder: [holes, pitch] };
+}
+
+/** A body corrected by the copper it sits on, where the copper knows better: a header's rows, an axial part's lead spacing, a terminal block's solder pins. */
+export const fitToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(headerOnCopper(body, copper), copper), copper);
+
+/** The same without touching a header's rows: where the pins stand on this land. */
+export const pinsToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(body, copper), copper);
 
 /**
  * The body a BoM line's own words describe: an aluminium can, a finned heatsink, a Mini-Fit header, a 144-pin LQFP.

@@ -1,7 +1,7 @@
 import "server-only";
 import type { PrismaClient } from "@prisma/client";
 import { scrubRows } from "@/lib/bom/scrub";
-import { checksStamp, staleChecks } from "@/lib/bom/recheck";
+import { boardNoteLines, checksStamp, staleChecks } from "@/lib/bom/recheck";
 import type { ColumnMapping } from "@/lib/bom/fields";
 import { normaliseManufacturerKey } from "@/lib/normalise";
 import { loadAliasIndex, scoreRevision } from "@/server/bom-pipeline";
@@ -20,7 +20,9 @@ import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
  *
  *   1. the makers and spellings the code knows are in the database (they reach it here, not by a hand-run script);
  *   2. the lines' checks are worked out again from the file as it was uploaded, and replaced on the lines that are
- *      still what the file gave — a line is never added, removed or re-matched, so every choice made on it stays;
+ *      still what the file gave — a line is never added or re-matched, so every choice made on it stays. One kind
+ *      of line goes: a row an older reader took for a part that is a note about the bare board, while it is still
+ *      bare (no designators, no quantity, no part chosen, nothing placed);
  *   3. parts placed off the silkscreen by an older reader are placed again (placements a file gave are not touched);
  *   4. parts a file placed are set on their pads by the current aligner.
  *
@@ -56,11 +58,11 @@ async function makersKnown(db: Db): Promise<number> {
   return known;
 }
 
-export type UpToDate = { revisionId: string; ran: boolean; lines: number; placedAgain: boolean };
+export type UpToDate = { revisionId: string; ran: boolean; lines: number; notes: number; placedAgain: boolean };
 
 /** Brings one BoM revision up to date. Never throws: a BoM that cannot be refreshed is shown as it is. */
 export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDate> {
-  const out: UpToDate = { revisionId, ran: false, lines: 0, placedAgain: false };
+  const out: UpToDate = { revisionId, ran: false, lines: 0, notes: 0, placedAgain: false };
   try {
     const cache = await getCache(db);
     const stamp = stampNow(await makersKnown(db));
@@ -74,14 +76,22 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
     const mapping = (rev.columnMapping ?? []) as ColumnMapping;
     // Columns not mapped yet: there are no lines to check.
     if (rev.status !== "DRAFT" && rows.length && mapping.length) {
-      const [saved, aliases] = await Promise.all([
-        db.bomLine.findMany({ where: { revisionId }, select: { id: true, lineNo: true, rawMpn: true, rawManufacturer: true, rawDescription: true, rawPackage: true, refDes: true, qtyPerBoard: true, dnp: true, issues: true } }),
+      const [kept, aliases] = await Promise.all([
+        db.bomLine.findMany({
+          where: { revisionId },
+          orderBy: { lineNo: "asc" },
+          select: { id: true, lineNo: true, rawMpn: true, rawManufacturer: true, rawDescription: true, rawPackage: true, refDes: true, qtyPerBoard: true, dnp: true, issues: true, rawRow: true, partId: true, _count: { select: { placements: true } } },
+        }),
         loadAliasIndex(db),
       ]);
+      // Rows an older reader took for parts that are notes about the bare board: gone, while still bare.
+      const notes = new Set(boardNoteLines(kept.map((l) => ({ id: l.id, rawRow: l.rawRow, refDes: l.refDes, qtyPerBoard: l.qtyPerBoard, partId: l.partId, placements: l._count.placements })), mapping));
+      const saved = kept.filter((l) => !notes.has(l.id));
       const stale = staleChecks(saved, scrubRows(rows, rev.headerRow, mapping, aliases));
-      if (stale.length) {
-        await db.$transaction(stale.map((l) => db.bomLine.update({ where: { id: l.id }, data: { issues: l.issues } })));
+      if (stale.length || notes.size) {
+        await db.$transaction([...(notes.size ? [db.bomLine.deleteMany({ where: { id: { in: [...notes] }, revisionId } })] : []), ...stale.map((l) => db.bomLine.update({ where: { id: l.id }, data: { issues: l.issues } }))]);
         out.lines = stale.length;
+        out.notes = notes.size;
         // The BoM's scores count its lines' checks.
         await scoreRevision(db, revisionId).catch((e) => console.error(`[up-to-date] scoring ${revisionId} failed`, e));
       }
@@ -103,13 +113,14 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
 }
 
 /** Every BoM revision, one after another. For the administrator's run and for the list of BoMs. */
-export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; placedAgain: number }> {
+export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; notes: number; placedAgain: number }> {
   const revs = await db.bomRevision.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
-  const sum = { revisions: revs.length, refreshed: 0, lines: 0, placedAgain: 0 };
+  const sum = { revisions: revs.length, refreshed: 0, lines: 0, notes: 0, placedAgain: 0 };
   for (const r of revs) {
     const res = await bringUpToDate(db, r.id);
     if (res.ran) sum.refreshed++;
     sum.lines += res.lines;
+    sum.notes += res.notes;
     if (res.placedAgain) sum.placedAgain++;
   }
   return sum;

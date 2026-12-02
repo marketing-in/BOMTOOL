@@ -14,7 +14,7 @@ import { allDone, bringAllUpToDate } from "@/server/up-to-date";
 bringAllUpToDate(db)
   .then(async (r) => {
     await allDone(db);
-    console.log(`${r.revisions} BoM revisions · ${r.refreshed} gone over · ${r.lines} lines' checks replaced · ${r.placedAgain} boards placed again`);
+    console.log(`${r.revisions} BoM revisions · ${r.refreshed} gone over · ${r.lines} lines' checks replaced · ${r.notes} board notes no longer lines · ${r.placedAgain} boards placed again`);
   })
   .catch((e) => {
     console.error(e);

@@ -20,7 +20,7 @@ import { readJobPack } from "@/lib/bom/workbook";
 import { autoMap } from "@/lib/bom/columns";
 import { scrubRows } from "@/lib/bom/scrub";
 import { buildAliasIndex } from "@/lib/normalise";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs as expandRefDes } from "@/lib/refdes";
 import { layerPlace } from "@/lib/board/layer-place";
 import { MANUFACTURERS } from "../prisma/seed-data/manufacturers";
 

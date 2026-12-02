@@ -17,10 +17,10 @@ import { copperPads, type CopperPad } from "./copper-pads";
 import { enclosedBy, findFootprints, type Footprint } from "./footprints";
 import { readSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
 import { signature, signatureLabel } from "./footprint-match";
-import { bodyForLine, THROUGH_HOLE_SHAPES, type BodySpec } from "./bodies";
+import { bodyForLine, pinsToCopper, THROUGH_HOLE_SHAPES, type BodySpec } from "./bodies";
 import type { FoundPart, FoundParts } from "./find-parts";
 import { inferType, type CfType } from "@/vendor/circuitflow/gerber-entry";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 
 // ───────────────────────────── What goes in and what comes out ─────────────────────────────
 
@@ -234,6 +234,17 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const sizeCost = (body: number, land: number) => clamp01((Math.abs(Math.log(land / body) - 0.2) - 0.3) / 0.5);
 const pitchCost = (a: number | null | undefined, b: number | null | undefined) => (a && b ? clamp01((Math.abs(Math.log(a / b)) - 0.1) / 0.4) : 0);
 
+/**
+ * How well an axial part fits holes this far apart: lying between them when they leave its body room (a small-size
+ * part of the same rating is shorter, so a little too tight still counts), standing upright on holes close together,
+ * and not on holes several body lengths apart.
+ */
+function axialCost(body: BodySpec, pitch: number | null | undefined): number {
+  if (!pitch) return 0;
+  if (pitch >= body.length * 0.75 + 1) return pitch > body.length * 4 + 8 ? 0.5 : 0;
+  return pitch <= body.width + 3.5 ? 0.3 : 0.7;
+}
+
 /** What a designator's letters alone say the footprint should be: 0 the usual land for such a part … 1 an unlikely one; null: cannot be. */
 function prefixFit(kind: CfType, ref: string, f: Footprint): number | null {
   const two = f.pads.length === 2;
@@ -288,7 +299,8 @@ function misfit(w: Want | null, kind: CfType, ref: string, f: Footprint): number
     if (f.pads.length > 4) return null;
     const count = f.pads.length === 2 ? 0 : 0.6;
     // Through the board the pins say more than the body, which overhangs them; on the surface the land follows the body.
-    const size = f.tht ? pitchCost(w.body?.pitch, f.read.pitch) : w.body ? sizeCost(w.body.length, long) : 0.2;
+    // An axial part's leads are bent to the holes: any spacing its body fits between (or stands upright on) is its own.
+    const size = f.tht ? (w.body?.shape === "axial" ? axialCost(w.body, f.read.pitch) : pitchCost(w.body?.pitch, f.read.pitch)) : w.body ? sizeCost(w.body.length, long) : 0.2;
     return clamp01(count + size);
   }
   if (w.pins !== null && w.pins >= 3) {
@@ -481,7 +493,10 @@ function tie(rows: Row[], footprints: Footprint[], hull: { TOP: (Box | null)[]; 
     for (const j of [...seen].sort((a, b) => a - b)) {
       const f = footprints[j];
       if (Math.abs(f.x - r.label.x) > 60 || Math.abs(f.y - r.label.y) > 60) continue;
-      const boxes = [f.box, hull[r.side][j], body ? bodyBox(f, body) : null].filter((b): b is Box => !!b);
+      // The body is laid on the land to see how near the label is to it — but an axial body cannot lie on holes
+      // closer together than itself: there it stands upright, and takes no more room than the land.
+      const lies = body && !(body.shape === "axial" && f.tht && axialCost(body, f.read.pitch) > 0);
+      const boxes = [f.box, hull[r.side][j], lies ? bodyBox(f, body) : null].filter((b): b is Box => !!b);
       const gap = Math.min(...boxes.map((b) => boxGap(r.box, b)));
       if (gap > REACH) continue;
       const fit = misfit(r.want, r.kind, r.ref, f);
@@ -550,7 +565,8 @@ type Turn = { rotation: number; by: SilkPlacement["turn"] };
  */
 function turnOf(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec | null, kind: CfType, marks: SilkMark[]): Turn {
   const base = f.rotation;
-  const diode = (body?.kind === "molded" && !body.shape) || (!body && (kind === "diode" || kind === "led"));
+  // A moulded two-pad part, an axial part with a cathode band, or a diode by its letters when no line describes it.
+  const diode = (body?.kind === "molded" && !body.shape) || !!body?.band || (!body && (kind === "diode" || kind === "led"));
   // A part standing on a row of two or three thick leads: a TO-220 by its line, or a transistor, a regulator or a
   // power diode by its letters when no line describes it.
   const standing = f.kind === "tht-row" && f.pads.length <= 3 && (body ? body.shape === "to220" : kind === "transistor" || kind === "diode" || kind === "chip");
@@ -603,6 +619,8 @@ function turnOf(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec | null, kin
         const [tx, ty] = base === 0 ? [sign, 0] : [0, sign];
         return { rotation: turnTo(side, both, CATHODE_END, tx, ty), by: "silkscreen" };
       }
+      // Through the board, one hole of the two in a square pad: pin 1, the cathode.
+      if (f.tht && (pads[0].shape === "rect") !== (pads[1].shape === "rect")) return toward(pads.find((p) => p.shape === "rect")!, CATHODE_END, "copper");
       const dots = byOnePad("dot", 1.5);
       return dots.length === 1 ? toward(dots[0].pad, CATHODE_END, "silkscreen") : { rotation: base, by: null };
     }
@@ -953,7 +971,7 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
 
   // The BoM by designator. A designator listed twice keeps its first line.
   const lineOf = new Map<string, PlaceLine>();
-  for (const l of input.lines ?? []) for (const ref of expandRefDes(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l);
+  for (const l of input.lines ?? []) for (const ref of boardRefs(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l);
   const withBom = lineOf.size > 0;
   const wants = new Map<PlaceLine, Want | null>();
   const wantFor = (ref: string) => {
@@ -962,8 +980,29 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
     if (!wants.has(line)) wants.set(line, wantOf(line, ref));
     return wants.get(line) ?? null;
   };
+  // The BoM's own way of naming parts: the letters its designators start with, and whether a letter follows the
+  // number ("X1A"). A board is lettered by one convention; a name printed in it that the BoM does not list (V9 on a
+  // board whose diodes are V1 … V40, X3B beside X3A) is a part of this board too — not fitted, or left out.
+  const formOf = (ref: string) => {
+    const m = ref.match(/^([A-Z]{1,3})\d{1,4}([A-Z])?$/);
+    return m ? `${m[1]}#${m[2] ? "A" : ""}` : null;
+  };
+  const bomForms = new Set([...lineOf.keys()].map(formOf).filter((v): v is string => !!v));
+  const bomWay = (text: string) => withBom && bomForms.has(formOf(text) ?? "");
+  // What kind of part each of the BoM's letters names here, where all its lines with those letters agree.
+  const kindOfLetters = new Map<string, CfType | null>();
+  for (const [ref, line] of lineOf) {
+    const letters = ref.match(/^[A-Z]+/)?.[0];
+    if (!letters) continue;
+    const kind = inferType(ref, line.pkg ?? "", line.description ?? "") as CfType;
+    kindOfLetters.set(letters, kindOfLetters.has(letters) && kindOfLetters.get(letters) !== kind ? null : kind);
+  }
   const kindFor = (ref: string) => {
     const line = lineOf.get(ref);
+    if (!line && withBom) {
+      const known = kindOfLetters.get(ref.match(/^[A-Z]+/)?.[0] ?? "");
+      if (known) return known;
+    }
     return inferType(ref, line?.pkg ?? "", line?.description ?? "");
   };
 
@@ -983,10 +1022,10 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   const rowsOf = (keep: (text: string) => boolean, kind: (ref: string) => CfType = kindFor): Row[] =>
     (["TOP", "BOTTOM"] as const).flatMap((side) =>
       sides[side].labels
-        .filter((l) => l.designator && keep(refOf(l.text)))
+        .filter((l) => (l.designator || bomWay(l.text)) && keep(refOf(l.text)))
         .map((label) => ({ label, side, ref: refOf(label.text), want: wantFor(refOf(label.text)), kind: kind(refOf(label.text)), box: labelBox(label) })),
     );
-  const startsLikeOne = (text: string) => PREFIXES.has(text.match(DESIGNATOR)?.[1] ?? "");
+  const startsLikeOne = (text: string) => PREFIXES.has(text.match(DESIGNATOR)?.[1] ?? "") || bomWay(text);
 
   // A designator printed twice (once by the part, once in a table or a pin list) is the part where it ties best.
   const best = (ties: Tie[]) => {
@@ -1012,14 +1051,19 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
 
   // The body a designator's part has: what its BoM line describes; on a board read alone, what its letters and its
   // land say between them (a C on two long thin pads is an aluminium can, and has a "+").
-  const bodyAt = (ref: string, f: Footprint) => (withBom ? (wantFor(ref)?.body ?? null) : bodyOnLand(ref, { label: f.read.label, length: f.read.length, width: f.read.width, pads: f.pads.length, drill: drillOf(f) }));
+  const bodyAt = (ref: string, f: Footprint) => {
+    const body = withBom ? (wantFor(ref)?.body ?? null) : bodyOnLand(ref, { label: f.read.label, length: f.read.length, width: f.read.width, pads: f.pads.length, drill: drillOf(f) });
+    // An axial part's pins stand where this land's holes are, whatever spacing its family usually has; so do a
+    // terminal block's when the land has two holes a pole.
+    return body ? pinsToCopper(body, f.read) : null;
+  };
   // A diode symbol is drawn beside its diode, often in the gap to the next part: it is the nearest diode's, and
   // nobody's when two are about as near.
   const owner = new Map<SilkMark, Footprint>();
   for (const side of ["TOP", "BOTTOM"] as const) {
     const diodes = [...own, ...others].filter((t) => (t.f.tht ? t.row.side : t.f.side) === side && t.f.pads.length === 2).filter((t) => {
       const body = bodyAt(t.row.ref, t.f);
-      return body ? body.kind === "molded" && !body.shape : ["diode", "led"].includes(kindFor(t.row.ref));
+      return body ? (body.kind === "molded" && !body.shape) || !!body.band : ["diode", "led"].includes(kindFor(t.row.ref));
     });
     for (const m of marks[side]) {
       if (m.kind !== "cathode") continue;
@@ -1171,7 +1215,7 @@ type Layer = { type: string; side: string; svg: string };
  */
 export function placeFromLayers(layers: Layer[] | null | undefined, lines?: PlaceLine[] | null): PlaceResult & { footprints: number; labels: number } {
   const svg = (side: string) => layers?.find((l) => l.type === "silkscreen" && l.side === side)?.svg;
-  const lexicon = [...new Set((lines ?? []).flatMap((l) => expandRefDes(l.refDes)))];
+  const lexicon = [...new Set((lines ?? []).flatMap((l) => boardRefs(l.refDes)))];
   const read = (side: "top" | "bottom"): SilkSide => {
     const drawing = svg(side);
     if (!drawing) return { labels: [], outlines: [], marks: [] };
@@ -1197,10 +1241,9 @@ function foundPackage(p: SilkPlacement, kind: CfType): string {
   if (!grid) return /^DIP/.test(p.copper) ? p.copper : `${p.pads}-pin through-hole${pitch ? `, ${pitch} mm` : ""}`;
   const [rows, cols] = [Number(grid[1]), Number(grid[2])];
   // Two leads: a radial can or an axial part when the letters say so; anything else is named by its pins.
-  if (rows === 1 && cols === 2 && pitch && Number(pitch) <= 12.7) {
-    if (kind === "resistor" || kind === "diode" || kind === "inductor" || kind === "fuse") return `Axial, ${pitch} mm lead pitch`;
-    if (kind === "capacitor") return `Radial, ${pitch} mm lead pitch`;
-  }
+  // An axial part's holes are as far apart as its leads are bent: up to 30 mm for a power resistor.
+  if (rows === 1 && cols === 2 && pitch && Number(pitch) <= 30 && (kind === "resistor" || kind === "diode" || kind === "inductor" || kind === "fuse")) return `Axial, ${pitch} mm lead pitch`;
+  if (rows === 1 && cols === 2 && pitch && Number(pitch) <= 12.7 && kind === "capacitor") return `Radial, ${pitch} mm lead pitch`;
   if (rows === 1 && cols === 2 && kind !== "connector") return `2-pin through-hole${pitch ? `, ${pitch} mm` : ""}`;
   if (rows === 1 && cols === 3 && kind === "transistor") return "TO-92 / TO-220 (3 leads)";
   return `Header ${rows}x${cols}${pitch ? `, ${pitch} mm` : ""}`;

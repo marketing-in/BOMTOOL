@@ -49,8 +49,11 @@ export function drilledLands(b: BodySpec): Land[] | null {
       return grid(Math.max(2, b.pins || 3), 1, pitch || 2.54, 0, 1.8);
     case "to92":
       return grid(Math.max(2, b.pins || 3), 1, pitch || 1.27, 0, 1.2);
-    case "terminal":
-      return grid(Math.max(1, b.pins), 1, pitch, 0, pitch * 0.5);
+    case "terminal": {
+      // One pin a pole, unless the land was drilled for more (two solder pins a pole).
+      const [n, step] = b.solder ?? [b.pins, pitch];
+      return grid(Math.max(1, n), 1, step, 0, Math.min(pitch, step) * 0.5);
+    }
     case "axial":
     case "electrolytic":
     case "buzzer":

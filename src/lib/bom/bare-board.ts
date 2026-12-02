@@ -48,7 +48,8 @@ export function parseBoardSpec(text: string | null | undefined): BoardSpecText {
   const t = (text ?? "").replace(/µ|μ/g, "u");
   const out: BoardSpecText = {};
 
-  const layers = t.match(/(\d{1,2})\s*-?\s*(?:layers?|lyr)\b/i) ?? t.match(/(?<![\w.])(\d{1,2})\s*L\b(?!\s*x)/);
+  // "2 layers", "2L", or the other way round as a note writes it: "LAYERS: 2".
+  const layers = t.match(/(\d{1,2})\s*-?\s*(?:layers?|lyr)\b/i) ?? t.match(/(?<![\w.])(\d{1,2})\s*L\b(?!\s*x)/) ?? t.match(/\blayers?\s*[:=-]?\s*(\d{1,2})(?![\d.]|\s*(?:mm|oz|um|micron))/i);
   if (layers && Number(layers[1]) >= 1 && Number(layers[1]) <= 40) out.layers = Number(layers[1]);
   else if (/double[\s-]*sided?|two[\s-]*layer|\bD\/S\b/i.test(t)) out.layers = 2;
   else if (/single[\s-]*sided?|one[\s-]*layer|\bS\/S\b/i.test(t)) out.layers = 1;

@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { autoMap, detectHeaderRow, headerSignature } from "@/lib/bom/columns";
 import { parseBomFile } from "@/lib/bom/parse";
-import { cleanMpn, parseQty, scrubRows } from "@/lib/bom/scrub";
+import { cleanMpn, findBareBoard, parseQty, scrubRows } from "@/lib/bom/scrub";
+import { parseBoardSpec } from "@/lib/bom/bare-board";
 import { parseDescription } from "@/lib/bom/describe";
 import { Catalog, levenshtein, matchLine, type CatalogPart } from "@/lib/bom/match";
 import { purchaseQty, requiredQty } from "@/lib/bom/buildqty";
@@ -116,6 +117,31 @@ describe("scrubbing", () => {
   it("skips section-title rows that only carry a value", () => {
     const rows = [["Comment", "Designator", "Quantity", "MPN"], ["Power", "", "", ""], ["10k", "R1", "1", "RC0603FR-0710KL"]];
     expect(scrubRows(rows, 0, autoMap(rows[0]).mapping, aliases)).toHaveLength(1);
+  });
+
+  it("does not count a hardware name in the designator column against the quantity", () => {
+    const rows = [["Designator", "Quantity", "PartNumber", "Description"], ["WASHERS", "6", "HOUSE-77", "WASHER FLAT M4 NYLON"], ["R1,R2", "3", "HOUSE-78", "RES 10K OHM 1% 1/4W AXIAL"]];
+    const lines = scrubRows(rows, 0, autoMap(rows[0]).mapping, aliases);
+    expect(lines[0]).toMatchObject({ qty: 6, refDes: "WASHERS" });
+    expect(lines[0].issues).not.toContain("QTY_REFDES_MISMATCH");
+    // Real designators are still counted.
+    expect(lines[1].issues).toContain("QTY_REFDES_MISMATCH");
+  });
+
+  it("reads a note about the bare board under the lines as the board's spec, not as a part", () => {
+    // The note fell into the part-number and maker columns: no designator, no quantity.
+    const rows = [["Item", "Designator", "Quantity", "PartNumber", "Manufacturer", "Description"], ["1", "R1", "1", "HOUSE-1", "Yageo", "RES 10K OHM 1% 0805"], ["", "", "", "PCB LAYERS", "4", ""]];
+    const mapping = autoMap(rows[0]).mapping;
+    expect(scrubRows(rows, 0, mapping, aliases)).toHaveLength(1);
+    const bare = findBareBoard(rows, 0, mapping);
+    expect(bare?.text).toBe("PCB LAYERS 4");
+    expect(parseBoardSpec(bare?.text).layers).toBe(4);
+    // A part with a quantity whose words start the same way is still a line.
+    const part = [rows[0], ["1", "", "4", "PCB LAYERS", "4", ""]];
+    expect(scrubRows(part, 0, mapping, aliases)).toHaveLength(1);
+    // "Layers" the other way round, and not a thickness or a copper weight.
+    expect(parseBoardSpec("PCB, layers: 4, 1.6 mm").layers).toBe(4);
+    expect(parseBoardSpec("PCB 2 LAYERS 35 um").layers).toBe(2);
   });
 
   it("treats a DNP column with 'x' as not placed", () => {

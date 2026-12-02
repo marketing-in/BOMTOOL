@@ -1,4 +1,4 @@
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 import { powerPackageOf } from "@/knowledge/part-bodies";
 import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, sameReading, samePartName, valueKindOf, type Quantity, type Reading, type ValueKind } from "@/lib/board/part-value";
 
@@ -412,15 +412,21 @@ const valueStop = (notes: RefNote[] | undefined) => (notes ?? []).some((x) => x.
  * `fit`, when the Gerbers were read: a placement that does not sit on them (outside the board, or no copper pad under it)
  * is a mismatch whatever its footprint name says — the board cannot be built as drawn.
  */
-export function matchFootprints(lines: MatchLineIn[], placements: MatchPlacementIn[], fit?: FitIn | null): FootprintMatch {
+export function matchFootprints(
+  lines: MatchLineIn[],
+  placements: MatchPlacementIn[],
+  fit?: FitIn | null,
+  /** Names the board prints at a land of their own that no BoM line lists (a board read off its silkscreen). */
+  printed?: { refDes: string; x: number; y: number; side: "TOP" | "BOTTOM"; copper: string }[] | null,
+): FootprintMatch {
   const counts: Record<MatchStatus, number> = { match: 0, mismatch: 0, check: 0, "not-on-board": 0, "not-in-bom": 0 };
   const placed = new Map(placements.map((p) => [p.refDes.toUpperCase(), p]));
   const fitted = lines.filter((l) => !l.dnp);
-  const dnp = new Set(lines.filter((l) => l.dnp).flatMap((l) => expandRefDes(l.refDes)));
+  const dnp = new Set(lines.filter((l) => l.dnp).flatMap((l) => boardRefs(l.refDes)));
   const refs: RefResult[] = [];
   const seen = new Set<string>();
   if (!placements.length) {
-    const total = fitted.reduce((s, l) => s + expandRefDes(l.refDes).length, 0);
+    const total = fitted.reduce((s, l) => s + boardRefs(l.refDes).length, 0);
     return {
       level: "amber",
       hasBoard: false,
@@ -439,7 +445,7 @@ export function matchFootprints(lines: MatchLineIn[], placements: MatchPlacement
   let footprintDiffs = 0;
   let boardMisses = 0;
   for (const l of fitted)
-    for (const ref of expandRefDes(l.refDes)) {
+    for (const ref of boardRefs(l.refDes)) {
       if (seen.has(ref)) continue;
       seen.add(ref);
       const p = placed.get(ref);
@@ -467,6 +473,14 @@ export function matchFootprints(lines: MatchLineIn[], placements: MatchPlacement
     if (seen.has(ref) || dnp.has(ref)) continue;
     refs.push({ ref, status: "not-in-bom", why: fit?.why[ref] ? `placed on the board, no BoM line · ${fit.why[ref]}` : "placed on the board, no BoM line", lineNo: null, mpn: null, bomPkg: null, footprint: p.footprint, x: p.x, y: p.y, side: p.side });
   }
+  // A board read off its silkscreen has no placement for a part the BoM does not list — but the board prints its
+  // name at a land: it is on the board all the same, and somebody has to say whether it is fitted.
+  for (const p of printed ?? []) {
+    const ref = p.refDes.toUpperCase();
+    if (seen.has(ref) || dnp.has(ref) || placed.has(ref)) continue;
+    seen.add(ref);
+    refs.push({ ref, status: "not-in-bom", why: `printed on the board at a ${p.copper} land, no BoM line`, lineNo: null, mpn: null, bomPkg: null, footprint: p.copper, x: p.x, y: p.y, side: p.side });
+  }
   for (const r of refs) counts[r.status]++;
   const total = refs.length;
   const bad = counts.mismatch + counts["not-on-board"] + counts["not-in-bom"];
@@ -476,7 +490,7 @@ export function matchFootprints(lines: MatchLineIn[], placements: MatchPlacement
     footprintDiffs ? n(footprintDiffs, "footprint") + ` ${footprintDiffs === 1 ? "does" : "do"} not match` : null,
     valueDiffs ? `${n(valueDiffs, "value")} ${valueDiffs === 1 ? "differs" : "differ"} between the BoM and the board` : null,
     counts["not-on-board"] ? `${n(counts["not-on-board"], "BoM designator")} not on the board` : null,
-    counts["not-in-bom"] ? `${n(counts["not-in-bom"], "placed part")} not in the BoM` : null,
+    counts["not-in-bom"] ? `${n(counts["not-in-bom"], "part")} on the board not in the BoM` : null,
     counts.check ? `${counts.check.toLocaleString("en-IN")} to check by eye` : null,
   ].filter(Boolean);
   const agree = valuesChecked ? `, and the ${n(valuesChecked, "value")} both name agree` : "";

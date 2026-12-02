@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { PART_BODIES, PART_BODIES_VERSION, powerPackageOf } from "@/knowledge/part-bodies";
+import { axialDiodeOf, PART_BODIES, PART_BODIES_VERSION, powerPackageOf, wattsOf } from "@/knowledge/part-bodies";
 import { bodyFor, bodyForLine, headerOnCopper, SHAPE_MODEL, THROUGH_HOLE_SHAPES, type BodySpec } from "@/lib/board/bodies";
 import { heatsinkLooks, studioModel, toCircuitflowBoard } from "@/components/viewer/to-circuitflow";
 import { padsFor } from "@/lib/board/artwork";
@@ -310,6 +310,58 @@ describe("parts a board reader has to know by name", () => {
   it("reads a diode package written with a space for its hyphen", () => {
     expect(read(line("HOUSE-0140", "Rectifiers 1A 1000V", "SOD -123"))).toEqual(["molded", 2.7, 1.6, 1.1]);
     expect(read(line("HOUSE-0141", "DIODE SCHOTTKY 40V 1A", "SOD 323"))).toEqual(["molded", 1.7, 1.3, 0.95]);
+  });
+});
+
+describe("through-hole diodes", () => {
+  it("knows every axial package by its name, however the line writes it", () => {
+    expect(read(line("HOUSE-1", "DIODE STANDARD 600V 1A DO41"))).toEqual(["axial", 5.2, 2.7, 2.7]);
+    expect(read(line("HOUSE-2", "DIODE GEN PURP 100V 200MA DO-35"))).toEqual(["axial", 3.9, 1.85, 1.85]);
+    expect(read(line("HOUSE-3", "DIODE ZENER 12V 500MW DO-204AH"))).toEqual(["axial", 3.9, 1.85, 1.85]);
+    expect(read(line("HOUSE-4", "TVS DIODE 128VWM 207VC DO201"))).toEqual(["axial", 9.5, 5.3, 5.3]);
+    expect(read(line("HOUSE-5", "DIODE SCHOTTKY 40V 3A DO-201AD"))).toEqual(["axial", 9.5, 5.3, 5.3]);
+    expect(read(line("HOUSE-6", "TVS DIODE 600W DO-15"))).toEqual(["axial", 7.6, 3.6, 3.6]);
+    expect(read(line("HOUSE-7", "DIODE GEN PURP 1KV 6A R-6"))).toEqual(["axial", 9.1, 9.1, 9.1]);
+    expect(read(line("HOUSE-8", "RECTIFIER 400V 3A", "DO-27"))).toEqual(["axial", 9.5, 5.3, 5.3]);
+    // "R6" in a line that is no diode's is a designator, not a package.
+    expect(line("HOUSE-9", "RES 10K OHM 1% 0805 SEE R6")?.shape).not.toBe("axial");
+  });
+
+  it("knows the families whose part number names the package", () => {
+    const pkg = (mpn: string | null) => axialDiodeOf(mpn);
+    expect(["1N4007", "1N4007G", "UF4004", "FR107", "1N5819", "1N4733A", "BZX85C5V1", "P4KE6.8A", "SB160"].map(pkg)).toEqual(Array(9).fill("DO-41"));
+    expect(["1N4148", "1N4148TR", "1N914", "BAT43", "BZX55C5V1", "BZX79-C12", "1N5231B"].map(pkg)).toEqual(Array(7).fill("DO-35"));
+    expect(["1N5408", "UF5408", "1N5822", "SB540", "MUR460", "1.5KE200A", "1.5KE6.8CA"].map(pkg)).toEqual(Array(7).fill("DO-201"));
+    expect(["P6KE15A", "1N5399", "RL207", "SB260"].map(pkg)).toEqual(Array(4).fill("DO-15"));
+    expect(["6A10", "6A05", "P600M", "5KP33A", "10A10"].map(pkg)).toEqual(Array(5).fill("R-6"));
+    expect(pkg("1N5349B")).toBe("T-18");
+    // The same number with a surface-mount ending, another part altogether, or nothing.
+    expect(["1N4148W", "1N4148WS-7-F", "1N5819HW", "1N4007FL", "MUR1620CT", "6A1234-XYZ", "SB1245", "", null].map(pkg)).toEqual(Array(9).fill(null));
+  });
+
+  it("draws them with a cathode band, glass ones orange", () => {
+    const glass = line("1N4148", "DIODE GEN PURP 100V 200MA");
+    const moulded = line("UF4004", "DIODE STANDARD 600V 1A");
+    expect(glass).toMatchObject({ shape: "axial", pins: 2, band: "#1b1b1d" });
+    expect(moulded).toMatchObject({ shape: "axial", pins: 2, band: "#c9cdd1" });
+    expect(glass!.color).not.toBe(moulded!.color);
+    // A surface-mount diode of the same number is read by its package words.
+    expect(line("1N4148W-7-F", "DIODE GEN PURP 100V 150MA SOD123")?.shape).toBeUndefined();
+    expect(line("HOUSE-1", "33V CLAMP 100A IPP TVS DIODE SURFACE MOUNT SMC")).toMatchObject({ kind: "molded" });
+  });
+});
+
+describe("an axial resistor by its rating", () => {
+  it("reads a rating written as a fraction, a decimal or whole watts", () => {
+    expect([wattsOf("RES 2.2K OHM 1% 1/4W AXIAL"), wattsOf("10 OHMS ±5% 0.25W, 1/4W THROUGH HOLE"), wattsOf("RES 6.8 OHM 0.6W 1% AXIAL"), wattsOf("RES 33 OHM 5% 2W AXIAL"), wattsOf("RES 0.1 OHM 5 WATT"), wattsOf("RES 10K OHM 0805")]).toEqual([0.25, 0.25, 0.6, 2, 5, null]);
+  });
+
+  it("sizes the body by it: a quarter-watt part is not a four-watt one", () => {
+    expect(read(line("HOUSE-1", "RES 2.2K OHM 1% 1/4W AXIAL"))).toEqual(["axial", 6.3, 2.4, 2.4]);
+    expect(read(line("HOUSE-2", "RES 6.8 OHM 0.6W 1% AXIAL"))).toEqual(["axial", 9, 3.2, 3.2]);
+    expect(read(line("HOUSE-3", "RES 33 OHM 5% 2W AXIAL"))).toEqual(["axial", 15, 5, 5]);
+    expect(read(line("HOUSE-4", "RES 10K OHM AXIAL"))).toEqual(["axial", 6.3, 2.4, 2.4]);
+    expect(read(line("HOUSE-5", "RES 0.1 OHM WIREWOUND"))).toEqual(["axial", 11, 4.5, 4.5]);
   });
 });
 

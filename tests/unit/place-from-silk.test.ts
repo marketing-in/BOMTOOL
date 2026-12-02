@@ -513,3 +513,54 @@ describe("what a board prints and what a BoM writes", () => {
     expect(seatByPins(row, "TOP", { kind: "connector", shape: "kk-header", length: 20, width: 9, height: 11, color: "#fff", pins: 4, pitch: 5.08 }, 0)).toBeNull();
   });
 });
+
+describe("axial parts drawn between their holes", () => {
+  // Two resistors and a diode lying side by side, each printed as a body between two holes, its name above it; next
+  // to them two wire pads close together with no body, which no resistor's name may take.
+  const board = {
+    top: [ring(10, 10, 2, 1), ring(25.5, 10, 2, 1), ring(10, 20, 1.8, 0.9), ring(21, 20, 1.8, 0.9), ring(10, 30, 2.2, 1.26, "rect"), ring(25.86, 30, 2.2, 1.26), ring(29, 8, 2, 1.2), ring(29, 12, 2, 1.2)],
+    outlines: [outline(11.1, 7.5, 24.4, 12.5), outline(11, 18.8, 20, 21.2), outline(11.2, 27.4, 24.7, 32.6)],
+    labels: [label("R1", 26.5, 13.6), label("R2", 15.5, 23), label("D1", 18, 34.2)],
+    lines: [
+      { refDes: "R1", mpn: "HOUSE-1", description: "RES 33 OHM 5% 2W AXIAL" },
+      { refDes: "R2", mpn: "HOUSE-2", description: "RES 2.2K OHM 1% 1/4W AXIAL" },
+      { refDes: "D1", mpn: "HOUSE-3", description: "TVS DIODE 128VWM 207VC DO201" },
+    ],
+  };
+
+  it("places each on its own two holes, whatever lead spacing its family usually has", () => {
+    const res = place(board);
+    expect(res.report.missing).toEqual([]);
+    expect(at(res, "R1")).toMatchObject({ x: 17.75, y: 10, pads: 2, copper: "1×2 through-hole, 15.5 mm" });
+    expect(at(res, "R2")).toMatchObject({ x: 15.5, y: 20, pads: 2, copper: "1×2 through-hole, 11 mm" });
+    expect(at(res, "D1")).toMatchObject({ x: 17.93, y: 30, pads: 2 });
+    expect(res.report.mismatches).toEqual([]);
+  });
+
+  it("turns the diode's cathode to the square pad", () => {
+    const res = place(board);
+    // The band is at the body's −x end: at rotation 0 it points at the square pad on the left.
+    expect(at(res, "D1")).toMatchObject({ rotation: 0, turn: "copper" });
+    const flipped = place({ ...board, top: board.top.map((p) => (p.y === 30 ? { ...p, shape: p.shape === "rect" ? ("round" as const) : ("rect" as const) } : p)) });
+    expect(at(flipped, "D1")).toMatchObject({ rotation: 180, turn: "copper" });
+  });
+});
+
+describe("names printed in the BoM's own lettering that the BoM leaves out", () => {
+  it("lists them as parts on the board, whatever letters the convention uses", () => {
+    // Diodes named V and terminals named X with a letter after the number: V2 and X1B are printed, not listed.
+    const res = place({
+      top: [...c0805(10, 10), ...c0805(20, 10), ring(30, 10, 2.8, 1.6), ring(30, 14, 2.8, 1.6), ring(40, 10, 2.8, 1.6), ring(40, 14, 2.8, 1.6)],
+      labels: [label("V1", 10, 12), label("V2", 20, 12), { ...label("X1A", 30, 17), designator: true }, { ...label("X1B", 40, 17), designator: false }],
+      lines: [
+        { refDes: "V1", mpn: "HOUSE-1", description: "DIODE SCHOTTKY 40V 1A 0805" },
+        { refDes: "X1A", mpn: "HOUSE-2", description: "TERM BLOCK 1POS 5.08MM PCB" },
+      ],
+    });
+    expect(res.placements.map((p) => p.refDes).sort()).toEqual(["V1", "X1A"]);
+    expect(res.report.extra.map((e) => e.refDes)).toEqual(["V2", "X1B"]);
+    // A net name in letters the BoM does not use is not a part.
+    const net = place({ top: [...c0805(10, 10), ...c0805(20, 10)], labels: [label("V1", 10, 12), label("PB7", 20, 12)], lines: [{ refDes: "V1", mpn: "HOUSE-1", description: "DIODE SCHOTTKY 40V 1A 0805" }] });
+    expect(net.report.extra).toEqual([]);
+  });
+});
