@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { uploadBoardFiles } from "@/app/(app)/boms/board-actions";
 import { Button } from "@/components/ui/button";
 
-export function BoardUploadForm({ revisionId }: { revisionId: string }) {
+/** `replace`: the old Gerbers and part positions are deleted first. After the upload the footprint check opens. */
+export function BoardUploadForm({ revisionId, replace = false }: { revisionId: string; replace?: boolean }) {
   const router = useRouter();
   const [files, setFiles] = useState<File[]>([]);
   const [pending, start] = useTransition();
@@ -19,6 +20,7 @@ export function BoardUploadForm({ revisionId }: { revisionId: string }) {
         e.preventDefault();
         const fd = new FormData();
         files.forEach((f) => fd.append("files", f));
+        if (replace) fd.append("replace", "1");
         start(async () => {
           let res: Awaited<ReturnType<typeof uploadBoardFiles>>;
           try {

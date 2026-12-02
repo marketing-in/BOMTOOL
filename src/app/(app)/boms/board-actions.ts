@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { MAX_UPLOAD_BYTES, sortBoardFiles } from "@/lib/board/upload";
 import { openArchives } from "@/lib/board/archive";
 import { placeFromBoard, saveGerbers, savePlacementsFromFile } from "@/server/board";
+import { removeBoardFiles } from "@/server/bom-delete";
 import { matchWithReadColumns } from "@/server/auto-match";
 
 /** Accepts any mix of Gerber/drill files and one centroid file, loose or in a zip or RAR. */
@@ -15,11 +16,15 @@ export async function uploadBoardFiles(revisionId: string, form: FormData): Prom
   if (!files.length) return { error: "Choose some files." };
   if (files.reduce((s, f) => s + f.size, 0) > MAX_UPLOAD_BYTES) return { error: "Files exceed 20 MB in total." };
   if (!(await db.bomRevision.findUnique({ where: { id: revisionId }, select: { id: true } }))) return { error: "BoM revision not found." };
+  // "Replace": the old Gerbers and part positions go first, so nothing of the old board is left beside the new one.
+  const replacing = form.get("replace") === "1";
 
   const parts: string[] = [];
   let hasGerbers = false;
   try {
-    const { gerbers, centroid, panel } = sortBoardFiles(await openArchives(await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))));
+    const sorted = sortBoardFiles(await openArchives(await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))));
+    if (replacing && (sorted.gerbers.length || sorted.centroid)) await removeBoardFiles(db, revisionId);
+    const { gerbers, centroid, panel } = sorted;
     hasGerbers = gerbers.length > 0;
     if (gerbers.length) {
       const r = await saveGerbers(db, revisionId, gerbers, { panel });

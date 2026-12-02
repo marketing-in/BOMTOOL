@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BomGrid } from "@/components/bom/bom-grid";
 import { BomMoreMenu } from "@/components/bom/bom-more-menu";
+import { BomFiles } from "@/components/bom/bom-files";
 import { revisionImpact } from "@/server/bom-delete";
 import { BuildQtyForm } from "@/components/bom/build-qty-form";
 import type { GridRow } from "@/components/bom/types";
@@ -34,6 +35,8 @@ export default async function BomSection({ id }: { id: string }) {
   const pack = readPackSummary(rev.pack);
   const editable = can(user.role, "bom.write");
   const impact = editable ? await revisionImpact(db, id) : null;
+  // The board's files, for the Files panel.
+  const boardOnFile = editable ? await db.bomRevision.findUnique({ where: { id }, select: { board: { select: { source: true, layerCount: true, widthMm: true, heightMm: true } }, _count: { select: { placements: true } } } }) : null;
   const partIds = [...new Set(lines.map((l) => l.partId).filter((x): x is string => !!x))];
   const recorded = partIds.length
     ? await db.alternate.findMany({
@@ -201,6 +204,15 @@ export default async function BomSection({ id }: { id: string }) {
         }
       />
 
+      {/* The two files, each with Replace and Delete; a replaced file opens the footprint check. */}
+      {editable ? (
+        <BomFiles
+          revisionId={rev.id}
+          bom={{ name: rev.sourceFileName, sheet: rev.sheetName, lines: lines.length }}
+          board={{ gerbers: boardOnFile?.board?.source === "gerber", layers: boardOnFile?.board?.layerCount ?? 0, size: boardOnFile?.board ? `${boardOnFile.board.widthMm.toFixed(1)} × ${boardOnFile.board.heightMm.toFixed(1)} mm` : null, placements: boardOnFile?._count.placements ?? 0 }}
+          impact={impact ?? null}
+        />
+      ) : null}
       {pack ? <PackStrip pack={pack} compact className="mb-4" /> : null}
 
       <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-5" aria-label="Figures">
