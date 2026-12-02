@@ -60,6 +60,8 @@ describe("validating a BoM", () => {
           { refDes: "U1", footprint: null, copper: "SOIC-14 1.27 mm", padCount: 14, snap: "silk" },
           { refDes: "R1", footprint: null, copper: "0805", padCount: 2, snap: "silk" },
           { refDes: "TP9", footprint: null, copper: "1 pads", padCount: 1, snap: "silk" },
+          // A standoff marked by hand is not a stray part on the board.
+          { refDes: "MP1", footprint: "Standoff M3 × 10 mm hex nylon", copper: null, padCount: null, snap: "manual" },
         ],
         footprint: { hasBoard: true, refs: [{ ref: "U1", status: "mismatch", why: "BoM SOIC-8, board SOIC-14", lineNo: 1, mpn: null, bomPkg: "SOIC-8", footprint: null, x: 0, y: 0, side: "TOP" }] },
       }),

@@ -16,9 +16,10 @@ import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 import { parseDescription } from "@/lib/bom/describe";
 import { bandHexes, resistorBands } from "@/lib/board/resistor-bands";
 import { RESISTOR_BODY } from "./resistor-colours";
+import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 6;
+export const PART_BODIES_VERSION = 7;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -655,7 +656,41 @@ function polyfuse(code: string | null): BodySpec {
 /** Board-mount extruded heatsinks for one TO-220, 34.92 mm wide and 12.7 mm deep, on two solder pins 25.4 mm apart. */
 const pinHeatsink = (height: number) => spec("generic", "heatsink", 34.92, 12.7, height, "#17181a", 2, 25.4);
 
+/** A screw, standoff, nut or washer as its words give it (src/knowledge/mechanical.ts), sized from its thread. */
+function hardwareBody(l: BodyLine): BodySpec | null {
+  const h = hardwareOf(l.text);
+  if (!h) return null;
+  const t = THREADS[h.thread];
+  const hardware = { d: h.d, length: h.length, stud: h.stud, form: h.form };
+  // Length and width are the outline seen from above; height is how far it stands off the board's face.
+  if (h.kind === "screw") {
+    const [dk, k] = h.form === "socket" ? t.socket : t.pan;
+    return { ...spec("generic", "screw", dk, dk, k, h.color, 0, 0), hardware };
+  }
+  if (h.kind === "nut") return { ...spec("generic", "nut", t.nut[0] / Math.cos(Math.PI / 6), t.nut[0], t.nut[1], h.color, 0, 0), hardware };
+  if (h.kind === "washer") return { ...spec("generic", "washer", t.washer[0], t.washer[0], t.washer[1], h.color, 0, 0), hardware };
+  const across = h.form === "round" ? t.roundSpacer : t.hexStandoff;
+  return { ...spec("generic", "standoff", h.form === "round" ? across : across / Math.cos(Math.PI / 6), across, h.length, h.color, 0, 0), hardware };
+}
+
 export const PART_BODIES: BodyRecogniser[] = [
+  // ---- Mechanical parts (Phase 67): first, so a standoff's or a screw's sizes are not read as a chip's ----
+  {
+    id: "power-module",
+    mpn: /^F[SFP]\d{2,4}R\d{2}[A-Z]/,
+    body: (l) => {
+      const o = moduleOutlineOf(l.mpn);
+      return o ? { ...spec("module", "power-module", o.length, o.width, o.pins, o.color, 0, 0), outline: o } : null;
+    },
+    source: "Power module outlines read off the maker's datasheet (src/knowledge/mechanical.ts POWER_MODULES)",
+  },
+  {
+    id: "hardware",
+    description: /STAND-?\s?OFF|SPACER|PILLAR|STDOFF|WASHER|\bNUTS?\b|SCREW|\bBOLT\b|\bSCR\b/,
+    pkg: /STAND-?\s?OFF|SPACER|PILLAR|WASHER|\bNUTS?\b|SCREW|\bBOLT\b/,
+    body: hardwareBody,
+    source: THREAD_SOURCE,
+  },
   // ---- Heatsinks (before the TO-220 they are made for) ----
   {
     id: "heatsink-aavid-5131",

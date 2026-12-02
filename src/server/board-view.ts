@@ -1,8 +1,9 @@
 import "server-only";
+import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
-import { bodyFor, bodyForLine, bodyFromCopper, fitToCopper, pinsToCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
+import { MECHANICAL_SHAPES, bodyFor, bodyForLine, bodyFromCopper, fitToCopper, pinsToCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
 import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
 import { bodyOnLand, landWords } from "@/lib/board/place-from-silk";
 import { resolveMount } from "@/lib/board/mount";
@@ -27,6 +28,7 @@ import type { ViewerData, ViewerPart, ViewerRouteStep } from "@/components/viewe
 import { slimArtwork } from "@/server/board-art";
 import { alignedOnce } from "@/server/workflow";
 import { kicadLook } from "@/lib/board/kicad-look";
+import { NOT_MANUAL } from "@/lib/board/manual-snap";
 
 type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
 
@@ -37,6 +39,9 @@ const OFF_BOARD = new Set(["enclosure", "fastener", "hookup-wire", "ribbon-cable
 export async function getViewerData(revisionId: string, currency: Currency): Promise<ViewerData | null> {
   return (await viewerDataWithAnalysis(revisionId, currency))?.data ?? null;
 }
+
+/** The same, once per request: two sections of one page (the footprint check and the hand marks) share it. */
+export const viewerDataFor = cache(getViewerData);
 
 /**
  * The viewer data plus the BoM analysis and per-line part risk it was built from (the deep-analysis report reads all
@@ -54,7 +59,8 @@ export async function viewerDataWithAnalysis(
   await alignedOnce(revisionId);
   // Boards with Gerbers and no file that places their parts (Phase 45): read them off the silkscreen and the pads,
   // once — the board remembers it was read, so one with nothing to read is not read again on every view.
-  if (!(await db.placement.count({ where: { revisionId } }))) await placeFromBoard(db, revisionId, { once: true });
+  // Parts marked by hand (screws, standoffs, a module) do not count: the board's own parts are still to be read.
+  if (!(await db.placement.count({ where: { revisionId, ...NOT_MANUAL } }))) await placeFromBoard(db, revisionId, { once: true });
   const [board, placements, packages, alternates, lines] = await Promise.all([
     // The drawings separately (src/server/board-art.ts): a large board's run to tens of megabytes.
     db.boardModel.findUnique({ where: { revisionId }, omit: { artwork: true } }),
@@ -163,7 +169,8 @@ export async function viewerDataWithAnalysis(
     const body = bodyOf(ref, pkg, line, footprint, copper);
     // The catalogue marks every part SMD until someone says otherwise: the line's own words, the drilled pads and
     // the body decide before it does (src/lib/board/mount.ts).
-    const mount = resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null });
+    // A screw, standoff or the module the board sits on is fitted by hand at assembly, not placed on a line.
+    const mount = body.shape && MECHANICAL_SHAPES.has(body.shape) ? "CHASSIS" : resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null });
     routeInfo.set(ref, { mount, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
     return {
       refDes: ref,
@@ -173,7 +180,8 @@ export async function viewerDataWithAnalysis(
       side,
       body,
       // The real model of its package, when KiCad's library has one that fits (drawn in place of the body).
-      model3d: kicadLook({ footprint, pkg: pkg?.name ?? line?.rawPackage ?? null, copper: copper?.label ?? null, body, category: p?.category.slug ?? null, refDes: ref }),
+      // A screw, standoff or power module is drawn from its own sizes (src/knowledge/mechanical.ts), never a land's model.
+      model3d: body.shape && MECHANICAL_SHAPES.has(body.shape) ? null : kicadLook({ footprint, pkg: pkg?.name ?? line?.rawPackage ?? null, copper: copper?.label ?? null, body, category: p?.category.slug ?? null, refDes: ref }),
       lineId: line?.id ?? null,
       lineNo: line?.lineNo ?? null,
       partId: p?.id ?? null,
@@ -183,7 +191,8 @@ export async function viewerDataWithAnalysis(
       // What is printed on the part is the customer's part number when their line gives one: a catalogue match may be ours.
       marking: /resistor/.test(p?.category.slug ?? "") ? resistorCode(line?.rawValue ?? p?.description) : (line?.rawMpn?.split(/\s*\/\s*/)[0] || p?.mpn || null),
       manufacturer: p?.manufacturer.name ?? line?.rawManufacturer ?? null,
-      description: p?.description ?? line?.rawDescription ?? null,
+      // A part marked by hand with no BoM line is what its mark says ("Standoff M3 × 15 mm hex nylon").
+      description: p?.description ?? line?.rawDescription ?? (body.hardware ? footprint : null),
       lifecycle: p?.lifecycle ?? null,
       rohs: p?.rohs ?? null,
       reach: p?.reach ?? null,

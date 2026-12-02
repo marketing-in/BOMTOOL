@@ -8,7 +8,7 @@
  */
 
 /** The parts of the process the data can judge, each a section of one step's page ("box" and "line" are not steps). */
-export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line";
+export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "mechanical" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line";
 export type StepKey = "bom" | "gerbers" | "footprint" | "parts" | "lines" | "board" | "estimate";
 export type ViewKey = "analysis" | "supply" | "viewer" | "validation";
 
@@ -28,6 +28,8 @@ export const WORKFLOW: Step[] = [
     sections: [
       { key: "match", label: "Footprint", path: "/match", anchor: "compare" },
       { key: "mismatch", label: "Mismatches", path: "/mismatch", anchor: "mismatches" },
+      // Screws, standoffs and parts the files do not place, marked on the board by hand (Phase 67).
+      { key: "mechanical", label: "Mechanical parts", path: "/mechanical", anchor: "mechanical" },
     ],
   },
   {
@@ -136,6 +138,8 @@ export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
         : { state: "todo", note: "No Gerbers yet — the board is drawn from the project spec" },
     match: !f.match ? null : !f.match.hasBoard ? { state: "todo", note: f.match.note } : { state: f.match.level === "green" ? "done" : "attention", note: f.match.note },
     mismatch: !f.mismatch ? null : { state: f.mismatch.total ? "attention" : "done", note: f.mismatch.note },
+    // Optional: most boards have nothing to mark by hand, so there is nothing to judge it by.
+    mechanical: null,
     lines: null,
     // The estimate is a price, not a review: there is nothing to judge it done by.
     feasibility: null,

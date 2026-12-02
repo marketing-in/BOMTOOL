@@ -214,16 +214,18 @@ const segBtn=on=>'inline-flex h-9 items-center justify-center rounded-[5px] px-3
  * result outlines on the board, onIntro('start'|'end'), onFail() when WebGL cannot start or its context is lost, and
  * clearTools frames the board beside the tool column on narrow stages (phones) instead of under it.
  */
-export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false}){
+export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false,picking=false,onPick,hints=null}){
  const host=useRef(),wrap=useRef(),tip=useRef(),tools=useRef(),sceneRef=useRef(),cb=useRef({});cb.current={onSelect,onHover,onIntro,onFail};
  const partsRef=useRef(parts);partsRef.current=parts;
+ // Marking by hand (the app's mechanical parts): while `picking`, a click on the board says where, not which part.
+ const pickRef=useRef({picking,onPick});pickRef.current={picking,onPick};const hintKey=useMemo(()=>(hints||[]).map(h=>[h.x,h.y,h.d].join(',')).join(';'),[hints]);const hintsRef=useRef(hints);hintsRef.current=hints;
  // The fly-in and result marks: read by the scene each frame, so a new intro object does not rebuild it. The clock
  // outlives a rebuild (a resize, the 3D/2D drawing switch): once flown in, the parts stay.
  const introRef=useRef(intro);introRef.current=intro;const marksRef=useRef(marks);marksRef.current=marks;
  const flyOn=!!intro,markKey=useMemo(()=>marks?JSON.stringify(marks):'',[marks]);
  const clock=useRef({key:null,t0:null,done:false});
  // The 3D scene is rebuilt only when geometry changes; selection, tint and focus restyle the meshes in place.
- const geomKey=useMemo(()=>board.id+'|'+parts.map(p=>[p.ref,p.x,p.y,p.rot,p.w,p.d,p.h,p.side,p.type,p.package,p.mpn,p.value,p.leads,p.dnp?1:0,(p.pads||[]).length,p.model,p.pins,p.pitch,p.color,p.device?1:0,p.channel?1:0,p.mesh3d?p.mesh3d.key+p.mesh3d.sx+p.mesh3d.sz:''].join(',')).join(';'),[board.id,parts]);
+ const geomKey=useMemo(()=>board.id+'|'+parts.map(p=>[p.ref,p.x,p.y,p.rot,p.w,p.d,p.h,p.side,p.type,p.package,p.mpn,p.value,p.leads,p.dnp?1:0,(p.pads||[]).length,p.model,p.pins,p.pitch,p.color,p.device?1:0,p.channel?1:0,p.mesh3d?p.mesh3d.key+p.mesh3d.sx+p.mesh3d.sz:'',p.hardware?[p.hardware.d,p.hardware.length,p.hardware.stud,p.hardware.form].join('/'):''].join(',')).join(';'),[board.id,parts]);
  const [ownFull,setOwnFull]=useState(false);const full=fullProp??ownFull;
  useEffect(()=>{const fn=()=>setOwnFull(document.fullscreenElement===wrap.current);document.addEventListener('fullscreenchange',fn);return()=>document.removeEventListener('fullscreenchange',fn)},[]);
  const toggleFull=()=>{if(onToggleFull)return onToggleFull();if(document.fullscreenElement)document.exitFullscreen?.();else wrap.current?.requestFullscreen?.().catch(()=>{})};
@@ -266,6 +268,8 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
   // the per-part pieces a flight needs.
   const ck=clock.current,ckKey=board.id+'|'+geomKey;if(ck.key!==ckKey){ck.key=ckKey;ck.t0=null;ck.done=!introRef.current}
   const built={};const clickable=buildBoard(group,board,partsRef.current,scale,invalidate,check?{marks:marksRef.current,fly:flyOn&&!ck.done&&!reduce,out:built}:undefined);
+  // Mounting holes to mark on: a ring round each, both faces, shown while marking.
+  const hintMeshes=[];for(const h of hintsRef.current||[]){const r=Math.max(.02,h.d*scale/2);for(const sg of [1,-1]){const ring=new THREE.Mesh(new THREE.RingGeometry(r*1.25,r*1.75,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xf0b429,transparent:true,opacity:.95,depthWrite:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-3}));ring.position.set(h.x*scale,sg*(THICK/2+.02),h.y*scale);ring.renderOrder=5;ring.visible=!!pickRef.current.picking;ring.userData.hint=true;group.add(ring);hintMeshes.push(ring)}}
   // A fly-in watches the whole board: it starts from the overview, not from where the last visit left the camera
   // (once it has played, a rebuild keeps the camera where the user put it).
   const memory=flyOn&&ck.t0===null&&!ck.done?null:viewMemory.get(board.id);if(memory){camera.position.copy(memory.pos)}
@@ -288,11 +292,15 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
   const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let start=null,dragging=false,raf=0,lastEvent=null,desired=null;
   const cast=e=>{const b=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(clickable,false).find(h=>h.object.visible);return hit?hit.object:null};
   const setHover3=m=>{const prev=hovered;hovered=m;if(prev)restyle(prev);if(m)restyle(m);invalidate()};
-  const clearHover=()=>{if(hovered){setHover3(null);setHovered(null)}renderer.domElement.style.cursor='grab'};
-  const move=e=>{if(dragging)return;lastEvent=e;if(raf)return;raf=requestAnimationFrame(()=>{raf=0;const m=cast(lastEvent);if(m!==hovered){setHover3(m);renderer.domElement.style.cursor=m?'pointer':'grab';setHovered(m?m.userData.part:null)}if(m)moveTip(lastEvent.clientX,lastEvent.clientY)})};
+  const idle=()=>pickRef.current.picking?'crosshair':'grab';const clearHover=()=>{if(hovered){setHover3(null);setHovered(null)}renderer.domElement.style.cursor=idle()};
+  const move=e=>{if(dragging)return;lastEvent=e;if(raf)return;raf=requestAnimationFrame(()=>{raf=0;const m=cast(lastEvent);if(m!==hovered){setHover3(m);renderer.domElement.style.cursor=pickRef.current.picking?'crosshair':m?'pointer':'grab';setHovered(m?m.userData.part:null)}if(m)moveTip(lastEvent.clientX,lastEvent.clientY)})};
   let travelled=0;const track=e=>{if(dragging&&start)travelled=Math.max(travelled,Math.hypot(e.clientX-start[0],e.clientY-start[1]))};
   const down=e=>{start=[e.clientX,e.clientY];dragging=true;travelled=0};
-  const up=e=>{dragging=false;if(!start||travelled>5||Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const m=cast(e);clearHover();cb.current.onSelect?.(m?m.userData.part:null)};
+  const faces=group.children.filter(c=>c.userData.isCore||String(c.userData.layer||'').startsWith('surface'));
+  const pickAt=e=>{const b=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(faces,false)[0];if(!hit)return null;const q=group.worldToLocal(hit.point.clone());return {x:q.x/scale,y:q.z/scale,face:q.y>=0?'top':'bottom'}};
+  const up=e=>{dragging=false;if(!start||travelled>5||Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;
+   if(pickRef.current.picking){const at=pickAt(e);if(at)pickRef.current.onPick?.(at);return}
+   const m=cast(e);clearHover();cb.current.onSelect?.(m?m.userData.part:null)};
   const dom=renderer.domElement;dom.style.cursor='grab';dom.addEventListener('pointermove',track);dom.addEventListener('pointerdown',down);dom.addEventListener('pointerup',up);dom.addEventListener('pointermove',move);dom.addEventListener('pointerleave',clearHover);dom.addEventListener('pointercancel',clearHover);
   // A lost GPU context: a host with its own drawing takes over (onFail); a restored one is drawn again.
   const lost=()=>cb.current.onFail?.(),restored=()=>invalidate();dom.addEventListener('webglcontextlost',lost);dom.addEventListener('webglcontextrestored',restored);
@@ -339,7 +347,7 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    ex.gerber=true;applyExplode();return present()};
   setLayerList(present());
   const goTo=pos=>{controls.target.set(0,0,0);if(reduce){camera.position.copy(far(pos));invalidate()}else desired=far(pos)};
-  sceneRef.current={fresh:true,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
+  sceneRef.current={fresh:true,hintMeshes,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
   // The footprint check (intro / marks): once the board is well in view every part drops in from just above the top of
   // the picture and lands on its pads, then shows its result — a match glows green on the board for a moment, a
   // mismatch blinks red (steady with reduced motion). Bodies are never faded: before their turn they are not there yet.
@@ -402,7 +410,8 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    // draws): a texture holds on to every renderer that drew it until it is disposed.
    scene.traverse(o=>{o.geometry?.dispose();if(o.material){for(const m of [].concat(o.material)){m.map?.dispose();m.dispose()}}});
    renderer.dispose();try{renderer.forceContextLoss()}catch{}dom.remove();sceneRef.current=null};
- },[mode,board,geomKey,scale,markKey,flyOn,clearTools]);
+ },[mode,board,geomKey,scale,markKey,flyOn,clearTools,hintKey]);
+ useEffect(()=>{const sc=sceneRef.current;if(!sc?.hintMeshes)return;for(const m of sc.hintMeshes)m.visible=!!picking;sc.invalidate();const el=host.current?.querySelector('canvas');if(el)el.style.cursor=picking?'crosshair':'grab'},[picking,mode,geomKey,hintKey]);
  // New part data with unchanged geometry: update the meshes in place, then restyle.
  useEffect(()=>{const sc=sceneRef.current;if(!sc?.clickable)return;const byRef=new Map(parts.map(p=>[p.ref,p]));for(const m of sc.clickable){const p=byRef.get(m.userData.part?.ref);if(p)m.userData.part=p}},[parts]);
  const styleKey=[selected,(related||[]).join(','),JSON.stringify(tint||{}),(focus||[]).join(',')].join('|');
@@ -440,14 +449,14 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
  const show2D=mode==='2D'||failed;
  const clipId='cf-clip-'+String(board.id||'b').replace(/[^\w-]/g,'');
  return <div ref={wrap} className={'relative h-full w-full overflow-hidden '+(ownFull?'bg-background':'')}>
-  {show2D&&svg?<svg className="block h-full w-full px-14 pt-14 pb-6 max-sm:px-3" viewBox={svg.viewBox} role="img" aria-label={`2D layout of ${board.name}`} onPointerLeave={()=>setHovered(null)} onClick={e=>{if(e.target===e.currentTarget)cb.current.onSelect?.(null)}}>
+  {show2D&&svg?<svg className="block h-full w-full px-14 pt-14 pb-6 max-sm:px-3" viewBox={svg.viewBox} role="img" aria-label={`2D layout of ${board.name}`} style={picking?{cursor:'crosshair'}:undefined} onPointerLeave={()=>setHovered(null)} onClickCapture={e=>{if(!picking)return;e.stopPropagation();e.preventDefault();const svgEl=e.currentTarget,m=svgEl.getScreenCTM();if(!m)return;const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());pickRef.current.onPick?.({x:pt.x,y:pt.y,face:null})}} onClick={e=>{if(e.target===e.currentTarget)cb.current.onSelect?.(null)}}>
    {svg.surfaceUrl?<><defs><clipPath id={clipId}><path d={svg.outline} clipRule="evenodd"/></clipPath></defs><image href={svg.surfaceUrl} x={-board.width/2} y={-board.height/2} width={board.width} height={board.height} preserveAspectRatio="none" clipPath={`url(#${clipId})`}/><path d={svg.outline} fill="none" stroke={look.edge} strokeWidth={svg.sw*2} fillRule="evenodd"/></>:<path d={svg.outline} fill={look.mask} stroke={look.edge} strokeWidth={svg.sw*2} fillRule="evenodd"/>}
    {svg.traces.bottom&&<path d={svg.traces.bottom} fill="none" stroke={look.traceBottom} strokeWidth={svg.sw*2.5} strokeOpacity=".5"/>}
    {svg.traces.top&&<path d={svg.traces.top} fill="none" stroke={look.trace} strokeWidth={svg.sw*2.5}/>}
    {svg.vias.map(([x,y],i)=><circle key={i} cx={x} cy={y} r=".42" fill={look.pad} stroke="#07090a" strokeWidth=".18"/>)}
    {svg.pads.bottom&&<path d={svg.pads.bottom} fill={look.pad} fillOpacity=".45"/>}
    {svg.pads.top&&<path d={svg.pads.top} fill={look.pad}/>}
-   {parts.map(p=>{const bottomSide=p.side==='bottom';const active=st.selected===p.ref,line=st.related.has(p.ref),inFocus=st.focus?.has(p.ref),dim=!!st.focus&&!inFocus&&!active;const fill=st.tint[p.ref]||hex(TYPE_COLORS[p.type]||TYPE_COLORS.other);const showLabel=parts.length<=70||Math.max(p.w,p.d)>=svg.fs*1.6;
+   {parts.map(p=>{const bottomSide=p.side==='bottom';const active=st.selected===p.ref,line=st.related.has(p.ref),inFocus=st.focus?.has(p.ref),dim=!!st.focus&&!inFocus&&!active;const fill=st.tint[p.ref]||((p.hardware||p.outline)&&p.color?p.color:hex(TYPE_COLORS[p.type]||TYPE_COLORS.other));const showLabel=parts.length<=70||Math.max(p.w,p.d)>=svg.fs*1.6;
     const stroke=active||inFocus?'#f7c61b':line?'#9a6fd0':'#c7c8b2',width=active?svg.sw*5:inFocus||line?svg.sw*3.5:svg.sw*1.5;
     return <g key={p.ref} className="cursor-pointer outline-none [&:focus-visible>g]:brightness-150 [&:hover>g]:brightness-125" style={bottomSide?{opacity:.55}:undefined} transform={`translate(${p.x} ${p.y})`} tabIndex={0} role="button" aria-label={`${p.ref} ${displayName(p)}`} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();cb.current.onSelect?.(p)}}} onClick={()=>{setHovered(null);cb.current.onSelect?.(p)}} onPointerEnter={e=>{setHovered(p);moveTip(e.clientX,e.clientY)}} onPointerMove={e=>moveTip(e.clientX,e.clientY)} onPointerLeave={()=>setHovered(null)}>
      <g transform={`rotate(${-p.rot})`} style={dim?{filter:'brightness(.5)'}:undefined}>{p.dnp?<rect x={-p.w/2} y={-p.d/2} width={p.w} height={p.d} fill="transparent" stroke={active?'#f7c61b':look.silk} strokeWidth={active?svg.sw*4:svg.sw*2} strokeDasharray={`${svg.sw*5} ${svg.sw*4}`}/>:p.shape==='cyl'?<circle r={p.w/2} fill={fill} stroke={stroke} strokeWidth={width}/>:<rect x={-p.w/2} y={-p.d/2} width={p.w} height={p.d} rx={Math.min(p.w,p.d)*.08} fill={fill} fillOpacity={board.surface?.6:1} stroke={stroke} strokeWidth={width} strokeDasharray={bottomSide?`${svg.sw*4} ${svg.sw*3}`:undefined}/>}
@@ -457,6 +466,7 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
      {showLabel&&<text y={(p.rot%180===0?p.d/2:p.rot%180===90?p.w/2:Math.hypot(p.w,p.d)/2)+svg.fs*.95} textAnchor="middle" fontSize={svg.fs} fill={look.silk} style={{fontFamily:'inherit'}}>{p.ref}</text>}
     </g>})}
    {svg.pads.tht&&<path d={svg.pads.tht} fill={look.pad} stroke="#1c1f1e" strokeWidth={svg.sw*2} pointerEvents="none"/>}
+   {picking&&(hints||[]).map((h,i)=><circle key={'h'+i} cx={h.x} cy={h.y} r={h.d*.8} fill="none" stroke="#f0b429" strokeWidth={svg.sw*4} pointerEvents="none"/>)}
   </svg>:<div ref={host} className="h-full w-full touch-none" aria-label="3D board. Drag to turn, click a part to select it."/>}
   <div ref={tip} className={'pointer-events-none absolute top-0 left-0 z-10 transition-opacity duration-100 motion-reduce:transition-none [@media(hover:none)]:hidden '+(hover?'opacity-100':'opacity-0')} role="status" aria-live="polite">
    {hover?(renderTip?renderTip(hover):<div className="rounded-lg border bg-card px-2.5 py-1.5 text-xs"><b>{hover.ref}</b> · {displayName(hover)}</div>):null}
@@ -480,7 +490,7 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    </div>
   </div>}
   <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-end justify-between gap-2">
-   <p className="hidden min-w-0 truncate pb-2 text-xs text-muted-foreground sm:block">{show2D?'Click a part':'Drag to turn · click a part'}</p>
+   <p className="hidden min-w-0 truncate pb-2 text-xs text-muted-foreground sm:block">{picking?(show2D?'Click where it goes':'Drag to turn · click where it goes'):show2D?'Click a part':'Drag to turn · click a part'}</p>
    {!show2D&&<div role="radiogroup" aria-label="Camera" className="pointer-events-auto ml-auto inline-flex shrink-0 rounded-md border bg-card/95 p-0.5 backdrop-blur">
     {['overview','top','side'].map(v=><button key={v} type="button" role="radio" aria-checked={view===v&&!flipped} className={segBtn(view===v&&!flipped&&!exploded)} onClick={()=>{setExploded(false);setFlipped(false);goTo(v)}}>{VIEW_LABEL[v]}</button>)}
    </div>}

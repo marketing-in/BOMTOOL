@@ -123,6 +123,16 @@ A new **shape** is five places, or the 3D view falls back to a grey box: `BodySh
 `src/components/viewer/part-shapes.tsx`. `tests/unit/part-bodies.test.ts` ("draws every named shape") fails until
 all five agree.
 
+### Mechanical parts (Phase 67)
+
+| What the BoM has | What happens | Where |
+| --- | --- | --- |
+| Screws, standoffs, nuts, washers ("HEX STANDOFF M3 NYLON 15MM") | Sized from the thread (ISO tables); never a land, never counted on the line | `src/knowledge/mechanical.ts` `hardwareOf`, `THREADS` |
+| A power module the board sits on (IGBT sixpack) | Drawn from the maker's outline when its family is listed; add a family only from a datasheet drawing | `POWER_MODULES` in the same file |
+| A line with no designators ("SPACERS", qty 8) or a part the silkscreen does not name | Not placed by the reader: the user marks it on step 3, "Mechanical parts" (`snap: "manual"`) | `src/server/mechanical.ts` |
+
+A footprint check that says such a line is "not on the board" is not a reader fault: mark it.
+
 ## 5. Check every trap a verification BoM hides
 
 Go through the lines yourself as an EMS engineer; for each, does the report catch it?

@@ -7,6 +7,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { placeFromLayers, type PlaceReport } from "@/lib/board/place-from-silk";
 import { boardRefs } from "@/lib/refdes";
+import { FROM_FILES } from "@/lib/board/manual-snap";
 import { PART_BODIES_VERSION } from "@/knowledge/part-bodies";
 
 type Db = PrismaClient;
@@ -72,7 +73,7 @@ export async function markSilkFailure(db: Db, revisionId: string, error: string)
 }
 
 /** Placements a file gave (a pick-and-place file, a placement sheet, the Gerbers' own component data): not ours to replace. */
-const fromFiles: Prisma.PlacementWhereInput = { OR: [{ snap: null }, { snap: { not: "silk" } }] };
+const fromFiles: Prisma.PlacementWhereInput = FROM_FILES;
 
 /**
  * Places the revision's parts from its silkscreen and pads. Does nothing (null) without a Gerber board or BoM lines,

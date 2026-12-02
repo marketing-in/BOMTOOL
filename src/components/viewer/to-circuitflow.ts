@@ -1,7 +1,7 @@
 import { makePart } from "@/vendor/circuitflow/entry";
 import type { StudioBoard, StudioLook, StudioPart } from "@/vendor/circuitflow/studio/entry";
 import { padsFor } from "@/lib/board/artwork";
-import { SHAPE_MODEL, type BodySpec } from "@/lib/board/bodies";
+import { MECHANICAL_SHAPES, SHAPE_MODEL, type BodySpec } from "@/lib/board/bodies";
 import { drilledLands, isThroughHole as isTht, onPinGrid } from "@/lib/board/lands";
 import { maskColor, mix } from "./textures";
 import type { ViewerData, ViewerPart } from "./types";
@@ -26,6 +26,8 @@ export function studioModel(b: BodySpec): string | null {
  * and its pads keep their y (see toCircuitflowBoard).
  */
 function padsOf(p: ViewerPart) {
+  // A screw, standoff or module brings no land: the hole or the pins it goes on are the board's own.
+  if (p.body.shape && MECHANICAL_SHAPES.has(p.body.shape)) return [];
   const tht = isTht(p.body);
   const flip = p.side === "BOTTOM" ? 1 : -1;
   const lands = drilledLands(p.body);
@@ -90,7 +92,8 @@ export function toCircuitflowBoard(data: ViewerData, { dnp = false }: { dnp?: bo
     .filter((p) => dnp || !p.dnp)
     .map((p) => {
       const bottom = p.side === "BOTTOM";
-      const round = p.body.shape === "electrolytic" || p.body.shape === "smdcan" || (p.body.kind === "can" && !p.body.shape);
+      // A screw head, a standoff, a nut or a washer is round seen from above (a hex drawn as its circle in 2D).
+      const round = p.body.shape === "electrolytic" || p.body.shape === "smdcan" || (p.body.kind === "can" && !p.body.shape) || (!!p.body.hardware && p.body.shape !== undefined);
       const part = makePart({
         ref: p.refDes,
         x: p.x,
@@ -109,7 +112,7 @@ export function toCircuitflowBoard(data: ViewerData, { dnp = false }: { dnp?: bo
       // The studio second-guesses capacitors from their value (a 10 µF chip becomes a can): a body we know wins.
       const model = studioModel(p.body) ?? (p.body.kind === "chip" && "body" in part ? "passive" : null);
       const named = model
-        ? { model, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, ...(p.body.band ? { band: p.body.band } : {}), ...(p.body.bands ? { bands: p.body.bands } : {}), shape: round ? "cyl" : "box", ...(p.body.height > 0 ? { h: p.body.height } : {}), ...(model === "heatsink" ? sinks.get(p.refDes) : {}) }
+        ? { model, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, ...(p.body.band ? { band: p.body.band } : {}), ...(p.body.bands ? { bands: p.body.bands } : {}), ...(p.body.hardware ? { hardware: p.body.hardware } : {}), ...(p.body.outline ? { outline: p.body.outline } : {}), shape: round ? "cyl" : "box", ...(p.body.height > 0 ? { h: p.body.height } : {}), ...(model === "heatsink" ? sinks.get(p.refDes) : {}) }
         : round
           ? { shape: "cyl" }
           : {};

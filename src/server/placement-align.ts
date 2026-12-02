@@ -11,6 +11,7 @@ import { bodyFor, packageFromFootprint } from "@/lib/board/bodies";
 import { kicadBody } from "@/lib/board/kicad-body";
 import { bodyFromFootprint, kindForLine, mountFromFootprint } from "@/lib/board/find-parts";
 import { expandRefDes } from "@/lib/refdes";
+import { FROM_FILES } from "@/lib/board/manual-snap";
 
 type Db = PrismaClient;
 type Layer = { type: string; side: string; svg: string };
@@ -51,7 +52,7 @@ const kindOf = (ref: string, footprint: string) => {
 export async function alignPlacements(db: Db, revisionId: string): Promise<Alignment | null> {
   // Nothing a file placed (no placements, or only parts placed on their pads from the silkscreen): the drawings,
   // megabytes of them, are not fetched at all.
-  if (!(await db.placement.count({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }))) return null;
+  if (!(await db.placement.count({ where: { revisionId, ...FROM_FILES } }))) return null;
   // One plain read, the layers picked here: picking them in SQL makes the database unpack the whole artwork per
   // expression, and a small one (Neon) runs out of memory on a large board.
   const row = await db.boardModel.findUnique({ where: { revisionId }, select: { source: true, artwork: true, alignment: true, updatedAt: true } });
@@ -60,7 +61,7 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
   if (!board || board.source !== "gerber" || !board.layers.length) return null;
   const [placements, lines, packages] = await Promise.all([
     // Parts placed from the silkscreen and the pads (Phase 45) already sit on their footprint's centre: not touched.
-    db.placement.findMany({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }),
+    db.placement.findMany({ where: { revisionId, ...FROM_FILES } }),
     db.bomLine.findMany({
       where: { revisionId },
       select: { id: true, refDes: true, rawPackage: true, dnp: true, part: { select: { mpn: true, category: { select: { slug: true } }, package: true } } },
@@ -148,6 +149,6 @@ export async function ensureAligned(db: Db, revisionId: string): Promise<void> {
   if (!board || board.source !== "gerber") return;
   const kept = record(board.alignment);
   if (kept.version === ALIGNER) return;
-  if (!(await db.placement.count({ where: { revisionId, OR: [{ snap: null }, { snap: { not: "silk" } }] } }))) return;
+  if (!(await db.placement.count({ where: { revisionId, ...FROM_FILES } }))) return;
   if (!(await alignPlacements(db, revisionId))) await db.boardModel.update({ where: { revisionId }, data: { alignment: { ...kept, version: ALIGNER } as unknown as Prisma.InputJsonValue, updatedAt: board.updatedAt } });
 }

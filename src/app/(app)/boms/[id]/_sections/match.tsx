@@ -5,7 +5,7 @@ import { boardFrameFor, footprintMatchFor } from "@/server/workflow";
 import { boardThumbFor } from "@/server/board-thumb";
 import type { PartBody } from "@/lib/board/placement-film";
 import { FootprintMatchView } from "@/components/bom/footprint-match";
-import { getViewerData } from "@/server/board-view";
+import { viewerDataFor } from "@/server/board-view";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { forStudio } from "@/lib/board/studio-data";
 
@@ -20,7 +20,7 @@ export default async function CompareSection({ id }: { id: string }) {
   // give a board to compare with) and cut down to what the 3D board draws.
   const studio = rev._count.placements
     ? getDisplayCurrency()
-        .then((c) => getViewerData(id, c))
+        .then((c) => viewerDataFor(id, c))
         .then((d) => (d ? forStudio(d) : null))
         .catch(() => null)
     : null;

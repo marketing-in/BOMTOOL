@@ -21,6 +21,10 @@ export type StudioPart = CircuitflowPart & {
   color?: string;
   device?: boolean;
   channel?: boolean;
+  /** A screw, standoff, nut or washer's thread and length (mm), from the app's src/knowledge/mechanical.ts. */
+  hardware?: { d: number; length: number; stud: number; form: string };
+  /** A power module's outline (mm), from the same file. */
+  outline?: unknown;
   /** The KiCad footprint whose 3D model the part asks for (the app's choice), and whether it is the part's own. */
   kicad?: { key: string; exact: boolean; body: [number, number]; alts?: { key: string; body: [number, number] }[] };
   /**
@@ -132,6 +136,12 @@ export type BoardStudioProps = {
   onFail?: () => void;
   /** On narrow stages (under 640 px) frame the board in the width the tool column leaves free, not under it (absent: centred on the whole stage). */
   clearTools?: boolean;
+  /** Marking by hand: a click on the board reports where (mm, centred, y down) and which face, not which part. */
+  picking?: boolean;
+  /** `face` is the face clicked in 3D; null in 2D (the drawing is seen from above). */
+  onPick?: (at: { x: number; y: number; face: "top" | "bottom" | null }) => void;
+  /** Mounting holes ringed while marking (mm, centred, y down; d = hole diameter). */
+  hints?: { x: number; y: number; d: number }[] | null;
 };
 
 export const BoardStudio = BoardImpl as (props: BoardStudioProps) => ReactElement;

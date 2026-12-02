@@ -1,4 +1,4 @@
-import type { BodySpec } from "./bodies";
+import { MECHANICAL_SHAPES, type BodySpec } from "./bodies";
 
 /**
  * Board artwork for a board without Gerbers: per-pin pads from each body, escape traces to vias, 45° routes
@@ -47,6 +47,8 @@ export function padsFor(b: BodySpec): (Pad & { out: [number, number] })[] {
   const L = Math.max(0.4, b.length);
   const W = Math.max(0.3, b.width);
   const out: (Pad & { out: [number, number] })[] = [];
+  // A screw, standoff or module has no land of its own: it goes through a hole or onto pins the board already has.
+  if (b.shape && MECHANICAL_SHAPES.has(b.shape)) return out;
   const two = () => [-1, 1].forEach((s) => out.push({ x: s * (L / 2 - L * 0.12), y: 0, w: Math.max(0.35, L * 0.36), h: W * 1.12, rot: 0, out: [s, 0] }));
   // A SOT-223 is not a gull-wing pair of rows: three leads on one long side at 2.3 mm, the wide tab on the other
   // (at the body's -y, as the placement reader turns tab parts).

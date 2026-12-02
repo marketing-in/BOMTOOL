@@ -278,7 +278,8 @@ export function validate(input: ValidationInput): Validation {
         else if (p.snap === "off-copper") flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "placed where the board has no copper pad" });
       }
     for (const p of input.placements)
-      if (!lineOf.has(p.refDes.toUpperCase()))
+      // A part marked by hand ("MP3", a standoff) was put there by a person for a line or as hardware: not a stray part.
+      if (p.snap !== "manual" && !lineOf.has(p.refDes.toUpperCase()))
         flags.push({ key: `placement:${p.refDes}`, check: "placement", level: "amber", subject: p.refDes, lineNo: null, refs: [p.refDes], text: "on the board, not in the BoM: a part missing from the BoM, or a footprint left empty on purpose" });
 
     for (const l of fitted) {

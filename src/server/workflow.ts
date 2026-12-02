@@ -11,6 +11,8 @@ import { SILK_READER, placeFromSilkscreen, silkRunOf } from "@/server/placement-
 import { getCache } from "@/server/sourcing/cache";
 import { boardHead, fullArtwork, slimArtwork } from "@/server/board-art";
 import { ensureAligned } from "@/server/placement-align";
+import { MANUAL, NOT_MANUAL } from "@/lib/board/manual-snap";
+import { expandRefDes } from "@/lib/refdes";
 
 /**
  * The board's file-placed parts on their pads by the current aligner, once per request: asked before anything reads
@@ -89,7 +91,8 @@ async function boardPads(revisionId: string): Promise<{ box: { x: number; y: num
  */
 export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | null> => {
   await alignedOnce(revisionId);
-  const placements = await db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, padLength: true, padWidth: true, copper: true } });
+  // Parts marked by hand stand on no pads of their own: a screw or a module is not checked against the copper.
+  const placements = await db.placement.findMany({ where: { revisionId, ...NOT_MANUAL }, select: { refDes: true, footprint: true, x: true, y: true, side: true, padLength: true, padWidth: true, copper: true } });
   if (!placements.length) return null;
   const b = await boardPads(revisionId);
   if (!b) return null;
@@ -124,6 +127,7 @@ export const footprintMatchFor = cache(async (revisionId: string): Promise<Footp
   const silk = placements.some((p) => p.snap === "silk") ? silkRunOf((await db.boardModel.findUnique({ where: { revisionId }, select: { alignment: true } }))?.alignment) : null;
   const differs = new Set(silk?.mismatches.map((m) => m.refDes) ?? []);
   const unchecked = new Set(silk?.unchecked ?? []);
+  const designators = new Set(lines.flatMap((l) => expandRefDes(l.refDes).map((r) => r.toUpperCase())));
   return matchFootprints(
     lines.map((l) => ({
       id: l.id,
@@ -142,7 +146,11 @@ export const footprintMatchFor = cache(async (revisionId: string): Promise<Footp
       catalogConfirmed: !!l.partId && !l.needsReview,
       customerPn: l.customerPartNumber,
     })),
-    placements.map(({ snap, ...p }) => (snap === "silk" ? { ...p, onPads: true, fits: differs.has(p.refDes) ? false : unchecked.has(p.refDes) || !silk ? null : true } : p)),
+    placements
+      // A hand mark that is not one of the BoM's designators ("MP3", a standoff of a line that names none) is not a
+      // designator to compare: it is shown on the board, not counted here.
+      .filter((p) => p.snap !== MANUAL || designators.has(p.refDes.toUpperCase()))
+      .map(({ snap, ...p }) => (snap === MANUAL ? { ...p, manual: true } : snap === "silk" ? { ...p, onPads: true, fits: differs.has(p.refDes) ? false : unchecked.has(p.refDes) || !silk ? null : true } : p)),
     fit,
     silk?.unlisted,
   );

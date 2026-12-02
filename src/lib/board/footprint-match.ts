@@ -131,7 +131,7 @@ export type MatchLineIn = {
  * of its own, and its copper is what the board says. fits: what that placing found when it laid the part the line
  * describes on the land — true it fits, false it cannot be that part, null the line said nothing to check it by.
  */
-export type MatchPlacementIn = { refDes: string; footprint: string | null; x: number; y: number; side: string; value?: string | null; copper?: string | null; onPads?: boolean; fits?: boolean | null };
+export type MatchPlacementIn = { refDes: string; footprint: string | null; x: number; y: number; side: string; value?: string | null; copper?: string | null; onPads?: boolean; fits?: boolean | null; /** Marked on the board by hand (a power module, a screw): a person put it there, there is no land to compare. */ manual?: boolean };
 
 /**
  * One thing found about a designator. level "mismatch" is a stop (red); "check" is for a person to confirm (amber).
@@ -378,7 +378,9 @@ function onPadsVerdict(l: MatchLineIn, copper: string, fits: boolean | null | un
 }
 
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
-export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
+export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
+  // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
+  if (p.manual) return { status: "match", why: "marked on the board by hand", notes: [], valueCompared: false, values: null };
   // A part placed from the silkscreen and the pads has no CAD footprint name to compare: its pads speak for the
   // board. A part a file placed keeps the name comparison, with or without a name — a file that names no footprint
   // is still to check.

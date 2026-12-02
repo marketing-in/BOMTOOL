@@ -4,7 +4,7 @@
 
 // A part can name its model outright (p.model: the app sets it from what the BoM line says the part is, with
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
-const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal']);
+const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal','screw','standoff','nut','washer','econo']);
 
 // The radius of a film resistor's body along its length (t from 0 at one end to 1 at the other): rounded ends, a
 // cap over each end and a waist about a sixth slimmer between the caps.
@@ -153,6 +153,13 @@ export function buildBody(THREE,p,s,{mat,partPads}){
   case 'to220v':{// A standing power package: the moulded body in front, the metal tab behind and above it.
    const leg=Math.min(3.6*s,h*.2),bh=(h-leg)*.6;geo=new THREE.BoxGeometry(w,bh,d*.72);geo.translate(0,-h/2+leg+bh/2,-d*.14);material=mat(tone(0x1b1d20),.1,.72);break}
   case 'dpak':{geo=new THREE.BoxGeometry(w,h,d);material=w>.22&&d>.12?marked('#1b1d20',label):black;break}
+  // Mechanical parts (the app's src/knowledge/mechanical.ts): drawn in their own material, no leads or pads.
+  case 'screw':{const r=Math.min(w,d)/2;geo=p.hardware?.form==='socket'?new THREE.CylinderGeometry(r,r,h,32):new THREE.CylinderGeometry(r*.86,r,h,32);material=mat(tone(0xb6bbc1),.8,.32);break}
+  case 'standoff':{const hex=p.hardware?.form!=='round';geo=new THREE.CylinderGeometry(w/2,w/2,h,hex?6:28);if(hex)geo.rotateY(Math.PI/6);const nylon=/^#e/i.test(String(p.color||''));material=mat(tone(0xe9e4d4),nylon?.02:.8,nylon?.6:.32);break}
+  case 'nut':{geo=new THREE.CylinderGeometry(w/2,w/2,h,6);geo.rotateY(Math.PI/6);material=mat(tone(0xb6bbc1),.8,.32);break}
+  case 'washer':{const ro=Math.min(w,d)/2,ri=Math.max(.005,(p.hardware?.d||3)*s*.54);geo=new THREE.LatheGeometry([new THREE.Vector2(ri,-h/2),new THREE.Vector2(ro,-h/2),new THREE.Vector2(ro,h/2),new THREE.Vector2(ri,h/2),new THREE.Vector2(ri,-h/2)],36);material=mat(tone(0xc2c6cb),.8,.3);break}
+  case 'econo':{// A power module under the board: housing, the signal pins up to the board, the baseplate at the far end.
+   const o=p.outline,gap=o?(o.pins-o.housing)*s:h*.17,hh=h-gap;geo=new THREE.BoxGeometry(o?o.base[0]*.96*s:w,hh-(o?3*s:0),o?126.6*s:d*.83);geo.translate(0,-h/2+gap+(hh-(o?3*s:0))/2,0);material=mat(tone(0x2b2d30),.08,.6);break}
   default:{geo=p.shape==='cyl'?new THREE.CylinderGeometry(w/2,w/2,h,24):new THREE.BoxGeometry(w,h,d);material=mat(0x5d6764,.15,.55)}
  }
  const mesh=new THREE.Mesh(geo,material);mesh.castShadow=mesh.receiveShadow=true;
@@ -272,6 +279,31 @@ export function buildBody(THREE,p,s,{mat,partPads}){
    if(!along){mesh.geometry.dispose();mesh.geometry=new THREE.BoxGeometry(w,h,d*.72)}break}
   case 'led':{add(mesh,new THREE.SphereGeometry(Math.min(w,d)*.3,14,10),new THREE.MeshStandardMaterial({color:0xe9fff0,emissive:0x6fd48f,emissiveIntensity:.35,roughness:.3}),0,h/2,0);break}
   case 'diode':{add(mesh,new THREE.BoxGeometry(w>d?Math.max(.02,w*.12):w*.92,.012,w>d?d*.92:Math.max(.02,d*.12)),mat(0xd9dedb,0,.8),w>d?-w*.36:0,h/2+.006,w>d?0:-d*.36);break}
+  case 'screw':{// The drive in the head, and the shank down through the board.
+   const hw=p.hardware||{d:3,length:8},r=Math.min(w,d)/2,dark=mat(0x16171a,.3,.7),dr=Math.max(.004,hw.d*s/2),len=Math.max(.05,hw.length*s);
+   if(hw.form==='socket'){const hex=add(mesh,new THREE.CylinderGeometry(r*.42,r*.42,.004,6),dark,0,h/2+.001,0);hex.rotation.y=Math.PI/6}
+   else for(const a of [0,Math.PI/2]){const slot=add(mesh,new THREE.BoxGeometry(r*1.05,.004,r*.2),dark,0,h/2+.001,0);slot.rotation.y=a}
+   add(mesh,new THREE.CylinderGeometry(dr,dr,len,16),metal,0,-h/2-len/2,0);break}
+  case 'standoff':{// The threaded bore at each end, and a male stud out of the far end on an M-F standoff.
+   const hw=p.hardware||{d:3,stud:0},dark=mat(0x16171a,.3,.7),dr=Math.max(.004,hw.d*s/2);
+   for(const y of [h/2+.001,-h/2-.001])add(mesh,new THREE.CylinderGeometry(dr,dr,.003,16),dark,0,y,0);
+   if(hw.stud>0){const L=hw.stud*s;add(mesh,new THREE.CylinderGeometry(dr,dr,L,16),metal,0,h/2+L/2,0)}break}
+  case 'nut':{const dr=Math.max(.004,(p.hardware?.d||3)*s/2);for(const y of [h/2+.001,-h/2-.001])add(mesh,new THREE.CylinderGeometry(dr,dr,.003,16),mat(0x16171a,.3,.7),0,y,0);break}
+  case 'econo':{// Read off the maker's outline (p.outline): baseplate, the power terminals with their nuts, the mounting
+   // bosses and the signal pins that carry the board. Local y: -h/2 is the board's face, +h/2 the baseplate's underside.
+   const o=p.outline;if(!o)break;const S=v=>v*s,gap=S(o.pins-o.housing),base=S(3),dark=mat(0x121315,.3,.8),tin=mat(0xc9cdd1,.85,.3);
+   // Nickel-plated copper baseplate: satin, not a mirror.
+   add(mesh,new THREE.BoxGeometry(S(o.base[0]),base,S(o.base[1])),mat(0x9c978d,.45,.62),0,h/2-base/2,0);
+   const face=-h/2+gap;// the housing's face toward the board
+   const tY=h/2-S(10),tH=S(7);
+   for(const z of [-1,1])for(const x of o.terminals.x){
+    add(mesh,new THREE.BoxGeometry(S(12),tH,S(13)),mat(0x2b2d30,.08,.6),S(x),tY+tH/2,z*S(o.terminals.z));
+    add(mesh,new THREE.BoxGeometry(S(11),S(.8),S(12)),tin,S(x),tY-S(.4),z*S(o.terminals.z));
+    const nut=add(mesh,new THREE.CylinderGeometry(S(5.6),S(5.6),S(.3),6),dark,S(x),tY-S(.95),z*S(o.terminals.z));nut.rotation.y=Math.PI/6}
+   for(const [x,z] of o.holes.at){add(mesh,new THREE.CylinderGeometry(S(o.holes.d)*.9,S(o.holes.d)*.9,S(.4),20),mat(0x3a3c40,.1,.6),S(x),face-S(.2),S(z));add(mesh,new THREE.CylinderGeometry(S(o.holes.d)/2,S(o.holes.d)/2,S(.5),16),dark,S(x),face-S(.3),S(z))}
+   const pins=[];for(const [x,z] of o.signal)pins.push([S(1.1),gap,S(.6),S(x),-h/2+gap/2,S(z)]);if(pins.length)add(mesh,boxes(THREE,pins),gold);
+   const tex=markingTexture(THREE,[String(p.mpn||'').slice(0,18),o.family],1.6,'#2b2d30');if(tex){const plate=add(mesh,new THREE.PlaneGeometry(S(60),S(36)),new THREE.MeshStandardMaterial({map:tex,roughness:.6,metalness:.05}),0,face-S(.05),0);plate.rotation.x=Math.PI/2}
+   break}
  }
  return {mesh,h:kind==='module'?h*.25:h,kind,visualTop:top};
 }

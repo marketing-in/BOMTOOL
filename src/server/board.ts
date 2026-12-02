@@ -9,6 +9,7 @@ import { findParts, type FoundPart, type FoundParts } from "@/lib/board/find-par
 import { measureFab } from "@/lib/board/fab-measure";
 import type { PanelFacts } from "@/lib/board/panel";
 import { alignPlacements } from "@/server/placement-align";
+import { NOT_MANUAL } from "@/lib/board/manual-snap";
 import { markSilkFailure, placeFromSilkscreen, type SilkRun } from "@/server/placement-silk";
 import { foundFromSilk, placeFromLayers } from "@/lib/board/place-from-silk";
 
@@ -81,7 +82,8 @@ export async function linkPlacements(db: Db, revisionId: string) {
   const lines = await db.bomLine.findMany({ where: { revisionId }, select: { id: true, refDes: true } });
   const byRef = new Map<string, string>();
   for (const l of lines) for (const r of expandRefDes(l.refDes)) byRef.set(r, l.id);
-  const placements = await db.placement.findMany({ where: { revisionId }, select: { id: true, refDes: true } });
+  // A part marked by hand keeps the line it was marked for (a standoff "MP3" on the line of eight standoffs).
+  const placements = await db.placement.findMany({ where: { revisionId, ...NOT_MANUAL }, select: { id: true, refDes: true } });
   let linked = 0;
   for (const p of placements) {
     const lineId = byRef.get(p.refDes) ?? null;
@@ -95,7 +97,7 @@ export async function linkPlacements(db: Db, revisionId: string) {
 
 /** Placements already read (a job pack's placement sheet), linked to BoM lines. */
 export async function savePlacements(db: Db, revisionId: string, placements: PlacementRow[]) {
-  await db.$transaction([db.placement.deleteMany({ where: { revisionId } }), db.placement.createMany({ data: placements.map((p) => ({ revisionId, ...p })), skipDuplicates: true })]);
+  await db.$transaction([db.placement.deleteMany({ where: { revisionId, ...NOT_MANUAL } }), db.placement.createMany({ data: placements.map((p) => ({ revisionId, ...p })), skipDuplicates: true })]);
   return linkPlacements(db, revisionId);
 }
 
@@ -103,8 +105,8 @@ export async function savePlacementsFromFile(db: Db, revisionId: string, name: s
   // Whatever tool wrote it: a workbook (any sheet), a CSV, a table lined up with spaces, UTF-16, Eagle's mount files.
   const { placements, unit, skipped } = readPlacementFile(bytes, name);
   await db.$transaction([
-    db.placement.deleteMany({ where: { revisionId } }),
-    db.placement.createMany({ data: placements.map((p) => ({ revisionId, ...p })) }),
+    db.placement.deleteMany({ where: { revisionId, ...NOT_MANUAL } }),
+    db.placement.createMany({ data: placements.map((p) => ({ revisionId, ...p })), skipDuplicates: true }),
   ]);
   const link = await linkPlacements(db, revisionId);
   return { count: placements.length, unit, skipped, ...link };
@@ -118,7 +120,7 @@ export async function savePlacementsFromFile(db: Db, revisionId: string, name: s
 export async function savePlacementsFromFound(db: Db, revisionId: string, parts: FoundPart[], opts: { onPads?: boolean } = {}) {
   const onPads = (p: FoundPart) => (opts.onPads ? { snap: "silk", copper: p.tht ? null : p.package || null, padCount: p.pads, padLength: p.w, padWidth: p.d } : {});
   await db.$transaction([
-    db.placement.deleteMany({ where: { revisionId } }),
+    db.placement.deleteMany({ where: { revisionId, ...NOT_MANUAL } }),
     db.placement.createMany({
       data: parts.map((p) => ({ revisionId, refDes: p.ref, x: p.x, y: p.y, rotation: p.rotation, side: p.side, footprint: p.package || null, value: p.value, ...onPads(p) })),
       skipDuplicates: true,

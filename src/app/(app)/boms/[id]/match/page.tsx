@@ -6,6 +6,7 @@ import { StepPage } from "@/components/bom/step-page";
 import { columnsTakenFor } from "@/server/workflow";
 import CompareSection from "../_sections/match";
 import MismatchSection from "../_sections/mismatch";
+import MechanicalSection from "../_sections/mechanical";
 import { openRevision, stepTitle } from "../_sections/guard";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
@@ -34,5 +35,5 @@ export default async function FootprintStepPage({ params }: { params: Promise<{ 
       ) : null}
     </p>
   ) : null;
-  return <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} /> }} />;
+  return <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} />, mechanical: <MechanicalSection id={id} /> }} />;
 }

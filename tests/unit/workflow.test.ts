@@ -5,7 +5,7 @@ describe("the BoM process, in seven steps", () => {
   it("runs BoM → Gerber → Footprint & mismatch → Line possible → Bare board → Components → Estimate, with no box, SMT line or quote step", () => {
     expect(WORKFLOW.map((s) => `${s.n}:${s.key}`)).toEqual(["1:bom", "2:gerbers", "3:footprint", "4:lines", "5:board", "6:parts", "7:estimate"]);
     expect(WORKFLOW.map((s) => s.label)).toEqual(["BoM", "Gerber", "Footprint & mismatch", "Line possible", "Bare board", "Components", "Estimate"]);
-    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch"], ["lines", "route", "paste"], ["board"], ["parts"], ["feasibility"]]);
+    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch", "mechanical"], ["lines", "route", "paste"], ["board"], ["parts"], ["feasibility"]]);
     expect(WORKFLOW.some((s) => s.sections.some((x) => x.key === "box" || x.key === "line" || (x.key as string) === "quote"))).toBe(false);
     expect(WORKFLOW.filter((s) => s.optional)).toEqual([]);
     expect(MORE.map((v) => v.key)).toEqual(["analysis", "supply", "viewer", "validation"]);
@@ -24,6 +24,7 @@ describe("the BoM process, in seven steps", () => {
     expect(at("/build/parts")).toBe("parts/parts");
     expect(at("/match")).toBe("footprint/match");
     expect(at("/mismatch")).toBe("footprint/mismatch");
+    expect(at("/mechanical")).toBe("footprint/mechanical");
     expect(at("/lines")).toBe("lines/lines");
     expect(at("/route")).toBe("lines/route");
     // Paste and joints are a section of Line possible.

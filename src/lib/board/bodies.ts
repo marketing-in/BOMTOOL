@@ -3,6 +3,7 @@
  * Units: mm. x = length (along pin rows), y = width, z = height above the board.
  */
 import { PART_BODIES, type BodyLine } from "@/knowledge/part-bodies";
+import type { ModuleOutline } from "@/knowledge/mechanical";
 
 export type BodyKind = "chip" | "molded" | "gullwing" | "leadless" | "quad" | "array" | "power" | "can" | "module" | "crystal" | "connector" | "generic";
 
@@ -37,7 +38,13 @@ export type BodyShape =
   | "dpak"
   | "fuse"
   // A round sounder standing on two pins (Phase 57).
-  | "buzzer";
+  | "buzzer"
+  // Mechanical parts (Phase 67): screws, standoffs, nuts and washers, and a power module the board is mounted on.
+  | "screw"
+  | "standoff"
+  | "nut"
+  | "washer"
+  | "power-module";
 
 /** Shapes whose leads go through the board: their pads are drilled, and they are soldered after reflow. */
 export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
@@ -69,7 +76,14 @@ export type BodySpec = {
    * terminal block stands on two pins a pole; the land drilled for it says so (`terminalOnCopper`).
    */
   solder?: [number, number];
+  /** A screw, standoff, nut or washer (src/knowledge/mechanical.ts): thread diameter, shank or body length, a standoff's male stud, its form. */
+  hardware?: { d: number; length: number; stud: number; form: string };
+  /** A power module's outline (src/knowledge/mechanical.ts POWER_MODULES), for its terminals, holes and pins. */
+  outline?: ModuleOutline;
 };
+
+/** Shapes that are mechanical parts: no pads, no leads, not soldered, not compared with a land. */
+export const MECHANICAL_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["screw", "standoff", "nut", "washer", "power-module"]);
 
 /**
  * The 3D model (src/vendor/circuitflow/partModels.js) that draws each shape. The board studio and the box-build
@@ -96,6 +110,11 @@ export const SHAPE_MODEL: Partial<Record<BodyShape, string>> = {
   buzzer: "buzzer",
   axial: "axial",
   terminal: "terminal",
+  screw: "screw",
+  standoff: "standoff",
+  nut: "nut",
+  washer: "washer",
+  "power-module": "econo",
 };
 
 type PkgLike = { family?: string | null; name?: string | null; lengthMm?: number | null; widthMm?: number | null; heightMm?: number | null; pinCount?: number | null; pitchMm?: number | null };
