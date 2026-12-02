@@ -9,7 +9,7 @@
 import { parseExcellon, parseGerber, type CfShape } from "@/vendor/circuitflow/gerber-entry";
 import { classifyLayer, fileFunctionFor, looksExcellon, looksGerber, type LayerInfo } from "./layers";
 import { writeExcellon, writeGerber, type Hole, type Slot } from "./gerber-write";
-import { cutHoles, cutShapes, findGrid, panelFacts, rectangleOutline, sameInEvery, type PanelFacts } from "./panel";
+import { boxOf, cutHoles, cutShapes, findGrid, panelFacts, rectangleOutline, sameInEvery, type Box, type PanelFacts } from "./panel";
 
 export type BoardFile = { name: string; text: string };
 export type NormalisedSet = { gerbers: BoardFile[]; panel: PanelFacts | null; notes: string[] };
@@ -96,6 +96,41 @@ export function normaliseBoardSet(files: BoardFile[]): NormalisedSet {
     notes.push(`The files were checked for a panel but could not be cut to one board (${e instanceof Error ? e.message : "unknown error"}).`);
     out = files.map((f) => ({ ...f }));
     panel = null;
+  }
+
+  // A drawing sheet on the outline layer. Some exports put the sheet frame, a title block or dimensions on the same
+  // layer as the board's edge, far outside the board; taken whole, the "board" is the sheet (several times too
+  // large, and priced so). The holes say cheaply where the board is; when the outline layer reaches far beyond
+  // them, the copper is read to be sure, and only the outline shapes round the copper are kept — provided they
+  // still go all the way round it. A board with a large bare area has no such inner edge and is left as drawn.
+  try {
+    const at = infos.findIndex((i) => i.type === "outline");
+    if (!panel && at >= 0 && looksGerber(out[at].text)) {
+      const union = (boxes: Box[]): Box | null => (boxes.length ? { minX: Math.min(...boxes.map((b) => b.minX)), minY: Math.min(...boxes.map((b) => b.minY)), maxX: Math.max(...boxes.map((b) => b.maxX)), maxY: Math.max(...boxes.map((b) => b.maxY)) } : null);
+      const beyond = (outer: Box, inner: Box) => Math.max(inner.minX - outer.minX, outer.maxX - inner.maxX, inner.minY - outer.minY, outer.maxY - inner.maxY);
+      const area = (b: Box) => Math.max(0, b.maxX - b.minX) * Math.max(0, b.maxY - b.minY);
+      const holes = [...drills.values()].flatMap((d) => d.holes);
+      const shapes = shapesOf(out[at]);
+      const drawn = union(shapes.map(boxOf));
+      const drilled = holes.length >= 4 ? { minX: Math.min(...holes.map((h) => h.x)), minY: Math.min(...holes.map((h) => h.y)), maxX: Math.max(...holes.map((h) => h.x)), maxY: Math.max(...holes.map((h) => h.y)) } : null;
+      if (drawn && drilled && beyond(drawn, drilled) > 25 && area(drawn) > 2.5 * area(drilled)) {
+        const copper = union(infos.flatMap((info, i) => (info.type === "copper" && info.side !== "inner" && looksGerber(out[i].text) ? shapesOf(out[i]).map(boxOf) : [])));
+        if (copper && beyond(drawn, copper) > 25 && area(drawn) > 2.5 * area(copper)) {
+          const near = { minX: copper.minX - 12, minY: copper.minY - 12, maxX: copper.maxX + 12, maxY: copper.maxY + 12 };
+          const keep = shapes.filter((sh) => {
+            const b = boxOf(sh);
+            return b.minX >= near.minX && b.maxX <= near.maxX && b.minY >= near.minY && b.maxY <= near.maxY;
+          });
+          const edge = union(keep.map(boxOf));
+          if (edge && edge.minX <= copper.minX + 3 && edge.maxX >= copper.maxX - 3 && edge.minY <= copper.minY + 3 && edge.maxY >= copper.maxY - 3) {
+            out[at] = { name: out[at].name, text: writeGerber(keep, { fileFunction: fileFunctionFor(infos[at], copperLayers), comments: ["The board's own edge, without the drawing sheet round it"] }) };
+            notes.push(`${out[at].name}: the outline layer also holds a drawing sheet ${Math.round(drawn.maxX - drawn.minX)} × ${Math.round(drawn.maxY - drawn.minY)} mm; the board's own edge (${Math.round(edge.maxX - edge.minX)} × ${Math.round(edge.maxY - edge.minY)} mm) is used.`);
+          }
+        }
+      }
+    }
+  } catch {
+    // Unreadable: the outline goes through as it came.
   }
 
   // A drill file that is still a Gerber (no panel, or the cut failed): rewrite it as Excellon.

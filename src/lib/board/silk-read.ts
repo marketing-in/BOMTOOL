@@ -709,7 +709,7 @@ function outlineOf(c: Comp): SilkOutline {
 }
 
 /** A corner mark: two straight arms at a right angle. `dx`, `dy` say which way the arms run from the corner. */
-type Corner = { comp: Comp; x: number; y: number; dx: number; dy: number };
+type Corner = { comp: Comp; x: number; y: number; dx: number; dy: number; /** A bracket's corner: how long the bracket's long side is, and whether that side lies along x. */ span?: number; lying?: boolean };
 
 function cornerOf(c: Comp): Corner | null {
   const segs = c.strokes.flatMap((s) => s.pts.slice(1).map((p, i) => [s.pts[i], p] as const));
@@ -722,6 +722,44 @@ function cornerOf(c: Comp): Corner | null {
   // The arms must start at the corner, not cross there (a plus sign is no corner).
   if (Math.min(Math.abs(flat[0][0] - x), Math.abs(flat[1][0] - x)) > TOUCH || Math.min(Math.abs(up[0][1] - y), Math.abs(up[1][1] - y)) > TOUCH) return null;
   return { comp: c, x, y, dx: Math.sign(far(x, flat[0][0], flat[1][0]) - x), dy: Math.sign(far(y, up[0][1], up[1][1]) - y) };
+}
+
+/**
+ * The corners a drawn thing marks. A corner mark is two arms at a right angle (one corner); a bracket — "[" or "]",
+ * or the same lying down — is a long side with a short arm at each end, and marks two corners of the part it stands
+ * beside. Two brackets facing each other are a part's outline as much as four corner marks are.
+ */
+function cornersOf(c: Comp): Corner[] {
+  const one = cornerOf(c);
+  if (one) return [one];
+  const segs = c.strokes.flatMap((s) => s.pts.slice(1).map((p, i) => [s.pts[i], p] as const));
+  if (segs.length !== 3) return [];
+  const flats = segs.filter(([a, b]) => Math.abs(a[1] - b[1]) <= TOUCH && Math.abs(a[0] - b[0]) > TOUCH);
+  const ups = segs.filter(([a, b]) => Math.abs(a[0] - b[0]) <= TOUCH && Math.abs(a[1] - b[1]) > TOUCH);
+  const far = (v: number, a: number, b: number) => (Math.abs(a - v) > Math.abs(b - v) ? a : b);
+  if (flats.length === 2 && ups.length === 1) {
+    // "[" or "]": the arms leave the long side's two ends the same way.
+    const [x, ya, yb] = [ups[0][0][0], ups[0][0][1], ups[0][1][1]];
+    const out: Corner[] = [];
+    for (const f of flats) {
+      const y = f[0][1];
+      if (Math.min(Math.abs(f[0][0] - x), Math.abs(f[1][0] - x)) > TOUCH || Math.min(Math.abs(y - ya), Math.abs(y - yb)) > TOUCH) return [];
+      out.push({ comp: c, x, y, dx: Math.sign(far(x, f[0][0], f[1][0]) - x), dy: Math.sign(far(y, ya, yb) - y), span: Math.abs(ya - yb), lying: false });
+    }
+    return out[0].dx === out[1].dx && out[0].dy === -out[1].dy ? out : [];
+  }
+  if (ups.length === 2 && flats.length === 1) {
+    // The same lying down: the arms run up or down from the two ends of the long side.
+    const [y, xa, xb] = [flats[0][0][1], flats[0][0][0], flats[0][1][0]];
+    const out: Corner[] = [];
+    for (const u of ups) {
+      const x = u[0][0];
+      if (Math.min(Math.abs(u[0][1] - y), Math.abs(u[1][1] - y)) > TOUCH || Math.min(Math.abs(x - xa), Math.abs(x - xb)) > TOUCH) return [];
+      out.push({ comp: c, x, y, dx: Math.sign(far(x, xa, xb) - x), dy: Math.sign(far(y, u[0][1], u[1][1]) - y), span: Math.abs(xa - xb), lying: true });
+    }
+    return out[0].dy === out[1].dy && out[0].dx === -out[1].dx ? out : [];
+  }
+  return [];
 }
 
 /** Corner marks further apart than this are not one part's, mm. */
@@ -738,7 +776,7 @@ const FRAME_MAX = 60;
  * memory follow the number of marks near each other, not the square of all of them.
  */
 function cornerFrames(comps: Comp[]): { outlines: SilkOutline[]; used: Set<Comp> } {
-  const corners = comps.map(cornerOf).filter((c): c is Corner => !!c);
+  const corners = comps.flatMap(cornersOf);
   const CELL = 0.1;
   const key = (i: number, j: number, dx: number, dy: number) => `${i},${j},${dx},${dy}`;
   const table = new Map<string, Corner[]>();
@@ -778,6 +816,9 @@ function cornerFrames(comps: Comp[]): { outlines: SilkOutline[]; used: Set<Comp>
           for (const b of upper.get(`${i},${j}`) ?? []) {
             // a is a lower corner, b the upper corner across the rectangle from it.
             if (a.dx !== -b.dx || (b.x - a.x) * a.dx <= 0.3 || b.y - a.y <= 0.3 || Math.abs(b.x - a.x) > FRAME_MAX || b.y - a.y > FRAME_MAX || !samePen(a.comp, b.comp)) continue;
+            // Two brackets are one part's only when the part between them is no wider than a few bracket lengths:
+            // on a crowded board every bracket faces some other part's bracket further off.
+            if (a.span !== undefined && b.span !== undefined && (a.lying !== b.lying || (a.lying ? b.y - a.y : Math.abs(b.x - a.x)) > Math.min(15, 4 * Math.min(a.span, b.span)))) continue;
             list.push(b);
           }
       const area = (b: Corner) => Math.abs(b.x - a.x) * (b.y - a.y);

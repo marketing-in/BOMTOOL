@@ -251,7 +251,8 @@ function leadPads(pads: CopperPads): CopperPad[] {
   const all = [...top, ...pads.bottom.filter((p) => p.hole > 0 && !onTop(p.x - 0.15, p.y - 0.15, p.x + 0.15, p.y + 0.15).length)];
   const vias = openVias(all);
   const under = inPad(pads);
-  return all.filter((p) => !vias.has(p) && !under(p));
+  const dual = onSurfaceLand(pads);
+  return all.filter((p) => !vias.has(p) && !under(p) && !dual(p));
 }
 
 /**
@@ -264,6 +265,33 @@ function inPad(pads: CopperPads): (p: CopperPad) => boolean {
   if (!big.length) return () => false;
   const near = indexOf(big, 8);
   return (p) => p.hole <= 1.5 && Math.max(p.w, p.h) <= 2.2 && near(p.x - 8, p.y - 8, p.x + 8, p.y + 8).some((q) => Math.abs(p.x - q.x) <= q.w / 2 - p.w / 4 && Math.abs(p.y - q.y) <= q.h / 2 - p.h / 4 && area(q) >= 4 * area(p));
+}
+
+/**
+ * A land drawn for either kind of part: a chip's two surface pads, each with a hole in a ring that overlaps it, so
+ * the same place takes a chip or a leaded part. The holes are that land's, not parts of their own — four such lands
+ * side by side would otherwise read as the two rows of a pin header lying across four resistors. A lead pad counts
+ * when it clearly overlaps a surface pad of about its own size on the same side.
+ */
+function onSurfaceLand(pads: CopperPads): (p: CopperPad) => boolean {
+  const smd = { top: pads.top.filter((q) => q.hole <= 0), bottom: pads.bottom.filter((q) => q.hole <= 0) };
+  if (!smd.top.length && !smd.bottom.length) return () => false;
+  const near = { top: indexOf(smd.top, 4), bottom: indexOf(smd.bottom, 4) };
+  const over = (p: CopperPad, q: CopperPad) => Math.abs(p.x - q.x) < (p.w + q.w) / 2 - 0.25 && Math.abs(p.y - q.y) < (p.h + q.h) / 2 - 0.25 && area(q) >= 0.35 * area(p) && area(q) <= 6 * area(p);
+  // Each lead pad with the surface pad it overlaps.
+  const pairs: { p: CopperPad; q: CopperPad }[] = [];
+  for (const p of [...pads.top, ...pads.bottom]) {
+    if (p.hole <= 0 || p.hole >= SCREW_HOLE) continue;
+    const q = near.top(p.x - 6, p.y - 6, p.x + 6, p.y + 6).find((s) => over(p, s)) ?? near.bottom(p.x - 6, p.y - 6, p.x + 6, p.y + 6).find((s) => over(p, s));
+    if (q) pairs.push({ p, q });
+  }
+  // The land has two such pads: the other surface pad, alike and a part's length away, has its own hole too. A lone
+  // hole on a lone pad is something else (a peg, a pad with its via) and stays a lead.
+  const dual = new Set<CopperPad>();
+  for (const a of pairs)
+    if (pairs.some((b) => b.q !== a.q && Math.abs(b.p.hole - a.p.hole) <= 0.1 && Math.abs(area(b.q) - area(a.q)) <= 0.15 * area(a.q) && Math.hypot(b.q.x - a.q.x, b.q.y - a.q.y) <= 12)) dual.add(a.p);
+  const at = indexOf([...dual], 2);
+  return (p) => dual.has(p) || (p.hole > 0 && at(p.x - 0.15, p.y - 0.15, p.x + 0.15, p.y + 0.15).length > 0);
 }
 
 /** A hole this big is for a screw or a peg, not a lead; such a pad is never grouped. */
@@ -354,14 +382,65 @@ function drawnBetween(leads: CopperPad[], hints: OutlineHint[]): { groups: Group
   return { groups, rest: leads.filter((p) => !claimed.has(p)) };
 }
 
+/**
+ * The printed part outline each lead pad stands in: the smallest part-sized outline that encloses it with room to
+ * spare. A ring the size of the pad is the pad's own mark; an outline round one pad that lies inside a larger
+ * outline holding other pads is a pin mark (the square round pin 1), not a part: its pad belongs to the larger one.
+ */
+function outlineOwners(leads: CopperPad[], hints: OutlineHint[]): { owner: Map<CopperPad, OutlineHint>; held: Map<OutlineHint, CopperPad[]> } {
+  const area = (h: OutlineHint) => (h.x1 - h.x0) * (h.y1 - h.y0);
+  const sized = hints.filter((h) => h.x1 - h.x0 >= 1.5 && h.y1 - h.y0 >= 1.5 && h.x1 - h.x0 <= 45 && h.y1 - h.y0 <= 45).sort((a, b) => area(a) - area(b));
+  // A ring printed round one pad, no bigger than the pad itself, is that pad's own mark and no part's outline.
+  const roomy = (h: OutlineHint, p: CopperPad) => Math.min(h.x1 - h.x0, h.y1 - h.y0) >= Math.max(p.w, p.h) + 0.5;
+  const inside = new Map<OutlineHint, CopperPad[]>(sized.map((h) => [h, leads.filter((p) => roomy(h, p) && enclosedBy(h, p.x, p.y))]));
+  const owner = new Map<CopperPad, OutlineHint>();
+  for (const p of leads) {
+    const round = sized.filter((h) => inside.get(h)!.includes(p));
+    if (!round.length) continue;
+    const mark = inside.get(round[0])!.length === 1 && round.slice(1).some((h) => inside.get(h)!.length >= 2);
+    owner.set(p, mark ? round.slice(1).find((h) => inside.get(h)!.length >= 2)! : round[0]);
+  }
+  const held = new Map<OutlineHint, CopperPad[]>();
+  for (const [p, h] of owner) held.set(h, [...(held.get(h) ?? []), p]);
+  return { owner, held };
+}
+
 function throughHole(all: CopperPad[], hints: OutlineHint[]): Group[] {
   const { groups: boxed, rest: unboxed } = outlinedParts(all, hints);
-  const { groups: lying, rest: leads } = drawnBetween(unboxed, hints);
-  const outlined = [...boxed, ...lying];
+  const { groups: lying, rest: unpaired } = drawnBetween(unboxed, hints);
+  // The print keeps parts apart. Two-hole parts standing side by side at one pitch look like the two rows of a pin
+  // header, and single pads in a line (test pads, wire pads) like a strip — but each has its own outline printed
+  // round it. An outline that holds exactly two lead pads, a fair share of its length apart, makes them one part;
+  // and two pads standing in different outlines are never joined into a row.
+  const { owner, held } = outlineOwners(unpaired, hints);
+  const framed: Group[] = [];
+  const inFrame = new Set<CopperPad>();
+  for (const [h, pads] of held) {
+    if (pads.length !== 2 || pads.some((p) => p.hole >= SCREW_HOLE) || Math.abs(pads[0].hole - pads[1].hole) > 0.35) continue;
+    const [dx, dy] = [Math.abs(pads[0].x - pads[1].x), Math.abs(pads[0].y - pads[1].y)];
+    if (Math.hypot(dx, dy) < 0.3 * Math.max(h.x1 - h.x0, h.y1 - h.y0)) continue;
+    for (const p of pads) inFrame.add(p);
+    framed.push({ pads, rotation: turn(dx >= dy ? "x" : "y"), kind: "tht-row" });
+  }
+  const leads = unpaired.filter((p) => !inFrame.has(p));
+  const outlined = [...boxed, ...lying, ...framed];
   if (!leads.length) return outlined;
   const inBox = indexOf(leads);
+  // Two outlines drawn against each other, one of them round a single pad, are one part's print: a pin header is
+  // often drawn as a box round pin 1 and a second box, sharing a side with it, round the other pins.
+  const abut = (p: OutlineHint, q: OutlineHint) => {
+    const lap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) >= 0.5 * Math.min(a1 - a0, b1 - b0);
+    const sideBySide = Math.min(Math.abs(p.x1 - q.x0), Math.abs(q.x1 - p.x0)) <= 0.2 && lap(p.y0, p.y1, q.y0, q.y1);
+    const stacked = Math.min(Math.abs(p.y1 - q.y0), Math.abs(q.y1 - p.y0)) <= 0.2 && lap(p.x0, p.x1, q.x0, q.x1);
+    return sideBySide || stacked;
+  };
+  const apart = (a: CopperPad, b: CopperPad) => {
+    const [oa, ob] = [owner.get(a), owner.get(b)];
+    if (!oa || !ob || oa === ob) return false;
+    return !((held.get(oa)!.length === 1 || held.get(ob)!.length === 1) && abut(oa, ob));
+  };
   // Rows: alike pads on one line at one pitch, nothing else between two neighbours.
-  const link = (a: CopperPad, b: CopperPad, s: number) => sameLead(a, b) && a.hole < SCREW_HOLE && s <= 30 && s > 0.9 * Math.max(a.w, a.h);
+  const link = (a: CopperPad, b: CopperPad, s: number) => sameLead(a, b) && a.hole < SCREW_HOLE && s <= 30 && s > 0.9 * Math.max(a.w, a.h) && !apart(a, b);
   const found = (["x", "y"] as const).flatMap((axis) => rowsAlong(leads, axis, () => 30, link));
   // Two pads far apart are one part (a heatsink's pins, a big capacitor) only when each is the other's nearest alike pad.
   const alikeNear = nearestOf(leads, sameLead);

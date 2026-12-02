@@ -472,3 +472,52 @@ describe("a part lying between two holes", () => {
     expect(fps[0].pads).toHaveLength(2);
   });
 });
+
+describe("the print keeps parts apart", () => {
+  const frame = (x0: number, y0: number, x1: number, y1: number): OutlineHint => ({ x0, y0, x1, y1 });
+
+  it("does not make a pin header of two-hole parts standing side by side, each in its own outline", () => {
+    // Four upright two-hole parts 2.5 mm apart, holes 5 mm apart: by the copper alone a 2 × 4 pin grid.
+    const holes = [0, 1, 2, 3].flatMap((i) => [ring(10 + i * 2.5, 10, 1.7, 0.85), ring(10 + i * 2.5, 15, 1.7, 0.85)]);
+    expect(findFootprints(both([], holes)).map((f) => f.pads.length)).toEqual([8]);
+    const outlines = [0, 1, 2, 3].map((i) => frame(8.9 + i * 2.5, 8.8, 11.1 + i * 2.5, 16.2));
+    const fps = findFootprints(both([], holes), { outlines: { top: outlines } });
+    expect(fps.map((f) => [f.pads.length, f.rotation])).toEqual([[2, 90], [2, 90], [2, 90], [2, 90]]);
+  });
+
+  it("does not make a strip of single pads in a line, each printed with its own outline", () => {
+    const pads = [0, 1, 2].map((i) => ring(10 + i * 5, 10, 2.4, 1.2));
+    expect(findFootprints(both([], pads)).map((f) => f.pads.length)).toEqual([3]);
+    const outlines = [0, 1, 2].map((i) => frame(8.4 + i * 5, 8.4, 11.6 + i * 5, 11.6));
+    expect(findFootprints(both([], pads), { outlines: { top: outlines } }).map((f) => f.pads.length)).toEqual([1, 1, 1]);
+  });
+
+  it("still reads a header whose one outline holds every pin, also with a square printed round pin 1", () => {
+    const header = pins(10, 10, 4, 1, 2.54, 0, 1.7, 1);
+    const body = frame(8.5, 8.5, 19.2, 11.5);
+    const pinOne = frame(8.9, 8.9, 11.1, 11.1);
+    for (const outlines of [[body], [body, pinOne]]) {
+      const fps = findFootprints(both([], header), { outlines: { top: outlines } });
+      expect(fps.map((f) => f.pads.length)).toEqual([4]);
+    }
+    // A ring printed round every pad, the size of the pad: the pads' own marks, not four parts.
+    const rings = header.map((p) => frame(p.x - 0.9, p.y - 0.9, p.x + 0.9, p.y + 0.9));
+    expect(findFootprints(both([], header), { outlines: { top: rings } }).map((f) => f.pads.length)).toEqual([4]);
+    // Drawn as two boxes sharing a side: one round pin 1, one round the other three.
+    const split = [frame(8.73, 8.73, 11.27, 11.27), frame(11.27, 8.73, 18.89, 11.27)];
+    expect(findFootprints(both([], header), { outlines: { top: split } }).map((f) => f.pads.length)).toEqual([4]);
+  });
+
+  it("gives the holes of a chip's land to the chip: a land drawn for a chip or a leaded part is one land", () => {
+    // Four chip lands side by side, each pad with a hole in a ring that overlaps it.
+    const lands = [0, 1, 2, 3].flatMap((i) => twoPads(10 + i * 2.5, 12.5, 1.6, 1.5, 3.4, true));
+    const holes = [0, 1, 2, 3].flatMap((i) => [ring(10 + i * 2.5, 10, 1.7, 0.85), ring(10 + i * 2.5, 15, 1.7, 0.85)]);
+    const fps = findFootprints({ top: [...lands, ...holes], bottom: holes.map((h) => ({ ...h })) });
+    expect(fps.filter((f) => f.tht)).toEqual([]);
+    expect(fps.filter((f) => !f.tht).map((f) => f.pads.length)).toEqual([2, 2, 2, 2]);
+    // A hole that only stands near a pad is still a lead.
+    const apart = findFootprints({ top: [...twoPads(10, 12.5, 1.6, 1.5, 3.4, true), ring(14, 10, 1.7, 0.85), ring(14, 15, 1.7, 0.85)], bottom: [] });
+    expect(apart.filter((f) => f.tht).flatMap((f) => f.pads)).toHaveLength(2);
+  });
+});
+

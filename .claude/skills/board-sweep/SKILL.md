@@ -53,6 +53,10 @@ position file's point lies on.
 | No land | No land under the position file's point | Pads not found (`copper-pads.ts`) or not grouped; also parts with no pads (logos, fiducials): look before fixing |
 | Printed | Parts minus those with nothing printed by them | Dense boards hide their designators: nobody can read those off a silkscreen, and they are not held against the reader |
 
+"Not read" is told from "nothing printed" by looking for letter-sized strokes of the board's own lettering height by
+the land. On a dense board that is an upper bound — the ends of outlines can pass for letters — so look at the
+picture before chasing a font: a part with a red cross and no lettering near it has nothing printed.
+
 **Boards read on their own** have no position file: only their health is told — how many printed designators got a
 land, and how many lands of two pads or more got no name. A through-hole board with many unnamed two-pad lands and
 few names tied is the axial-part fault of Phase 60 in another drawing style.

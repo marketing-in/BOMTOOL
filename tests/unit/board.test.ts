@@ -83,10 +83,12 @@ J4         HDR 2X5                  40mm          12mm          40mm          12
     const pos = `## Unit = mm, Angle = deg.
 # Ref     Val                       Package        PosX       PosY       Rot  Side
 C1        1uF, 10V, X5R, 0402       C_0402       2.8750     1.7000   90.0000  bottom
-R1        10k                       R_0402       4.0000     1.7000    0.0000  bottom`;
+R1        10k                       R_0402       4.0000     1.7000    0.0000  bottom
+R2        100 Ohm, 1%, 1/16W, 0402  R_0402       6.0000     1.7000    0.0000  bottom`;
     expect(parseCentroid(splitAlignedTable(pos)).placements.map((p) => [p.refDes, p.value, p.footprint, p.x, p.side])).toEqual([
       ["C1", "1uF, 10V, X5R, 0402", "C_0402", 2.875, "BOTTOM"],
       ["R1", "10k", "R_0402", 4, "BOTTOM"],
+      ["R2", "100 Ohm, 1%, 1/16W, 0402", "R_0402", 6, "BOTTOM"],
     ]);
   });
 

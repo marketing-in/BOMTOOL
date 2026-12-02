@@ -146,7 +146,8 @@ export function splitAlignedTable(text: string): string[][] {
     // too many — as many as the row is longer than the header, or more when a later column (the comment) is empty.
     const order = [...new Set([cols.value, cols.footprint, header.length - 1, ...header.map((_, i) => i)].filter((c): c is number => c !== undefined && c !== cols.x && c !== cols.y))];
     let cells: string[] | undefined;
-    for (let extra = Math.max(1, t.length - header.length); extra <= 3 && !cells; extra++) cells = order.map((c) => [...t.slice(0, c), t.slice(c, c + extra + 1).join(" "), ...t.slice(c + extra + 1)]).find(fits);
+    const least = Math.max(1, t.length - header.length);
+    for (let extra = least; extra <= least + 3 && !cells; extra++) cells = order.map((c) => [...t.slice(0, c), t.slice(c, c + extra + 1).join(" "), ...t.slice(c + extra + 1)]).find(fits);
     out.push(cells ?? t);
   }
   return out;

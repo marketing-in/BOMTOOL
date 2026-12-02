@@ -185,6 +185,19 @@ describe("panels", () => {
     expect(findGrid([rect(0, 0, 80, 60)])).toBeNull();
   });
 
+  it("does not call a board a panel because two small shapes repeat in its outline layer", () => {
+    // One 120 × 60 mm board with two break-off tabs drawn in the outline layer, a trace crossing each.
+    const board: CfShape[] = [rect(0, 0, 120, 60), rect(20, 28, 8, 4), rect(60, 28, 8, 4)];
+    const grid = findGrid(board)!;
+    expect(grid).toMatchObject({ columns: 2, rows: 1, unit: { width: 8, height: 4 } });
+    const copper: CfShape[] = [pad(24, 30), pad(64, 30)];
+    for (let i = 0; i < 40; i++) copper.push(pad(5 + (i % 10) * 11, 6 + Math.floor(i / 10) * 14));
+    // Each window holds one shape, alike — but together they hold two of forty-two: the board is elsewhere.
+    expect(sameInEvery(grid, copper)).toBe(false);
+    // The same two windows holding all there is would be a (very small) panel.
+    expect(sameInEvery(grid, [pad(24, 30), pad(64, 30)])).toBe(true);
+  });
+
   it("does not take the four corners of a railed frame for a 2 × 2 panel of tiny boards (the Ti-Circle upload)", () => {
     // One 130 × 130 mm piece in a 140 mm frame: 5 mm rails all round, drawn as four lines right across.
     const outline: CfShape[] = [
@@ -303,3 +316,34 @@ describe("a single board from a CAM station", () => {
     expect(notes).toEqual([]);
   });
 });
+
+describe("a drawing sheet on the outline layer", () => {
+  const copper = writeGerber([pad(5, 5), pad(55, 5), pad(5, 35), pad(55, 35), pad(30, 20)], { fileFunction: "Copper,L1,Top" });
+  const holes = writeExcellon([{ x: 4, y: 4, d: 0.4 }, { x: 56, y: 4, d: 0.4 }, { x: 4, y: 36, d: 0.4 }, { x: 56, y: 36, d: 0.4 }, { x: 30, y: 20, d: 0.4 }]);
+  const set = (outline: CfShape[]) => [
+    { name: "board.GTL", text: copper },
+    { name: "board.GKO", text: writeGerber(outline, {}) },
+    { name: "board.DRL", text: holes },
+  ];
+  const sizeOf = (text: string) => {
+    const b = boundsOf(parseGerber(text, "board.GKO").objects as unknown as CfShape[])!;
+    return [Math.round(b.maxX - b.minX), Math.round(b.maxY - b.minY)];
+  };
+
+  it("keeps the board's own edge and drops the sheet round it", () => {
+    // The 60 × 40 mm board's edge, and an A4-sized frame with a title block far outside it.
+    const { gerbers, notes } = normaliseBoardSet(set([rect(0, 0, 60, 40), rect(-100, -90, 297, 210), rect(120, -90, 77, 30)]));
+    expect(sizeOf(gerbers.find((g) => g.name === "board.GKO")!.text)).toEqual([60, 40]);
+    expect(notes.join(" ")).toMatch(/drawing sheet 297 × 210 mm; the board's own edge \(60 × 40 mm\) is used/);
+  });
+
+  it("leaves a board alone whose edge is its only outline, however much of it is bare", () => {
+    // Copper in one corner of a long board: there is no inner edge round the copper to fall back on.
+    const { gerbers, notes } = normaliseBoardSet(set([rect(0, 0, 300, 200)]));
+    expect(sizeOf(gerbers.find((g) => g.name === "board.GKO")!.text)).toEqual([300, 200]);
+    expect(notes.join(" ")).not.toMatch(/drawing sheet/);
+    // And a plain board is not touched at all.
+    expect(normaliseBoardSet(set([rect(0, 0, 60, 40)])).notes.join(" ")).not.toMatch(/drawing sheet/);
+  });
+});
+

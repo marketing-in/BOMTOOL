@@ -163,7 +163,8 @@ export function findGrid(outline: CfShape[]): PanelGrid | null {
 
 /**
  * Is every window a copy of the same board? Counts the artwork in each: a real panel has the same number of shapes
- * in every board. Cut-outs in one board, or a board that happens to be divided by a line, do not.
+ * in every board, and its boards together hold most of the artwork. Cut-outs in one board, a board that happens to
+ * be divided by a line, or small shapes that repeat in the outline layer do not.
  */
 export function sameInEvery(grid: PanelGrid, artwork: CfShape[]): boolean {
   const counts = new Array<number>(grid.windows.length).fill(0);
@@ -176,7 +177,11 @@ export function sameInEvery(grid: PanelGrid, artwork: CfShape[]): boolean {
   }
   const max = Math.max(...counts);
   const min = Math.min(...counts);
-  return min >= 1 && max - min <= Math.max(2, max * 0.03);
+  // The boards of a panel hold its artwork; the rails carry a few marks at most. Windows that hold a small part of
+  // it are something else that repeats in the outline layer — break-off tabs, slots, a pair of cut-outs — and
+  // cutting the set down to one of them would throw the board away.
+  const held = counts.reduce((n, c) => n + c, 0);
+  return min >= 1 && max - min <= Math.max(2, max * 0.03) && held >= artwork.length * 0.6;
 }
 
 /** The shapes of one board, moved so its lower-left corner is 0,0. `margin` lets silkscreen overhang the edge. */

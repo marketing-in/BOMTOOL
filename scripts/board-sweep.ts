@@ -171,8 +171,12 @@ async function scoreBoard(b: CorpusBoard, root: string, out: string, pictures: b
       const lettering = (side: Side): Mark[] => {
         const S = side === "TOP" ? top : bottom;
         const out: Mark[] = S.labels.filter((l) => !names.has(l.text.toUpperCase())).map((l) => ({ x: l.x, y: l.y }));
-        // Unread letters: two letter-sized strokes of one height standing side by side on one line, either way up.
-        const glyphs = S.outlines.map((o) => ({ ...o, w: o.x1 - o.x0, h: o.y1 - o.y0 }));
+        // Unread letters: two letter-sized strokes of one height standing side by side on one line, either way up —
+        // and of the height this board prints its designators in (the middle height of the names that were read),
+        // so that the ends of outlines and polarity marks beside a part are not taken for lettering.
+        const heights = S.labels.filter((l) => names.has(l.text.toUpperCase())).map((l) => l.height).sort((a, b) => a - b);
+        const usual = heights.length ? heights[heights.length >> 1] : 0;
+        const glyphs = S.outlines.map((o) => ({ ...o, w: o.x1 - o.x0, h: o.y1 - o.y0 })).filter((g) => !usual || Math.abs(Math.max(g.w, g.h) - usual) <= 0.22 * usual);
         for (const [along, across] of [["x", "y"], ["y", "x"]] as const) {
           const tall = (g: (typeof glyphs)[number]) => (across === "y" ? g.h : g.w);
           const wide = (g: (typeof glyphs)[number]) => (across === "y" ? g.w : g.h);
@@ -192,7 +196,6 @@ async function scoreBoard(b: CorpusBoard, root: string, out: string, pictures: b
       for (const t of best!.pts) {
         const p = placed.get(t.refDes);
         const f = p ? fpOf.get(p.footprintId) : undefined;
-        const landThere = footprints.some((g) => (g.tht || g.side === t.side) && inBox(g, t.x, t.y, 1));
         let ok = false;
         if (p && f) {
           ok = inBox(f, t.x, t.y, 1);

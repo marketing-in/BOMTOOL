@@ -285,8 +285,11 @@ describe("outlines", () => {
     // Four corner marks are one outline.
     expect(at(60, 30, 66, 36)).toEqual([{ x0: 60, y0: 30, x1: 66, y1: 36, closed: false, round: false, strokes: 4 }]);
     expect(outlines.filter((o) => o.x0 >= 60 && o.x1 <= 66 && o.y0 >= 30 && o.y1 <= 36)).toHaveLength(1);
-    // Brackets stand in a row like letters do; they are outlines all the same.
-    expect(outlines.filter((o) => o.y0 >= 43.9 && o.y1 <= 45.5 && !o.closed)).toHaveLength(4);
+    // Brackets stand in a row like letters do; they are outlines all the same — the two round one part are one
+    // outline round it, as four corner marks are.
+    const pairs = outlines.filter((o) => o.y0 >= 43.9 && o.y1 <= 45.5 && !o.closed);
+    expect(pairs).toHaveLength(2);
+    for (const o of pairs) expect(o.x1 - o.x0).toBeGreaterThan(1);
   });
 
   it("keeps the shape of an outline that is no plain box, and only then", () => {
@@ -372,3 +375,21 @@ describe("a coarse-grid CAD font", () => {
     expect(labels.map((l) => l.text)).toEqual(["U12"]);
   });
 });
+
+describe("brackets round a part", () => {
+  it("reads two facing brackets as one outline, upright or lying down", () => {
+    // "[ ]" round a pad 3 mm wide, and the same turned a quarter round another.
+    const upright = brackets(10, 10, 13, 12.7);
+    const lying = `M ${mm(20)} ${mm(10.4)} ${mm(20)} ${mm(10)} ${mm(22.7)} ${mm(10)} ${mm(22.7)} ${mm(10.4)} M ${mm(20)} ${mm(12.6)} ${mm(20)} ${mm(13)} ${mm(22.7)} ${mm(13)} ${mm(22.7)} ${mm(12.6)}`;
+    const { outlines } = readSilk(drawing(stroked(`${upright} ${lying}`, 0.15)), { mirrored: false });
+    expect(outlines.map((o) => [o.x0, o.y0, o.x1, o.y1]).sort((a, b) => a[0] - b[0])).toEqual([[10, 10, 13, 12.7], [20, 10, 22.7, 13]]);
+  });
+
+  it("leaves a lone bracket as it is", () => {
+    const one = `M ${mm(10.4)} ${mm(10)} ${mm(10)} ${mm(10)} ${mm(10)} ${mm(12.7)} ${mm(10.4)} ${mm(12.7)}`;
+    const { outlines } = readSilk(drawing(stroked(one, 0.15)), { mirrored: false });
+    expect(outlines).toHaveLength(1);
+    expect(outlines[0].x1 - outlines[0].x0).toBeLessThan(1);
+  });
+});
+
