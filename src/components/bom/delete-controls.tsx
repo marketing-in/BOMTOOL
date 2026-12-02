@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
-import { deleteBomRevision, removeBomBoardFiles } from "@/app/(app)/boms/delete-actions";
+import { bomDeleteImpact, deleteBomRevision, removeBomBoardFiles } from "@/app/(app)/boms/delete-actions";
 import { deleteQuickLook } from "@/app/(app)/viewer/actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -113,8 +113,11 @@ function ConfirmButton({
   confirmLabel,
   done,
   size = "default",
+  short,
 }: {
   label: string;
+  /** A word beside the icon on the small button, where the full label is only read out. */
+  short?: string;
   title: string;
   body: React.ReactNode;
   action: () => Promise<{ error?: string; message?: string }>;
@@ -127,8 +130,8 @@ function ConfirmButton({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" className={size === "sm" ? "h-8 px-2 text-xs" : "h-9"} aria-label={label}>
-          <Trash2 className="size-4 text-destructive" aria-hidden /> {size === "sm" ? null : label}
+        <Button variant="outline" className={size === "sm" ? "h-8 gap-1.5 px-2 text-xs" : "h-9"} aria-label={label} title={size === "sm" ? label : undefined}>
+          <Trash2 className="size-4 text-destructive" aria-hidden /> {size === "sm" ? (short ?? null) : label}
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
@@ -163,22 +166,60 @@ function ConfirmButton({
   );
 }
 
-/** On the Gerbers step: removes the Gerbers and part positions; the BoM itself stays. */
-export function RemoveBoardFilesButton({ revisionId }: { revisionId: string }) {
+/**
+ * The two delete buttons of a BoM card: the BoM itself (the same dialog as the BoM's More menu — what goes with it is
+ * looked up when the button is pressed) and, when it has them, its Gerbers alone.
+ */
+export function BomCardDelete({ revisionId, name, hasBoard }: { revisionId: string; name: string; hasBoard: boolean }) {
+  const [impact, setImpact] = useState<RevisionImpact | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  return (
+    <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+      {hasBoard ? <RemoveBoardFilesButton revisionId={revisionId} compact name={name} /> : null}
+      <Button
+        variant="outline"
+        className="h-8 gap-1.5 px-2 text-xs"
+        disabled={pending}
+        aria-label={`Delete the BoM ${name}`}
+        title="Delete this BoM"
+        onClick={() =>
+          start(async () => {
+            const res = await bomDeleteImpact(revisionId);
+            if (!res.impact) {
+              toast.error(res.error ?? "That BoM could not be read.");
+              return;
+            }
+            setImpact(res.impact);
+            setOpen(true);
+          })
+        }
+      >
+        {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4 text-destructive" aria-hidden />} BoM
+      </Button>
+      {impact ? <DeleteRevisionDialog revisionId={revisionId} impact={impact} open={open} onOpenChange={setOpen} /> : null}
+    </div>
+  );
+}
+
+/** On the Gerbers step and on a BoM card: deletes the Gerbers and part positions; the BoM itself stays. */
+export function RemoveBoardFilesButton({ revisionId, compact = false, name }: { revisionId: string; compact?: boolean; name?: string }) {
   const router = useRouter();
   return (
     <ConfirmButton
-      label="Remove board files"
-      title="Remove the board files?"
+      label={compact ? `Delete the Gerbers of ${name ?? "this BoM"}` : "Delete Gerbers"}
+      short={compact ? "Gerbers" : undefined}
+      size={compact ? "sm" : "default"}
+      title="Delete the Gerbers?"
       body={
         <>
           <p>The Gerbers, the board drawn from them and every part position are deleted. The BoM lines and their sources stay.</p>
         </>
       }
-      confirmLabel="Remove board files"
+      confirmLabel="Delete Gerbers"
       action={() => removeBomBoardFiles(revisionId)}
       done={(m) => {
-        toast.success(m ?? "Board files removed");
+        toast.success(m ?? "Gerbers deleted");
         router.refresh();
       }}
     />

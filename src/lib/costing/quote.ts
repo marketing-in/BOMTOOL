@@ -104,6 +104,34 @@ export function defaultQuantities(buildQty: number): number[] {
   return [...new Set([base, niceQty(base * 2), niceQty(base * 5)])].filter((x) => x >= base).sort((a, b) => a - b);
 }
 
+/** How many quantities are priced side by side. */
+export const MAX_QUANTITIES = 4;
+
+/**
+ * A list of quantities that holds the build quantity. Every step prices the BoM at its build quantity, so that
+ * quantity is always one of the columns: added when missing, and when that makes too many, the one furthest from it
+ * (by ratio) goes.
+ */
+export function quantitiesWith(list: number[], buildQty: number): number[] {
+  const base = Math.max(1, Math.round(buildQty));
+  const all = [...new Set([...list.filter((q) => Number.isFinite(q) && q >= 1).map(Math.round), base])];
+  while (all.length > MAX_QUANTITIES) {
+    const far = all.filter((q) => q !== base).sort((a, b) => Math.abs(Math.log(b / base)) - Math.abs(Math.log(a / base)))[0];
+    all.splice(all.indexOf(far), 1);
+  }
+  return all.sort((a, b) => a - b);
+}
+
+/**
+ * The quantities to price after the build quantity changes: the usual three for the new quantity when the list was
+ * still the usual three for the old one (nobody chose it), else the chosen list with the new quantity in it.
+ */
+export function quantitiesAfter(list: number[], oldBuildQty: number, newBuildQty: number): number[] {
+  const usual = defaultQuantities(oldBuildQty);
+  const untouched = list.length === usual.length && [...list].sort((a, b) => a - b).every((q, i) => q === usual[i]);
+  return untouched || !list.length ? defaultQuantities(newBuildQty) : quantitiesWith(list, newBuildQty);
+}
+
 /** "100, 500 1k" → [100, 500, 1000]: up to four distinct positive quantities, ascending. */
 export function parseQuantities(text: string): number[] {
   const nums = text

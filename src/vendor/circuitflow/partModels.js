@@ -6,6 +6,16 @@
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
 const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal']);
 
+// The radius of a film resistor's body along its length (t from 0 at one end to 1 at the other): rounded ends, a
+// cap over each end and a waist about a sixth slimmer between the caps.
+function axialRadius(t,r){
+ const e=Math.min(t,1-t),round=.07,cap=.24,waist=.31;
+ if(e<round){const k=1-e/round;return r*Math.sqrt(Math.max(0,1-k*k*.72))}
+ if(e<cap)return r;
+ if(e<waist){const k=(e-cap)/(waist-cap),s=k*k*(3-2*k);return r*(1-.16*s)}
+ return r*.84;
+}
+
 export function modelKind(p){
  if(p.model&&MODELS.has(p.model))return p.model;
  const pkg=String(p.package||''),val=String(p.value||p.mpn||''),both=pkg+' '+val,type=p.type;
@@ -89,7 +99,13 @@ export function buildBody(THREE,p,s,{mat,partPads}){
  const marked=(bg,lines)=>{const tex=markingTexture(THREE,lines,w/d,bg);if(!tex)return black;const top=new THREE.MeshStandardMaterial({map:tex,roughness:.7,metalness:.05});const side=mat(parseInt(bg.slice(1),16),.1,.72);return [side,side,top,side,side,side]};
  const label=[String(p.mpn||p.value||'').slice(0,16),String(p.ref)].filter(Boolean);
  switch(kind){
-  case 'axial':{const r=Math.min(d,h)/2;geo=new THREE.CylinderGeometry(r,r,w,32);geo.rotateZ(Math.PI/2);material=mat(tone(0xd8d4c8),.02,.62);break}
+  case 'axial':{const r=Math.min(d,h)/2;
+   // A film resistor (it has colour bands): the lacquered body of a real one — a cap at each end, a slimmer waist
+   // between them, the ends rounded down to the leads. Anything else axial (a diode, a power resistor) is a cylinder.
+   if(p.bands&&p.bands.length){const pts=[];for(let i=0;i<=48;i++){const t=i/48;pts.push(new THREE.Vector2(Math.max(.0001,axialRadius(t,r)),(t-.5)*w))}
+    geo=new THREE.LatheGeometry(pts,36);geo.rotateZ(-Math.PI/2);material=mat(tone(0xd9c39a),.02,.42)}
+   else{geo=new THREE.CylinderGeometry(r,r,w,32);geo.rotateZ(Math.PI/2);material=mat(tone(0xd8d4c8),.02,.62)}
+   break}
   case 'buzzer':{const r=Math.min(w,d)/2;geo=new THREE.CylinderGeometry(r,r,h,40);material=mat(0x1b1b1d,.08,.55);break}
   case 'terminal':{geo=new THREE.BoxGeometry(w,h,d);material=mat(tone(0x2f8a43),.05,.55);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
@@ -164,8 +180,13 @@ export function buildBody(THREE,p,s,{mat,partPads}){
    for(const sgn of [-1,1]){
     const run=add(mesh,new THREE.CylinderGeometry(lead,lead,out,10),metal,sgn*(w/2+out/2),0,0);run.rotation.z=Math.PI/2;
     add(mesh,new THREE.CylinderGeometry(lead,lead,h/2+.02,10),metal,sgn*reach,-(h/2+.02)/2,0);
-    // A resistor's end caps; a diode has none.
-    if(!p.band)add(mesh,new THREE.CylinderGeometry(r*1.02,r*1.02,w*.05,24),mat(0xb9b5a8,.05,.6),sgn*(w/2-w*.025),0,0).rotation.z=Math.PI/2}
+    // A plain power resistor's end caps; a banded film resistor and a diode have none.
+    if(!p.band&&!(p.bands&&p.bands.length))add(mesh,new THREE.CylinderGeometry(r*1.02,r*1.02,w*.05,24),mat(0xb9b5a8,.05,.6),sgn*(w/2-w*.025),0,0).rotation.z=Math.PI/2}
+   // Its colour bands, read from the −x end: the figures and the multiplier close together from the first cap on,
+   // the tolerance set apart on the far cap. Each hugs the body where it sits.
+   if(p.bands&&p.bands.length){const n=p.bands.length,first=-.34,last=.34,inner=n>2?(n===4?.2:.16):0;
+    p.bands.forEach((hex,i)=>{const at=n===1?0:i===n-1?last:first+i*inner,t=at+.5,rb=axialRadius(t,r)*1.015;
+     add(mesh,new THREE.CylinderGeometry(rb,rb,w*(n>=5?.06:.075),28),mat(parseInt(String(hex).replace('#',''),16),.05,.45),at*w,0,0).rotation.z=Math.PI/2})}
    // A diode's band round its cathode end (pin 1, −x).
    if(p.band)add(mesh,new THREE.CylinderGeometry(r*1.03,r*1.03,w*.14,28),mat(parseInt(String(p.band).replace('#',''),16),.3,.5),-(w/2-w*.16),0,0).rotation.z=Math.PI/2;
    break}

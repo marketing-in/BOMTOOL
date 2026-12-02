@@ -60,6 +60,11 @@ export type BodySpec = {
   /** A polarised axial part's band (a diode's cathode), its colour: drawn round the body's pin-1 end (−x). */
   band?: string;
   /**
+   * A leaded resistor's colour bands in reading order, the tolerance last, as colours to paint (IEC 60062:
+   * src/knowledge/resistor-colours.ts). The first band is at the body's pin-1 end (−x).
+   */
+  bands?: string[];
+  /**
    * The solder pins in one row, when they are not one per pole: [how many, how far apart in mm]. A high-current
    * terminal block stands on two pins a pole; the land drilled for it says so (`terminalOnCopper`).
    */

@@ -26,7 +26,9 @@ const NODE: Record<Level, string> = {
 export default async function RouteSection({ id }: { id: string }) {
   const [data, pc] = await Promise.all([getViewerData(id, await getDisplayCurrency()), processCheckFor(id).catch(() => null)]);
   if (!data) notFound();
-  const steps = data.route;
+  // The process the board goes through. Preparation (kitting, baking) is the stores' work before the line, not a
+  // step of the route shown here; it still counts in the costing and in the paste and joints figures.
+  const steps = data.route.filter((s) => s.stage !== "prep");
   const checked = new Map((pc?.check.steps ?? []).map((s) => [s.key, s]));
   const lines = [...new Set(steps.map((s) => s.where?.line).filter((x): x is string => !!x))];
   const smtPasses = new Set(steps.filter((s) => s.stage === "smt").map((s) => s.side)).size;

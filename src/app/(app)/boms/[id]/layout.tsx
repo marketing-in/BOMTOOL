@@ -1,6 +1,8 @@
 import { workflowFor } from "@/server/workflow";
 import { ensureLookedUp } from "@/server/jobs";
 import { db } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
+import { can } from "@/lib/rbac";
 import { bringUpToDate } from "@/server/up-to-date";
 
 /** A look-up or a price refresh started from a BoM's page runs on after the page is sent: give it the time. */
@@ -19,6 +21,8 @@ export default async function BomLayout({ children, params }: { children: React.
   await bringUpToDate(db, id);
   const wf = await workflowFor(id);
   if (!wf) return <>{children}</>;
+  // For the foot of the last step: the work order this BoM already has in the Factory part, and who may start one.
+  const [user, work] = await Promise.all([requireUser(), db.workOrder.findFirst({ where: { bomRevisionId: id, status: { notIn: ["DONE", "CANCELLED"] } }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } })]);
   // Part numbers still to look up at the distributors (a BoM uploaded before the keys were set): started here, once.
   await ensureLookedUp(id).catch((e) => console.error(`[jobs] look-up of ${id} could not start`, e));
   return (
@@ -27,7 +31,7 @@ export default async function BomLayout({ children, params }: { children: React.
       <div className="min-w-0">
         <BomTopBar id={id} name={wf.name} />
         {children}
-        <WorkflowFooter id={id} matchBlocked={wf.matchBlocked} heldNote={wf.matchHeld} />
+        <WorkflowFooter id={id} matchBlocked={wf.matchBlocked} heldNote={wf.matchHeld} work={work} canStart={can(user.role, "workorder.write")} />
       </div>
     </div>
   );

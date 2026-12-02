@@ -11,7 +11,7 @@ import { estimatePcb, type PcbFacts } from "@/lib/costing/pcb";
 import { processCosts, type NreItem, type ProcessCost } from "@/lib/costing/process";
 import { customBoxSpec, estimateCustomBox, machiningCost, type MakerStyle } from "@/lib/costing/box";
 import { componentsCost, type LineCost } from "@/lib/costing/components";
-import { defaultQuantities, quoteForQty, readRates, type QtyQuote } from "@/lib/costing/quote";
+import { defaultQuantities, quoteForQty, readRates, type QtyQuote, quantitiesWith } from "@/lib/costing/quote";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
 import { analyseBox, boxVerdict, type KitLine } from "@/lib/board/box";
 import { matchFabs, type BoardCapabilities, type BoxCapabilities } from "@/lib/supply-chain";
@@ -214,7 +214,9 @@ export const getBuild = cache(async (revisionId: string) => {
   const rev = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { buildQty: true, bom: { select: { project: { select: { boardSpec: true, stage: true } } } } } });
   if (!rev) return null;
   const rates = readRates(draft?.rates, DEFAULT_RATES);
-  const quantities = draft?.quantities.length ? [...draft.quantities].sort((a, b) => a - b) : defaultQuantities(rev.buildQty);
+  // One build quantity for the whole BoM (BomRevision.buildQty): every step prices at it, so it is always among the
+  // quantities priced side by side — also for a draft saved when the build quantity was another.
+  const quantities = draft?.quantities.length ? quantitiesWith(draft.quantities, rev.buildQty) : defaultQuantities(rev.buildQty);
   const refQty = quantities.includes(rev.buildQty) ? rev.buildQty : quantities[0];
   const pins = readPins(draft?.lines);
   // The whole-BoM sourcing choice sits beside the per-line pins (src/lib/costing/strategy.ts).

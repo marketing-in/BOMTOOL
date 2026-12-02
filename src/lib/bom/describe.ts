@@ -77,7 +77,8 @@ export function parseDescription(...parts: (string | null | undefined)[]): Parse
   const res =
     text.match(/(?<![\w.])(\d+(?:\.\d+)?\s*[kKM]?)\s*(?:Ω|ohms?)(?!\w)/i) ??
     text.match(/(?<![\w.])(\d+(?:\.\d+)?[RkKM]\d*)(?![\w.%])/) ??
-    (/\bRES/i.test(text) ? text.match(/(?<![\w.])(\d+(?:\.\d+)?[kKM]?)(?![\w.%])(?!\s*(?:V|W|%|pF|nF|uF))/) : null);
+    // A bare number in a resistor's line — but never half of a fraction: the 1 and the 4 of "1/4W" are a rating.
+    (/\bRES/i.test(text) ? text.match(/(?<![\w./])(\d+(?:\.\d+)?[kKM]?)(?![\w.%/])(?!\s*(?:V|W|%|pF|nF|uF|\/))/) : null);
 
   if (cap && !/\bRES|\bIND/i.test(text)) {
     // "100PF" is picofarads: the prefix is lower case whatever the BoM's typing.

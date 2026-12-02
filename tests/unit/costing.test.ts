@@ -3,7 +3,7 @@ import { DEFAULT_RATES } from "@/data/costing";
 import { estimatePcb, finishFactor, technologyFactor } from "@/lib/costing/pcb";
 import { processCosts, type ProcessStepIn } from "@/lib/costing/process";
 import { customBoxSpec, estimateCustomBox, machiningCost } from "@/lib/costing/box";
-import { defaultQuantities, niceQty, parseQuantities, quoteForQty, readRates } from "@/lib/costing/quote";
+import { defaultQuantities, niceQty, parseQuantities, quoteForQty, readRates, quantitiesAfter, quantitiesWith } from "@/lib/costing/quote";
 import { componentsCost } from "@/lib/costing/components";
 import { ENCLOSURES, boardFits } from "@/lib/board/enclosures";
 
@@ -203,3 +203,24 @@ describe("quantities and rates", () => {
     expect(r.chargeMoqExcess).toBe(false);
   });
 });
+
+describe("one build quantity for every step", () => {
+  it("keeps the build quantity among the quantities priced side by side", () => {
+    expect(quantitiesWith([100, 200, 500], 500)).toEqual([100, 200, 500]);
+    expect(quantitiesWith([100, 200, 500], 300)).toEqual([100, 200, 300, 500]);
+    // Four are the most shown: the one furthest from the build quantity makes room.
+    expect(quantitiesWith([100, 200, 500, 1000], 150)).toEqual([100, 150, 200, 500]);
+    expect(quantitiesWith([10, 100, 1000, 10000], 5000)).toEqual([100, 1000, 5000, 10000]);
+    expect(quantitiesWith([], 250)).toEqual([250]);
+  });
+
+  it("makes the usual list again for a new build quantity, and keeps a chosen list with the new quantity in it", () => {
+    // Never touched: 100 gave 100 · 200 · 500, so 500 gives 500 · 1,000 · 2,500.
+    expect(quantitiesAfter([100, 200, 500], 100, 500)).toEqual([500, 1000, 2500]);
+    // Somebody chose these: they stay, with the build quantity added.
+    expect(quantitiesAfter([50, 250, 1000], 100, 500)).toEqual([50, 250, 500, 1000]);
+    expect(quantitiesAfter([50, 250, 1000], 100, 250)).toEqual([50, 250, 1000]);
+    expect(quantitiesAfter([], 100, 40)).toEqual([40, 100, 200]);
+  });
+});
+

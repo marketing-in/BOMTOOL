@@ -9,9 +9,9 @@ import { getFeasibility } from "@/server/feasibility";
 import { ConsumablesFold, CostFold, ExpensesFold, ShiftsFold } from "@/components/feasibility/sections";
 import { n1 } from "@/components/feasibility/format";
 import { QuantitiesForm, RatesForm } from "@/components/build/build-forms";
+import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { moneyIn, qtyLabel } from "@/components/build/format";
 import { Fold } from "@/components/viz/fold";
-import { cn } from "@/lib/utils";
 import { Kpi } from "@/components/viz/kpi";
 
 /**
@@ -36,18 +36,8 @@ export default async function EstimateSection({ id, searchParams }: { id: string
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div role="group" aria-label="Build quantity" className="flex flex-wrap items-center gap-2">
-          {f.quantities.map((n) => (
-            <Link
-              key={n}
-              href={sectionHref(id, "feasibility", { qty: String(n) })}
-              aria-current={n === f.qty ? "true" : undefined}
-              className={cn("num inline-flex h-10 items-center rounded-md border px-3.5 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring", n === f.qty ? "border-primary bg-primary font-semibold text-primary-foreground" : "bg-card hover:bg-part-soft")}
-            >
-              {qtyLabel(n)}
-            </Link>
-          ))}
-        </div>
+        {/* The BoM's one build quantity: choosing another here changes it for every step. */}
+        <BuildQtyPicker revisionId={id} quantities={f.quantities} current={f.qty} disabled={!edit} />
         {/* The box is not a step: this is the way to its page. */}
         <Link href={`/boms/${id}/build/box`} className="inline-flex h-10 max-w-full items-center gap-2 rounded-md border bg-card px-3.5 text-sm outline-none transition-colors duration-150 hover:bg-part-soft focus-visible:ring-2 focus-visible:ring-ring">
           <Box className="size-4 shrink-0 text-muted-foreground" aria-hidden />

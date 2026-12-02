@@ -144,6 +144,15 @@ describe("scrubbing", () => {
     expect(parseBoardSpec("PCB 2 LAYERS 35 um").layers).toBe(2);
   });
 
+  it("does not read a resistance out of a rating written as a fraction", () => {
+    expect(parseDescription("RES AXIAL 1/4W").resistance).toBeUndefined();
+    expect(parseDescription("RESISTOR 1/2W 5%")).toMatchObject({ power: 0.5, tolerance: 5 });
+    expect(parseDescription("RESISTOR 1/2W 5%").resistance).toBeUndefined();
+    // A value beside the rating is still read.
+    expect(parseDescription("RES 2.2K OHM 1% 1/4W AXIAL")).toMatchObject({ resistance: 2200, power: 0.25, tolerance: 1 });
+    expect(parseDescription("RES 330 1/4W 5%").resistance).toBe(330);
+  });
+
   it("treats a DNP column with 'x' as not placed", () => {
     const rows = [["Ref", "Qty", "MPN", "DNP"], ["R1", "1", "X1", "x"], ["R2", "1", "X2", ""]];
     const lines = scrubRows(rows, 0, autoMap(rows[0]).mapping, aliases);

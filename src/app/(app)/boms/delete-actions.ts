@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { confirmWord } from "@/lib/bom/delete";
+import { confirmWord, type RevisionImpact } from "@/lib/bom/delete";
 import { deleteRevision, removeBoardFiles, revisionImpact } from "@/server/bom-delete";
 
 /**
@@ -36,3 +36,11 @@ export async function removeBomBoardFiles(revisionId: string): Promise<{ error?:
   for (const p of ["board", "viewer", "feasibility", "build/board", ""]) revalidatePath(`/boms/${revisionId}${p ? `/${p}` : ""}`);
   return { message: [r.boards ? "Gerbers removed" : null, r.placements ? `${r.placements} part positions removed` : null].filter(Boolean).join(" · ") };
 }
+
+/** What deleting a revision would take with it: asked when the delete button of a BoM card is pressed. */
+export async function bomDeleteImpact(revisionId: string): Promise<{ impact?: RevisionImpact; error?: string }> {
+  await requireUser("bom.write");
+  const impact = await revisionImpact(db, revisionId);
+  return impact ? { impact } : { error: "That BoM revision no longer exists." };
+}
+

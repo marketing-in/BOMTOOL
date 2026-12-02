@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { after } from "next/server";
 import { db } from "@/lib/db";
+import { requireUser } from "@/lib/auth";
+import { can } from "@/lib/rbac";
 import { allBehind, allDone, bringAllUpToDate } from "@/server/up-to-date";
 import Form from "next/form";
 import { Upload, Search } from "lucide-react";
@@ -32,7 +34,9 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
       void all().catch(() => undefined);
     }
   }
-  const [all, filters] = await Promise.all([bomCards(), searchParams]);
+  const [all, filters, user] = await Promise.all([bomCards(), searchParams, requireUser()]);
+  // Who may delete a BoM or its Gerbers sees the delete buttons on every card.
+  const manage = can(user.role, "bom.write");
   const query = filters.q?.trim().toLowerCase() ?? "";
   const cards = all.filter((b) => (!query || `${b.name} ${b.customer} ${b.partNumber ?? ""}`.toLowerCase().includes(query)) && (!filters.stage || b.stage === filters.stage));
 
@@ -67,7 +71,7 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
       {cards.length ? (
         <>
           <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
-            {cards.map((b) => <BomCard key={b.id} b={b} />)}
+            {cards.map((b) => <BomCard key={b.id} b={b} manage={manage} />)}
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
             <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="How to read the bar of steps">

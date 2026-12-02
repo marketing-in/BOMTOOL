@@ -318,13 +318,13 @@ function Electrolytic({ W, H, look }: { W: number; H: number; look: Look }) {
   );
 }
 
-function Axial({ L, W, pitch, look }: { L: number; W: number; pitch: number; look: Look }) {
+function Axial({ L, W, pitch, look, colours, cathode }: { L: number; W: number; pitch: number; look: Look; /** A resistor's own colour bands, the tolerance last. */ colours?: string[]; /** A diode's band. */ cathode?: string }) {
   const r = W / 2;
   const z = r + 0.3;
   const reach = Math.max(L / 2 + 0.6, pitch / 2);
-  const resistor = look.c === "#c8a878";
-  // Resistor colour bands, or the single cathode band of a diode.
-  const bands = look.tinted ? [] : resistor ? [["#7a4a21", -0.3], ["#111111", -0.12], ["#c0392b", 0.06], ["#c9a227", 0.32]] : [["#c9ccd2", -0.3]];
+  // The resistor's own colour bands (figures and multiplier together, the tolerance set apart), or a diode's one band.
+  const own = colours?.length ? colours.map((c, i, a) => [c, a.length === 1 ? 0 : i === a.length - 1 ? 0.34 : -0.34 + i * (a.length === 4 ? 0.2 : 0.16)] as [string, number]) : null;
+  const bands = look.tinted ? [] : (own ?? [[cathode ?? "#c9ccd2", -0.3]]);
   return (
     <>
       <mesh position={[0, 0, z]} rotation={[0, 0, Math.PI / 2]} castShadow>
@@ -377,7 +377,7 @@ export function ShapedBody({ body, look }: { body: BodySpec; look: Look }) {
     case "buzzer":
       return <Buzzer W={W} H={Math.max(3, H)} look={look} />;
     case "axial":
-      return <Axial L={L} W={W} pitch={body.pitch || L + 4} look={look} />;
+      return <Axial L={L} W={W} pitch={body.pitch || L + 4} look={look} colours={body.bands} cathode={body.band} />;
     default:
       return null;
   }

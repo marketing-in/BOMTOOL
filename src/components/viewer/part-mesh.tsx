@@ -79,7 +79,7 @@ function studioBody(body: BodySpec, tint: string | null, marking: string | null,
   const model = body.shape ? SHAPE_MODEL[body.shape] : undefined;
   if (!model) return null;
   const mat: StudioMaterial = (color, metalness = 0.1, roughness = 0.6) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
-  const part = { ref: "", value: "", mpn: marking ?? "", package: "", type: "other", w: body.length, d: body.width, h: body.height, model, pins: body.pins, pitch: body.pitch, color: body.color, ...(body.band ? { band: body.band } : {}), ...sink };
+  const part = { ref: "", value: "", mpn: marking ?? "", package: "", type: "other", w: body.length, d: body.width, h: body.height, model, pins: body.pins, pitch: body.pitch, color: body.color, ...(body.band ? { band: body.band } : {}), ...(body.bands ? { bands: body.bands } : {}), ...sink };
   const { mesh, h } = buildBody(THREE, part, STUDIO_SCALE, { mat, partPads: () => [] });
   // A risk colour goes on the body itself; leads, pins and tape keep their own.
   if (tint) for (const m of [mesh.material].flat()) (m as THREE.MeshStandardMaterial).color.set(tint);

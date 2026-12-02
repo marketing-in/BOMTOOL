@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { axialDiodeOf, PART_BODIES, PART_BODIES_VERSION, powerPackageOf, wattsOf } from "@/knowledge/part-bodies";
+import { BAND_HEX } from "@/knowledge/resistor-colours";
+import { resistorBands } from "@/lib/board/resistor-bands";
 import { bodyFor, bodyForLine, headerOnCopper, SHAPE_MODEL, THROUGH_HOLE_SHAPES, type BodySpec } from "@/lib/board/bodies";
 import { heatsinkLooks, studioModel, toCircuitflowBoard } from "@/components/viewer/to-circuitflow";
 import { padsFor } from "@/lib/board/artwork";
@@ -362,6 +364,53 @@ describe("an axial resistor by its rating", () => {
     expect(read(line("HOUSE-3", "RES 33 OHM 5% 2W AXIAL"))).toEqual(["axial", 15, 5, 5]);
     expect(read(line("HOUSE-4", "RES 10K OHM AXIAL"))).toEqual(["axial", 6.3, 2.4, 2.4]);
     expect(read(line("HOUSE-5", "RES 0.1 OHM WIREWOUND"))).toEqual(["axial", 11, 4.5, 4.5]);
+  });
+});
+
+describe("a leaded resistor's colour bands", () => {
+  it("writes the value in two figures, a multiplier and the tolerance for 2 % and wider", () => {
+    expect(resistorBands(4700, 5)).toEqual(["yellow", "violet", "red", "gold"]);
+    expect(resistorBands(47, 5)).toEqual(["yellow", "violet", "black", "gold"]);
+    expect(resistorBands(1, 5)).toEqual(["brown", "black", "gold", "gold"]);
+    expect(resistorBands(0.22, 10)).toEqual(["red", "red", "silver", "silver"]);
+    expect(resistorBands(1e6, 2)).toEqual(["brown", "black", "green", "red"]);
+    // No tolerance said: the common 5 %.
+    expect(resistorBands(10_000)).toEqual(["brown", "black", "orange", "gold"]);
+    // ± 20 % is written by leaving the last band off.
+    expect(resistorBands(330, 20)).toEqual(["orange", "orange", "brown"]);
+  });
+
+  it("writes three figures for 1 % and tighter, and whenever two cannot say the value", () => {
+    expect(resistorBands(4750, 1)).toEqual(["yellow", "violet", "green", "brown", "brown"]);
+    expect(resistorBands(4.42, 1)).toEqual(["yellow", "yellow", "red", "silver", "brown"]);
+    expect(resistorBands(100_000, 0.1)).toEqual(["brown", "black", "black", "orange", "violet"]);
+    expect(resistorBands(4750, 5)).toEqual(["yellow", "violet", "green", "brown", "gold"]);
+    // 9.99 rounds up into the next decade without losing a figure.
+    expect(resistorBands(999.9, 1)).toEqual(["brown", "black", "black", "brown", "brown"]);
+  });
+
+  it("gives a zero-ohm link one black band, and nothing for a value the code cannot write", () => {
+    expect(resistorBands(0)).toEqual(["black"]);
+    expect(resistorBands(null)).toBeNull();
+    expect(resistorBands(-5)).toBeNull();
+    expect(resistorBands(0.001, 5)).toBeNull();
+  });
+
+  it("puts a film resistor's own bands on its body, and none on a wirewound one", () => {
+    const film = line("HOUSE-1", "RES 2.2K OHM 5% 1/4W AXIAL");
+    expect(film?.bands).toEqual(["red", "red", "red", "gold"].map((c) => BAND_HEX[c as keyof typeof BAND_HEX]));
+    expect(line("HOUSE-2", "RES 6.8 OHM 0.6W 1% AXIAL")?.bands).toHaveLength(5);
+    expect(line("HOUSE-3", "RES 0.1 OHM 5W WIREWOUND AXIAL")?.bands).toBeUndefined();
+    // A line that gives no value still draws a resistor, without bands it would have to invent.
+    expect(line("HOUSE-4", "RES AXIAL 1/4W", "", "R7")?.bands).toBeUndefined();
+  });
+
+  it("draws the banded body: one band a colour, on a body that is no plain cylinder", () => {
+    const body = line("HOUSE-1", "RES 2.2K OHM 5% 1/4W AXIAL")!;
+    const { mesh } = buildBody(THREE, studioPart(body, { bands: body.bands }), 0.01, { mat: (color: number, metalness = 0.1, roughness = 0.6) => new THREE.MeshStandardMaterial({ color, metalness, roughness }), partPads: () => [] });
+    expect(mesh.geometry.type).toBe("LatheGeometry");
+    const painted = (mesh.children as THREE.Object3D[]).map((c) => `#${((c as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHexString()}`);
+    for (const hex of body.bands!) expect(painted).toContain(hex);
   });
 });
 

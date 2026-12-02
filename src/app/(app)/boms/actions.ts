@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { quantitiesAfter } from "@/lib/costing/quote";
 import { requireUser } from "@/lib/auth";
 import { MAX_BOM_BYTES } from "@/lib/bom/parse";
 import { autoMap, detectHeaderRow, headerSignature, templateMapping } from "@/lib/bom/columns";
@@ -417,7 +418,14 @@ export async function switchToAlternate(lineId: string, altPartId: string): Prom
 export async function setBuildQty(revisionId: string, buildQty: number): Promise<ActionState> {
   await requireUser("bom.write");
   if (!Number.isInteger(buildQty) || buildQty < 1 || buildQty > 10_000_000) return { error: "Build qty must be a whole number ≥ 1." };
+  const before = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { buildQty: true } });
+  if (!before) return { error: "That BoM revision no longer exists." };
   await db.bomRevision.update({ where: { id: revisionId }, data: { buildQty } });
+  // The quantities priced side by side follow: the bare board, the components and the estimate all price at the
+  // build quantity, so a list made for the old one is made again for the new one.
+  const draft = await db.customerQuote.findFirst({ where: { revisionId, status: "DRAFT" }, orderBy: { createdAt: "desc" }, select: { id: true, quantities: true } });
+  if (draft) await db.customerQuote.update({ where: { id: draft.id }, data: { quantities: quantitiesAfter(draft.quantities, before.buildQty, buildQty) } });
   await scoreRevision(db, revisionId);
-  revalidatePath(`/boms/${revisionId}`);
+  revalidatePath(`/boms/${revisionId}`, "layout");
+  revalidatePath("/boms");
 }

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronDown } from "lucide-react";
-import { sectionHref } from "@/lib/bom/workflow";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { lineTimeFor } from "@/server/line-time";
@@ -9,6 +8,7 @@ import { CHIP_ORDER, kindOf, readSpecs } from "@/lib/ops/machines";
 import { PageHeader } from "@/components/data/page-header";
 import { LineFitPanel } from "@/components/ops/line-fit";
 import { Figures } from "@/components/bom/figures";
+import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { cn } from "@/lib/utils";
 
 
@@ -43,6 +43,7 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
   const t = await lineTimeFor(id, Number.isFinite(want) && want > 0 ? want : undefined);
   if (!t) notFound();
   const canEdit = can(user.role, "lines.write");
+  const canQty = can(user.role, "bom.write");
   const placements = t.job.sides.reduce((s, x) => s + x.placements, 0);
   const best = [...t.estimates]
     .map((e) => ({ e, now: t.now.find((n) => n.lineId === e.lineId)!, fit: t.plant.lines.find((l) => l.lineId === e.lineId)?.level }))
@@ -54,17 +55,8 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
       <PageHeader level={2}
         title="Our lines"
         eyebrow={<span className="num">{placements.toLocaleString("en-IN")} placements · {t.job.sides.length === 2 ? "both sides" : "one side"} · {t.qty.toLocaleString("en-IN")} boards</span>}
-        actions={
-          t.quantities.length > 1 ? (
-            <nav aria-label="Lot size" className="inline-flex gap-1 rounded-lg border bg-card p-1 text-sm">
-              {t.quantities.map((q) => (
-                <Link key={q} href={sectionHref(id, "lines", { qty: String(q) })} aria-current={q === t.qty ? "true" : undefined} className={cn("num inline-flex h-8 items-center rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring", q === t.qty ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
-                  {q.toLocaleString("en-IN")}
-                </Link>
-              ))}
-            </nav>
-          ) : null
-        }
+        // The BoM's one build quantity: choosing another here changes it for every step (Phase 62).
+        actions={<BuildQtyPicker revisionId={id} quantities={t.quantities} current={t.qty} disabled={!canQty} />}
       />
 
       {best ? (

@@ -30,8 +30,8 @@ test("Delete: remove a BoM's Gerbers, delete the BoM, delete a quick look", asyn
 
   // 1 · Remove its board files on the Gerber step: the BoM stays, the board falls back to the spec.
   await page.getByRole("navigation", { name: /^Process for/ }).getByRole("link", { name: /Gerber/ }).click();
-  await page.getByRole("button", { name: "Remove board files" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Remove board files" }).click();
+  await page.getByRole("button", { name: "Delete Gerbers" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete Gerbers" }).click();
   await expect(page.getByText("No Gerbers — the board is drawn from the project spec")).toBeVisible({ timeout: 60_000 });
 
   // 2 · Delete the BoM from its More menu: typing the revision unlocks the button.

@@ -12,6 +12,7 @@ import { ChooseButton, FabQuoteForm } from "@/components/build/choose-button";
 import { CompareBars } from "@/components/build/bars";
 import { moneyIn, qtyLabel } from "@/components/build/format";
 import { Fold } from "@/components/viz/fold";
+import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { Info } from "@/components/viz/info";
 import { BREAKAWAY_LABEL } from "@/lib/board/panel";
 import { cn } from "@/lib/utils";
@@ -134,7 +135,10 @@ export default async function BareBoardSection({ id }: { id: string }) {
           </ul>
       </Fold>
 
-      <section aria-labelledby="board-sources" className="mt-6 overflow-hidden rounded-xl border bg-card">
+      {/* The BoM's one build quantity: the prices below and the estimate follow it. */}
+      <BuildQtyPicker revisionId={id} quantities={b.quantities} current={b.refQty} disabled={!edit} className="mt-6" />
+
+      <section aria-labelledby="board-sources" className="mt-3 overflow-hidden rounded-xl border bg-card">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-5 py-4">
           <h3 id="board-sources" className="text-base font-semibold">Where the bare board comes from</h3>
           <span className="text-xs text-muted-foreground" title="Freight + duty, net of GST/IGST credit; tooling once per design">Landed, per board</span>

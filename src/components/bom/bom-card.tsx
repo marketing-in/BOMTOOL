@@ -5,6 +5,7 @@ import { SCORE_KEYS, SCORE_LABEL, type ScoreKey, type Scores } from "@/lib/bom/s
 import { scoreToRisk } from "@/lib/risk";
 import { RiskDot } from "@/components/data/badges";
 import { BoardIso } from "@/components/viz/board-iso";
+import { BomCardDelete } from "@/components/bom/delete-controls";
 import { cn } from "@/lib/utils";
 
 const STAGE: Record<string, string> = { PROTOTYPE: "Prototype", NPI: "NPI", PRODUCTION: "Production" };
@@ -84,7 +85,7 @@ function StepBar({ id, progress, className }: { id: string; progress: NonNullabl
  * Gerbers, how far the job has got through its steps and what comes next, the five scores as small bars, and
  * what needs a look. The title is the link to the BoM; "Next" goes straight to the step to do.
  */
-export function BomCard({ b, compact }: { b: BomCardData; /** One slim row: the board, the name and the progress — for Home. */ compact?: boolean }) {
+export function BomCard({ b, compact, manage }: { b: BomCardData; /** One slim row: the board, the name and the progress — for Home. */ compact?: boolean; /** The user may delete: the card carries its delete buttons (the BoM, and its Gerbers alone). */ manage?: boolean }) {
   const draft = b.status === "DRAFT";
   if (compact) {
     return (
@@ -160,6 +161,12 @@ export function BomCard({ b, compact }: { b: BomCardData; /** One slim row: the 
           {!b.risk && !b.issues && !draft ? <li className="inline-flex items-center gap-1 text-risk-green"><Check className="size-3.5" aria-hidden /> Parts clear</li> : null}
         </ul>
       </div>
+      {manage ? (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t pt-3">
+          <span className="text-xs text-muted-foreground">Delete</span>
+          <BomCardDelete revisionId={b.id} name={b.name} hasBoard={!!b.board || b.placements > 0} />
+        </div>
+      ) : null}
     </article>
   );
 }

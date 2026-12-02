@@ -13,9 +13,12 @@
  * that says "typical" or "estimate" is a family value, not one maker's drawing.
  */
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
+import { parseDescription } from "@/lib/bom/describe";
+import { bandHexes, resistorBands } from "@/lib/board/resistor-bands";
+import { RESISTOR_BODY } from "./resistor-colours";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 5;
+export const PART_BODIES_VERSION = 6;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -996,7 +999,13 @@ export const PART_BODIES: BodyRecogniser[] = [
       // No rating said: the common quarter-watt part unless the words name a power resistor.
       const w = wattsOf(l.text) ?? (/WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE/.test(l.text) ? 1 : 0.25);
       const [len, dia, pitch] = ([...AXIAL_POWER].reverse().find(([rating]) => w >= rating - 1e-9) ?? AXIAL_POWER[0])[1];
-      return { ...spec("can", "axial", len, dia, dia, "#d8d4c8", 2, pitch) };
+      // A film resistor is a tan body with the colour bands of its own value and tolerance; a wirewound or cement
+      // power part is coated off-white and printed with its value in figures, not banded.
+      const coated = /WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE/.test(l.text);
+      // From the description only: a part number is full of figures that are no value.
+      const said = parseDescription(l.description);
+      const bands = coated ? null : resistorBands(said.resistance, said.tolerance);
+      return { ...spec("can", "axial", len, dia, dia, coated ? RESISTOR_BODY.power : RESISTOR_BODY.film, 2, pitch), ...(bands ? { bands: bandHexes(bands) } : {}) };
     },
     source: "typical axial resistors by rating: 1/4 W 6.3 × 2.4 mm, 1/2 W 9 × 3.2, 2 W 15 × 5, 5 W ≈ 16.5 × 7 mm (family values); the lead spacing is the land's",
   },
