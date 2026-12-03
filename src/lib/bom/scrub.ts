@@ -73,9 +73,15 @@ export function splitMpns(raw: string | null | undefined): string[] {
   return parts.filter((p, i) => (i > 0 && (p.length < 4 || !/\d/.test(p))) || seen.has(normaliseMpn(p)) ? false : (seen.add(normaliseMpn(p)), true));
 }
 
-/** The maker written before the part number in one cell ("Samwha / SD1E108M10016PA100"), or null. */
+/** A maker's name reduced for comparing ("IR(Infineon)" and "IR (Infineon)" alike). */
+const normaliseMaker = (m: string) => m.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * The maker written before the part number in one cell — "Samwha / SD1E108M10016PA100", "IR(Infineon) / IRLML6302",
+ * "Onsemi, MPN: LM339DR2G" — or null.
+ */
 export function makerInMpnCell(raw: string | null | undefined): string | null {
-  const m = (raw ?? "").match(/^\s*([A-Za-z][A-Za-z&.\- ]{1,30}?)\s*\/\s*(?=\S*\d)/);
+  const m = (raw ?? "").match(/^\s*([A-Za-z][A-Za-z&.()\- ]{1,30}?)\s*(?:\/|,\s*M(?:FR)?\.?\s?P\.?\s?N\.?\s*[:=])\s*(?=\S*\d)/i);
   return m && !/\d/.test(m[1]) ? m[1].trim() : null;
 }
 
@@ -197,7 +203,7 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     // "Maker / PART" in the part-number cell: the part number is what follows the maker (who goes to the maker field).
     const mpnCell = pick(row, mapping, "mpn");
     const cellMaker = makerInMpnCell(mpnCell);
-    const rawMpn = cellMaker && mpnCell ? mpnCell.slice(mpnCell.indexOf("/") + 1).trim() || mpnCell : mpnCell;
+    const rawMpn = cellMaker && mpnCell ? splitMpns(mpnCell).join(" / ") || mpnCell : mpnCell;
     const refDes = pick(row, mapping, "refDes");
     const description = pick(row, mapping, "description");
     const value = pick(row, mapping, "value");
@@ -209,15 +215,21 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     const altMpns = named.slice(1);
     if (written.mpn && !named.some((m) => normaliseMpn(m) === normaliseMpn(written.mpn!))) altMpns.push(written.mpn);
     const altMakers: (string | null | undefined)[] = altMpns.map(() => undefined);
-    // Second sources from a column of their own, each with its own maker when it names one.
+    // Second sources from a column of their own, each with its own maker when it names one. When the part-number cell
+    // names its own maker ("TEXAS / SN74HC00DRG4") and the maker column another ("Nexperia"), that one is the maker of
+    // the second part number ("74HC00D").
+    const makerColumn = pick(row, mapping, "manufacturer");
+    const otherMaker = cellMaker && makerColumn && normaliseMaker(makerColumn) !== normaliseMaker(cellMaker) ? makerColumn : null;
     for (const alt of readAlternates(pick(row, mapping, "alternates"))) {
       if ((mpn && normaliseMpn(mpn) === normaliseMpn(alt.mpn)) || altMpns.some((a) => normaliseMpn(a) === normaliseMpn(alt.mpn))) continue;
       altMpns.push(alt.mpn);
-      altMakers.push(alt.maker ? (resolveManufacturer(alt.maker, aliases) ?? null) : null);
+      const maker = alt.maker ?? otherMaker;
+      altMakers.push(maker ? (resolveManufacturer(maker, aliases) ?? null) : null);
     }
     // A maker written into the description belongs to the part number written next to it.
     const makerFromText = written.maker && (!written.mpn || (mpn && normaliseMpn(written.mpn) === normaliseMpn(mpn))) ? written.maker : null;
-    const rawManufacturer = pick(row, mapping, "manufacturer") ?? makerFromText ?? cellMaker;
+    // The maker the part-number cell names is that part's; the maker column's, when it is another, is the second's.
+    const rawManufacturer = cellMaker ?? makerColumn ?? makerFromText;
     const manufacturer = resolveManufacturer(rawManufacturer, aliases);
     const dnpCell = pick(row, mapping, "dnp");
 

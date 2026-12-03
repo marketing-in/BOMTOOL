@@ -10,7 +10,8 @@ export type LineChoice = {
   lineId: string;
   lineNo: number;
   refs: string[];
-  options: { mpn: string; maker: string | null; from: string; partId: string | null; pkg: string | null; chosen: boolean }[];
+  /** `chosen`: the part the line carries; `placed`: the one the board draws — the chosen one, else the first (the default). */
+  options: { mpn: string; maker: string | null; from: string; partId: string | null; pkg: string | null; chosen: boolean; placed: boolean }[];
 };
 
 /** The lines of a revision that offer several part numbers, for the footprint check's "Choose the part". */
@@ -31,13 +32,15 @@ export async function mpnChoicesFor(revisionId: string): Promise<LineChoice[]> {
   for (const p of parts) if (!byKey.has(p.mpnNormalised)) byKey.set(p.mpnNormalised, p);
   return withOptions.map(({ l, options }) => {
     const chosenKey = l.part?.mpnNormalised ?? null;
+    const chosenAt = chosenKey ? options.findIndex((o) => normaliseMpn(o.mpn) === chosenKey) : -1;
+    const placedAt = chosenAt >= 0 ? chosenAt : 0;
     return {
       lineId: l.id,
       lineNo: l.lineNo,
       refs: boardRefs(l.refDes),
-      options: options.map((o) => {
+      options: options.map((o, i) => {
         const p = byKey.get(normaliseMpn(o.mpn)) ?? null;
-        return { mpn: o.mpn, maker: o.maker, from: o.from, partId: p?.id ?? null, pkg: p?.package?.name ?? null, chosen: !!chosenKey && normaliseMpn(o.mpn) === chosenKey };
+        return { mpn: o.mpn, maker: o.maker, from: o.from, partId: p?.id ?? null, pkg: p?.package?.name ?? null, chosen: i === chosenAt, placed: i === placedAt };
       }),
     };
   });

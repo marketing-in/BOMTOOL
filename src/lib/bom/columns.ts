@@ -254,6 +254,15 @@ export function autoMap(headers: string[], sample?: string[][]): AutoMapResult {
       confidence[refCol] = 0;
     }
   }
+  // A second part-number column beside the first ("MFG Part number" … "MPN"): the other part number the customer
+  // approves for the same places — the alternates, never a column left unread.
+  if (mapping.includes("mpn") && !mapping.includes("alternates")) {
+    const second = headers.findIndex((h, col) => mapping[col] === null && headerConfidence(h, "mpn") >= 75);
+    if (second >= 0) {
+      mapping[second] = "alternates";
+      confidence[second] = 75;
+    }
+  }
   // No header names the designators ("Circuit ID", "Ckt No", a language of its own): the column whose cells are
   // designators is the one (a guess, so the mapping page still asks).
   if (sample?.length && !mapping.includes("refDes")) {

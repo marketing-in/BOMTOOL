@@ -396,7 +396,7 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     const header = headerAcross(rows, at);
     expect(header.slice(3, 8)).toEqual(["Circuit ID", "Qty", "MFG Part number", "Make", "MPN Remarks"]);
     const { mapping } = autoMap(header, rows.slice(at + 1));
-    expect([mapping[3], mapping[4], mapping[5], mapping[6]]).toEqual(["refDes", "qty", "mpn", "manufacturer"]);
+    expect([mapping[3], mapping[4], mapping[5], mapping[6], mapping[7]]).toEqual(["refDes", "qty", "mpn", "manufacturer", "alternates"]);
   });
 
   it("leaves a header alone when the row above is a title, not names", () => {
@@ -409,6 +409,21 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     expect(makerInMpnCell("Acme / AC1E107M05011")).toBe("Acme");
     expect(makerInMpnCell("LM2596S-5.0/NOPB")).toBeNull();
     expect(splitMpns("RC0603FR-0710KL / ERJ-3EKF1002V")).toEqual(["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
+    expect(makerInMpnCell("IR(Infineon) / IRLML6302TRPBF")).toBe("IR(Infineon)");
+    expect(makerInMpnCell("Onsemi, MPN: LM339DR2G")).toBe("Onsemi");
+    expect(splitMpns("Onsemi, MPN: LM339DR2G")).toEqual(["LM339DR2G"]);
+  });
+
+  it("reads the second part-number column as the other part for the same places, with the maker column as its maker", () => {
+    const at = detectHeaderRow(rows);
+    const header = headerAcross(rows, at);
+    const { mapping } = autoMap(header, rows.slice(at + 1));
+    const fixed = [...rows.slice(0, at), header, ...rows.slice(at + 1)];
+    const lines = scrubRows(fixed, at, mapping, new Map());
+    // "Acme / AC1E107M05011" with Make "Acme": one maker; its second part number from the MPN column.
+    expect(lines[0]).toMatchObject({ mpn: "AC1E107M05011", rawManufacturer: "Acme", altMpns: ["AC1E107M0511X"] });
+    // A dimension written where a part number goes is not one.
+    expect(lines[2].altMpns ?? []).toEqual([]);
   });
 });
 

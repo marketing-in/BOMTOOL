@@ -27,3 +27,15 @@ describe("the part numbers a BoM line offers for its places", () => {
     expect(lineMpnOptions(line("BAT54S", "DIODE", "BAT54SW"), noAlt).map((o) => o.mpn)).toEqual(["BAT54S"]);
   });
 });
+
+describe("the maker of each option", () => {
+  it("gives the part-number cell's own maker to the first, the maker column's other maker to the second", () => {
+    const m = ["refDes", "mpn", "manufacturer", "alternates"] as unknown as ColumnMapping;
+    const row = ["U23", "TEXAS / SN74HC00DRG4", "Nexperia", "74HC00D"];
+    const opts = lineMpnOptions({ rawMpn: "SN74HC00DRG4", rawDescription: "IC 74HC00", rawRow: row }, m);
+    expect(opts.map((o) => [o.mpn, o.maker])).toEqual([
+      ["SN74HC00DRG4", "TEXAS"],
+      ["74HC00D", "Nexperia"],
+    ]);
+  });
+});
