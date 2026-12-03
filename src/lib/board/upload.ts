@@ -3,6 +3,35 @@ import { classifyLayer } from "./layers";
 import { normaliseBoardSet } from "./normalise";
 import { mapCentroidHeader, placementsCsv, plainPlacementFile, readPlacementFile, type PlacementRow } from "./centroid";
 import { readSheets } from "@/lib/bom/parse";
+import { autoMap, detectHeaderRow } from "@/lib/bom/columns";
+
+/**
+ * A placement (XY / pick-and-place) file given where the BoM goes: its table has designators and X and Y, and no
+ * column a BoM is read by — no part number, description or value. Its header says so ("RefDes | Layer | Orient. | X |
+ * Y"), whatever tool wrote it. Such a file places the parts; it is not the BoM.
+ */
+export function isPlacementOnly(f: UploadFile): boolean {
+  if (!/\.(xlsx|xlsm|xls|csv|tsv|txt|pos|mnt|mnb)$/i.test(f.name)) return false;
+  if (/\.(pos|mnt|mnb)$/i.test(f.name)) return true;
+  try {
+    const sheets = readSheets(f.bytes, f.name).filter((s) => s.rows.length > 1);
+    return (
+      sheets.length > 0 &&
+      sheets.every((s) => {
+        const at = s.rows.slice(0, 40).findIndex((r) => {
+          const m = mapCentroidHeader(r);
+          return m.ref !== undefined && m.x !== undefined && m.y !== undefined;
+        });
+        if (at < 0) return false;
+        const h = detectHeaderRow(s.rows);
+        const fields = autoMap(s.rows[h] ?? [], s.rows.slice(h + 1)).mapping;
+        return !fields.some((x) => x === "mpn" || x === "description" || x === "value" || x === "customerPn");
+      })
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Does a spreadsheet hold a table with designators and X/Y (on any sheet)? */
 function holdsPlacements(f: UploadFile): boolean {

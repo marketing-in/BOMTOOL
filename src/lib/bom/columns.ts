@@ -180,6 +180,31 @@ export function headerAcross(rows: string[][], at: number): string[] {
   return own;
 }
 
+/** The letters designators start with: resistors, capacitors, chips, connectors, test points, LEDs, switches … */
+const DESIGNATOR_PREFIX = /^(R|RN|RP|RV|RT|RL|C|CN|CP|L|FB|FL|U|IC|Q|T|TR|D|DS|LED|Z|ZD|VD|J|JP|P|PL|X|XT|Y|XTAL|OSC|F|FS|K|RLY|S|SW|SA|TP|TH|NTC|PTC|MOV|BT|BAT|BZ|LS|M|MH|H|FID|E|G|VR|VT|VC|PS|HS|CR|MK|W|BR)$/i;
+
+/**
+ * The column a table keeps its designators in when no header says so: a column no field took whose cells are
+ * designators ("C1", "R1-R4", "J1, C3") with the usual letters in front, most of them, and not all the same. -1: none.
+ */
+export function designatorColumn(mapping: ColumnMapping, sample: string[][]): number {
+  let best = -1;
+  let bestShare = 0;
+  const width = Math.max(mapping.length, ...sample.map((r) => r.length));
+  for (let col = 0; col < width; col++) {
+    if (mapping[col]) continue;
+    const cells = sample.slice(0, 60).map((r) => (r[col] ?? "").trim()).filter(Boolean);
+    if (cells.length < 2 || new Set(cells).size < Math.min(cells.length, 2)) continue;
+    const designators = cells.filter((c) => isDesignatorCell(c) && c.split(/[\s,;]+/).filter(Boolean).every((t) => DESIGNATOR_PREFIX.test(t.match(/^[A-Za-z]+/)?.[0] ?? "")));
+    const share = designators.length / cells.length;
+    if (share >= 0.7 && share > bestShare) {
+      best = col;
+      bestShare = share;
+    }
+  }
+  return best;
+}
+
 /** A cell of designators: "C1", "R1-R4", "U1, U2 U3". */
 export function isDesignatorCell(cell: string): boolean {
   const tokens = cell.split(/[\s,;]+/).filter(Boolean);
@@ -227,6 +252,15 @@ export function autoMap(headers: string[], sample?: string[][]): AutoMapResult {
     if (cells.length && cells.filter(isDesignatorCell).length < cells.length * 0.6) {
       mapping[refCol] = null;
       confidence[refCol] = 0;
+    }
+  }
+  // No header names the designators ("Circuit ID", "Ckt No", a language of its own): the column whose cells are
+  // designators is the one (a guess, so the mapping page still asks).
+  if (sample?.length && !mapping.includes("refDes")) {
+    const col = designatorColumn(mapping, sample);
+    if (col >= 0) {
+      mapping[col] = "refDes";
+      confidence[col] = 70;
     }
   }
   const valueCol = mapping.indexOf("value");

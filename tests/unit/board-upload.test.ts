@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { sortBoardFiles } from "@/lib/board/upload";
+import { isPlacementOnly, sortBoardFiles } from "@/lib/board/upload";
 
 const gerber = "%FSLAX26Y26*%\n%MOMM*%\nG04 top copper*\nM02*\n";
 const drill = "M48\nMETRIC\n%\nT01C0.300\nM30\n";
@@ -159,5 +159,17 @@ describe("PADS Layout CAM output: layers named by level, in folders", () => {
     expect(fn("sm004028.pho")).toBe("Soldermask,Bot");
     expect(r.gerbers.map((x) => x.name)).toEqual(expect.arrayContaining(["dd001024.pho", "drl001.drl"]));
     expect(r.skipped).toEqual(expect.arrayContaining(["art001.rep", "default.lst"]));
+  });
+});
+
+describe("a placement (XY) file is known by its header", () => {
+  const csv = (text: string) => ({ name: "xy.csv", bytes: strToU8(text) });
+  it("knows designators with X and Y and nothing a BoM has, whatever tool wrote it", () => {
+    expect(isPlacementOnly(csv("RefDes,Pins,Layer,Orient.,X,Y,SMD\nC1,2,Top,90,3230,1048.03,No\nC2,2,Bottom,90,3745,798.03,Yes\n"))).toBe(true);
+    expect(isPlacementOnly({ name: "board.pos", bytes: strToU8("# Ref Val Package PosX PosY Rot Side\n") })).toBe(true);
+  });
+  it("does not take a BoM that also gives positions for one", () => {
+    expect(isPlacementOnly(csv("Designator,MPN,Description,X,Y\nC1,GRM188R71H104KA93D,CAP 100N,10,20\nC2,GRM188R71H104KA93D,CAP 100N,12,20\n"))).toBe(false);
+    expect(isPlacementOnly(csv("RefDes,MPN,Qty\nR1,RC0603FR-0710KL,1\nR2,RC0603FR-0710KL,1\n"))).toBe(false);
   });
 });

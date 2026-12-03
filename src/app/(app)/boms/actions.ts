@@ -14,7 +14,7 @@ import { isBomField, mappingProblem, type ColumnMapping } from "@/lib/bom/fields
 import { certainMapping, decidingColumns, type Certainty } from "@/lib/bom/certain-mapping";
 import { ingestRevision, scoreRevision } from "@/server/bom-pipeline";
 import { matchWithReadColumns } from "@/server/auto-match";
-import { MAX_UPLOAD_BYTES, sortBoardFiles, type BoardFiles } from "@/lib/board/upload";
+import { MAX_UPLOAD_BYTES, isPlacementOnly, sortBoardFiles, type BoardFiles } from "@/lib/board/upload";
 import { openArchives } from "@/lib/board/archive";
 import { fromDrawings, hasRealDesignators, linkPlacements, placeFromBoard, renderGerbers, saveGerbers, savePlacements, savePlacementsFromFile, savePlacementsFromFound, wasGuessed } from "@/server/board";
 import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, type FoundParts } from "@/lib/board/find-parts";
@@ -60,15 +60,22 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
   // Board files (Gerber zip or layers, drill, centroid), or the Gerbers of a quick look. Read first: with no BoM
   // file, the Gerbers alone are enough to start — their components become the BoM.
   let boardUploads = form.getAll("boardFiles").filter((f): f is File => f instanceof File && f.size > 0);
+  // A placement (XY) file given where the BoM goes says where the parts sit, not what they are: it goes with the board
+  // files. With Gerbers the board's parts make the BoM (as Gerbers alone do); without, the person is told what to add.
+  let placedNote: string | null = null;
+  if (hasFile && isPlacementOnly({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })) {
+    boardUploads = [...boardUploads.filter((f) => !(f.name === file.name && f.size === file.size)), file];
+    placedNote = file.name;
+  }
   // The BoM sent among the board files (a customer's workbook beside the Gerber zip): a spreadsheet there that reads as
   // a BoM is the BoM, not the pick-and-place file. Its placement sheet still says where the parts sit.
-  const sent = hasFile ? file : null;
+  const sent = hasFile && !placedNote ? file : null;
   let bomFile: File | null = sent;
   let packRead: JobPack | null = null;
   // The same workbook given as the BoM and again among the board files is the BoM only.
   if (sent) boardUploads = boardUploads.filter((f) => !(f.name === sent.name && f.size === sent.size));
   else if (!fromBoard) {
-    const sheets = boardUploads.filter((f) => BOM_AMONG_BOARD_FILES.test(f.name) && f.size <= MAX_BOM_BYTES);
+    const sheets = boardUploads.filter((f) => BOM_AMONG_BOARD_FILES.test(f.name) && f.size <= MAX_BOM_BYTES && f.name !== placedNote);
     const among = bomAmong(await Promise.all(sheets.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
     if (among) {
       const taken = sheets[among.index];
@@ -87,6 +94,8 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     }
     if (!board.gerbers.length && !board.centroid) return { error: "No Gerber, drill or centroid files among the board files." };
   }
+  if (placedNote && !bomFile && !board?.gerbers.length)
+    return { error: `“${placedNote}” is a placement (XY) file — it says where the parts sit, not what they are. Upload it with the Gerbers, and add the BoM file to know the parts.` };
 
   let rows: string[][];
   let sheetName: string | null = null;

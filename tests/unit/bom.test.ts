@@ -411,3 +411,22 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     expect(splitMpns("RC0603FR-0710KL / ERJ-3EKF1002V")).toEqual(["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
   });
 });
+
+describe("designators known by what the column holds", () => {
+  it("takes the column of designators when no header names them", () => {
+    const header = ["Sl", "Ckt No", "Part No", "Desc", "Qty"];
+    const rows = [
+      ["1", "C1, C3", "GRM188R71H104KA93D", "CAP 100N 0603", "2"],
+      ["2", "R1-R4", "RC0603FR-0710KL", "RES 10K 0603", "4"],
+      ["3", "J1", "B2B-XH-A", "CONN 2 WAY", "1"],
+      ["4", "U2", "LM358DR", "IC OPAMP SOIC-8", "1"],
+    ];
+    const { mapping, confidence } = autoMap(header, rows);
+    expect(mapping[1]).toBe("refDes");
+    expect(confidence[1]).toBeLessThan(80);
+  });
+  it("does not take a column of part numbers or of item codes for one", () => {
+    const { mapping } = autoMap(["Item", "Code", "Qty"], [["1", "BC547", "2"], ["2", "LM358", "1"], ["3", "NE555", "1"]]);
+    expect(mapping.includes("refDes")).toBe(false);
+  });
+});

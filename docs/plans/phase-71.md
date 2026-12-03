@@ -29,3 +29,17 @@ the Gerbers (274.8 × 158 mm): uploaded with them, every part is placed.
 
 `tests/unit/bom.test.ts` (a made-up house BoM laid out the same way), `tests/unit/board-upload.test.ts` (a made-up
 PADS CAM zip in folders). The 75-board corpus reads exactly as before.
+
+## Then (same day): designators by what the column holds, and an XY file in the BoM's place
+
+- **A designator column no header names** ("Circuit ID" was one; the DG400 motherboard's has no header at all): a column
+  no field took whose cells are mostly designators with the usual letters in front ("C1", "R1-R4", "J1, C3") is taken as
+  the designators — a guess, so the mapping page still asks (`designatorColumn`). A column of part numbers ("BC547",
+  "LM358") or item codes is not one.
+- **A placement (XY) file given as the BoM** ("RefDes | Layer | Orient. | X | Y", no part number, description or value:
+  `isPlacementOnly`) goes with the board files and places the parts; with Gerbers the board's parts make the BoM, alone
+  it is named for what it is.
+- On the customer's files: both XY files are known as placement files and both BoMs as BoMs; the motherboard's BoM
+  reads 709 designators from its unnamed column, its PADS Gerbers 1,674 footprints, 594 of 709 placed from the
+  silkscreen alone.
+- `tests/e2e/xy-in-bom-slot.spec.ts` is written; it could not be run here (the local app was not running).
