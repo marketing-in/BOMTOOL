@@ -3,7 +3,8 @@ import { ArrowRight } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/rbac";
-import { TOUR, tourStops } from "@/knowledge/tour";
+import { GUIDED_TOUR, TOUR, tourStops } from "@/knowledge/tour";
+import { StartTour } from "@/components/tour/start-tour";
 import { PageHeader } from "@/components/data/page-header";
 
 export const metadata = { title: "App tour" };
@@ -31,6 +32,13 @@ export default async function TourPage() {
           </span>
         }
       />
+      <section aria-label="Guided tour" className="mb-8 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border bg-card p-5">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-semibold">See it on the real pages</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">The overview, then one BoM from its files to its estimate — a light on each part, the rest held back.</p>
+        </div>
+        <StartTour bom={sample?.id ?? null} stops={sample ? GUIDED_TOUR.length : GUIDED_TOUR.filter((s) => !s.path.includes("{bom}")).length} />
+      </section>
       <div className="mb-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <span className="font-medium">{ROLE_LABELS[user.role]}</span>
         <span className="text-muted-foreground" title="Product stops open this BoM">

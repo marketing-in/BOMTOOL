@@ -10,6 +10,7 @@ import { getDisplayCurrency } from "@/lib/prefs";
 import { PartMenu, PartTabs } from "@/components/shell/part-nav";
 import { CurrencySwitch, ThemeSwitch, UserMenu } from "@/components/shell/topbar-controls";
 import { AskPanel } from "@/components/assistant/ask-panel";
+import { GuidedTour } from "@/components/tour/guided-tour";
 
 /**
  * The frame of every page: one menu line — the logo (home), the four parts of the app (BoM tool · Engineering · Supply · Factory), search and the account —
@@ -77,6 +78,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </span>
         <span className="2xl:hidden"><CurrencySwitch value={currency} /></span>
       </footer>
+      <GuidedTour />
     </div>
   );
 }

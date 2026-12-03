@@ -252,3 +252,147 @@ export const TOUR: TourChapter[] = [
 ];
 
 export const tourStops = () => TOUR.flatMap((c) => c.stops);
+
+// ── The guided tour: a spotlight walk over the real pages (Phase 69) ──────────────────────────────────────────────
+
+/**
+ * One stop of the guided tour: the page it stands on (`{bom}`: the BoM the tour was started with; such stops are left
+ * out without one), what it lights up (CSS selectors, the first on the page wins; none lights up nothing and the card
+ * stands in the middle), and what it says.
+ */
+export type GuidedStop = {
+  key: string;
+  /** The chapter it belongs to, shown above the title. */
+  chapter: "Overview" | "The BoM" | "Board check" | "Can we build it?" | "Done";
+  path: string;
+  target: string[];
+  title: string;
+  text: string;
+};
+
+/** How the page behind the spotlight is held back: blur (px) and how far it is darkened (0–1). Asked for: 80 %. */
+export const TOUR_LOOK = { strength: 0.8, blurPx: 10 } as const;
+
+/** The overview, then one BoM from its files to its estimate — the way a job moves through the tool. */
+export const GUIDED_TOUR: GuidedStop[] = [
+  {
+    key: "parts",
+    chapter: "Overview",
+    path: "/",
+    target: ['nav[aria-label="Main menu"]'],
+    title: "Four parts, one tool",
+    text: "BoM tool for the customer's product, Engineering for how it is made, Supply for parts and stock, Factory for the lines. Each part keeps its own colour.",
+  },
+  {
+    key: "figures",
+    chapter: "Overview",
+    path: "/",
+    target: ['[aria-label="Key figures"]'],
+    title: "The day in four numbers",
+    text: "Parts in the catalogue, the value of our own stock, moisture-sensitive bags open on the floor and the work orders running.",
+  },
+  {
+    key: "readiness",
+    chapter: "Overview",
+    path: "/",
+    target: ['[data-tour="readiness"]'],
+    title: "Each line, clear to build",
+    text: "Every SMT line with its work order and the share of the kit already on the shelf.",
+  },
+  {
+    key: "boms",
+    chapter: "Overview",
+    path: "/",
+    target: ['section[aria-labelledby="home-boms"]'],
+    title: "Every BoM, and its next step",
+    text: "Each BoM shows its own board and how far its seven steps have got. “Next” goes straight to the step it waits on.",
+  },
+  {
+    key: "upload",
+    chapter: "The BoM",
+    path: "/boms/new",
+    target: ['form:has(input[aria-label="BoM file"])'],
+    title: "Bring the customer's files in",
+    text: "Drop the BoM and the Gerbers side by side. Columns are read, parts matched and the board read off its own copper and legend — no AI, fixed rules.",
+  },
+  {
+    key: "steps",
+    chapter: "The BoM",
+    path: "/boms/{bom}",
+    target: ['nav[aria-label^="Process for"]'],
+    title: "Seven steps, ticked as they are done",
+    text: "BoM, Gerber, footprints, our lines, bare board, components, estimate. Green is done, amber needs a look.",
+  },
+  {
+    key: "files",
+    chapter: "The BoM",
+    path: "/boms/{bom}",
+    target: ['section[aria-label="Files"]'],
+    title: "The customer's files",
+    text: "Replace or delete the BoM file and the Gerbers here; a new upload goes straight to the footprint check.",
+  },
+  {
+    key: "lines",
+    chapter: "The BoM",
+    path: "/boms/{bom}",
+    target: ['table[aria-label="BoM lines"]'],
+    title: "Every line, checked",
+    text: "Part number against description and package, the maker, stock and price — open a line for its alternates and risk.",
+  },
+  {
+    key: "match",
+    chapter: "Board check",
+    path: "/boms/{bom}/match",
+    target: ['#compare section[aria-label="Result"]'],
+    title: "Does the board match the BoM?",
+    text: "Each designator's package against the land on the board. A problem that is not one gets “Not a problem”.",
+  },
+  {
+    key: "board3d",
+    chapter: "Board check",
+    path: "/boms/{bom}/match",
+    target: ['figure[aria-label^="The board in 3D"]', "#compare figure"],
+    title: "The board, part by part",
+    text: "Every part flies onto its pads: green matches, ochre to check, red does not. Click a designator anywhere on the page and the camera flies to it.",
+  },
+  {
+    key: "mismatches",
+    chapter: "Board check",
+    path: "/boms/{bom}/match",
+    target: ["#mismatches"],
+    title: "Every mismatch, grouped",
+    text: "What to ask the customer, most serious first. Mark a row — or a whole group — not a problem.",
+  },
+  {
+    key: "mechanical",
+    chapter: "Board check",
+    path: "/boms/{bom}/match",
+    target: ["#mechanical"],
+    title: "Screws, standoffs, a module",
+    text: "Parts the files do not place are marked by hand, in 3D or 2D, one click a part — a click near a mounting hole lands on it.",
+  },
+  {
+    key: "line-fit",
+    chapter: "Can we build it?",
+    path: "/boms/{bom}/lines",
+    target: ["#line-fit"],
+    title: "Which of our lines can build it",
+    text: "Every part against every machine on our four lines: placement, paste, reflow and inspection.",
+  },
+  {
+    key: "estimate",
+    chapter: "Can we build it?",
+    path: "/boms/{bom}/feasibility",
+    target: ["#estimate"],
+    title: "The estimate",
+    text: "Price a board, the lot and the one-off costs, in rupees with GST — then start the work in the SMT factory.",
+  },
+  {
+    key: "end",
+    chapter: "Done",
+    path: "/tour",
+    target: [],
+    title: "That is the tour",
+    text: "Every stop is on this page too, with what to try. Start the tour again from here whenever you like.",
+  },
+];

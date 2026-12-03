@@ -132,7 +132,7 @@ export default async function HomePage() {
               </span>
             }
           >
-            <ul className="divide-y">
+            <ul className="divide-y" data-tour="readiness">
               {d.lines.map((line) => {
                 const wo = line.workOrders[0];
                 const ctb = wo?.clearToBuildPct ?? null;
