@@ -66,8 +66,17 @@ export function splitMpns(raw: string | null | undefined): string[] {
     .map((p) => cleanMpn(p))
     .filter((p): p is string => !!p);
   const seen = new Set<string>();
+  // "Maker / PART" ("Samwha / SD1E108M10016PA100"): a first entry with no figure, before one with figures, is the
+  // maker, not a part number.
+  if (parts.length > 1 && !/\d/.test(parts[0]) && /\d/.test(parts[1])) parts.shift();
   // After the first, only what looks like a part number counts ("… / TI" names the maker, not a second part).
   return parts.filter((p, i) => (i > 0 && (p.length < 4 || !/\d/.test(p))) || seen.has(normaliseMpn(p)) ? false : (seen.add(normaliseMpn(p)), true));
+}
+
+/** The maker written before the part number in one cell ("Samwha / SD1E108M10016PA100"), or null. */
+export function makerInMpnCell(raw: string | null | undefined): string | null {
+  const m = (raw ?? "").match(/^\s*([A-Za-z][A-Za-z&.\- ]{1,30}?)\s*\/\s*(?=\S*\d)/);
+  return m && !/\d/.test(m[1]) ? m[1].trim() : null;
 }
 
 /**
@@ -185,7 +194,10 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
   for (const row of rows.slice(headerRow + 1)) {
     if (!isContentRow(row, mapping)) continue;
     const issues: string[] = [];
-    const rawMpn = pick(row, mapping, "mpn");
+    // "Maker / PART" in the part-number cell: the part number is what follows the maker (who goes to the maker field).
+    const mpnCell = pick(row, mapping, "mpn");
+    const cellMaker = makerInMpnCell(mpnCell);
+    const rawMpn = cellMaker && mpnCell ? mpnCell.slice(mpnCell.indexOf("/") + 1).trim() || mpnCell : mpnCell;
     const refDes = pick(row, mapping, "refDes");
     const description = pick(row, mapping, "description");
     const value = pick(row, mapping, "value");
@@ -205,7 +217,7 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     }
     // A maker written into the description belongs to the part number written next to it.
     const makerFromText = written.maker && (!written.mpn || (mpn && normaliseMpn(written.mpn) === normaliseMpn(mpn))) ? written.maker : null;
-    const rawManufacturer = pick(row, mapping, "manufacturer") ?? makerFromText;
+    const rawManufacturer = pick(row, mapping, "manufacturer") ?? makerFromText ?? cellMaker;
     const manufacturer = resolveManufacturer(rawManufacturer, aliases);
     const dnpCell = pick(row, mapping, "dnp");
 

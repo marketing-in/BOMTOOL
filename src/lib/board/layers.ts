@@ -58,6 +58,28 @@ export function layerComment(content: string | undefined): string | null {
   return null;
 }
 
+/**
+ * PADS Layout's CAM output names its layers by level, not by side: "art001.pho" … "art004.pho" are the routing
+ * (copper) layers 1 to 4; "sst001026.pho", "sm004028.pho", "sp001…" are the silkscreen, solder mask and paste of
+ * level 1 (top) or the last level (bottom) — the first three figures are the level; "dd…" is the drill drawing,
+ * "asm/ast/asb…" the assembly drawing. The side of the last copper level is only known from the whole set: copper
+ * above level 1 is read as inner here, and the set makes its highest level the bottom (normaliseBoardSet).
+ */
+function padsLayer(base: string): LayerInfo | null {
+  const m = base.match(/^(art|sst|ssb|smt|smb|sm|spt|spb|sp|dd|asm|ast|asb)(\d{3})\d*\.pho$/i);
+  if (!m) return null;
+  const kind = m[1].toLowerCase();
+  const level = Number(m[2]);
+  // The level decides (PADS writes "sst004…" for the bottom silkscreen): level 1 is the top, any other the bottom.
+  const outer = (type: LayerType): LayerInfo => ({ type, side: level === 1 ? "top" : "bottom" });
+  if (kind === "art") return level === 1 ? { type: "copper", side: "top", index: 1 } : { type: "copper", side: "inner", index: level };
+  if (kind.startsWith("ss")) return outer("silkscreen");
+  if (kind.startsWith("sm")) return outer("soldermask");
+  if (kind.startsWith("sp")) return outer("solderpaste");
+  if (kind === "dd") return { type: "drawing", side: "all", label: "Drill drawing" };
+  return { type: "drawing", side: "all", label: "Assembly drawing" };
+}
+
 export function classifyLayer(filename: string, content?: string): LayerInfo {
   const head = content?.slice(0, 4000) ?? "";
   const x2 = fromX2(head);
@@ -69,6 +91,8 @@ export function classifyLayer(filename: string, content?: string): LayerInfo {
   }
 
   const base = filename.split(/[\\/]/).pop() ?? filename;
+  const pads = padsLayer(base);
+  if (pads) return pads;
   const ext = base.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
   const stem = ext ? base.slice(0, -(ext.length + 1)) : base;
   const excellon = content !== undefined && looksExcellon(content);

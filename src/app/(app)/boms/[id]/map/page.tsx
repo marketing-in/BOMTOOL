@@ -13,10 +13,10 @@ import { BoardUploadForm } from "@/components/viewer/board-upload-form";
 
 export const metadata = { title: "Map columns" };
 
-export default async function MapPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ template?: string; boardError?: string; matchError?: string }> }) {
+export default async function MapPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ template?: string; boardError?: string; matchError?: string; noRefDes?: string }> }) {
   await requireUser("bom.write");
   const { id } = await params;
-  const { template, boardError, matchError } = await searchParams;
+  const { template, boardError, matchError, noRefDes } = await searchParams;
   const rev = await db.bomRevision.findUnique({ where: { id }, include: { bom: { include: { project: { include: { customer: true } } } }, board: { select: { source: true, layerCount: true, widthMm: true, heightMm: true } } } });
   if (!rev) notFound();
   const rows = (rev.rawRows ?? []) as string[][];
@@ -56,6 +56,11 @@ export default async function MapPage({ params, searchParams }: { params: Promis
           <p className="mt-1 mb-3 text-sm text-muted-foreground">Gerbers or a pick-and-place file: the lines are matched and the footprint check opens.</p>
           <BoardUploadForm revisionId={rev.id} />
         </section>
+      ) : null}
+      {noRefDes && rev.status === "DRAFT" ? (
+        <p role="alert" className="mb-4 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-4 py-2.5 text-sm">
+          No column of designators was found, so the board has nothing to place. Choose the column that holds them (C1, R12, U3 …) and match again.
+        </p>
       ) : null}
       {matchError && rev.status === "DRAFT" ? (
         <p role="alert" className="mb-4 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-4 py-2.5 text-sm">

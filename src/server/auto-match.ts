@@ -29,6 +29,8 @@ export async function matchWithReadColumns(db: Db, revisionId: string, opts: { u
   if (!rows.length) return false;
   const mapping: ColumnMapping = ((rev.columnMapping ?? []) as unknown[]).map((f) => (typeof f === "string" && isBomField(f) ? f : null));
   if (!mapping.length || mappingProblem(mapping)) return false;
+  // With a board, the designators are what it is checked by: no designator column, no going on without a person.
+  if ((rev.board || rev._count.placements) && !mapping.includes("refDes")) return false;
   try {
     // Claimed first, so two requests opening the same BoM at once do not both match it.
     const claimed = await db.bomRevision.updateMany({ where: { id: revisionId, status: "DRAFT" }, data: { status: "MAPPED" } });

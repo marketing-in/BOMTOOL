@@ -5,7 +5,7 @@
  * and the approved second sources sit on a sheet of their own. These turn all of that into one table in the
  * customer's own columns, and say what was done. Pure.
  */
-import { autoMap, detectHeaderRow, headerConfidence, isDesignatorCell, isHeaderLike, normaliseHeader } from "./columns";
+import { autoMap, detectHeaderRow, headerAcross, headerConfidence, isDesignatorCell, isHeaderLike, normaliseHeader } from "./columns";
 import { BOM_FIELD_LABEL, type BomField, type ColumnMapping } from "./fields";
 import { parseQty, readAlternates } from "./scrub";
 import { expandRefDes } from "@/lib/refdes";
@@ -106,7 +106,8 @@ export function readBomTable(rows: string[][], sheet: string, pos: SheetPos): Bo
   const headerless = isHeaderless(rows);
   const headerRow = headerless ? -1 : detectHeaderRow(rows);
   const width = Math.max(0, ...rows.map((r) => r.length));
-  const header = headerless ? Array.from({ length: width }, (_, j) => columnName(j)) : [...(rows[headerRow] ?? [])];
+  // A header that runs over two lines is read as one (headerAcross).
+  const header = headerless ? Array.from({ length: width }, (_, j) => columnName(j)) : headerAcross(rows, headerRow);
   const t: BomTable = {
     sheet,
     title: headerless ? [] : rows.slice(0, headerRow),

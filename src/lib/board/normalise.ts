@@ -41,6 +41,12 @@ const hasFileFunction = (text: string) => /TF\.FileFunction,/.test(text.slice(0,
 export function normaliseBoardSet(files: BoardFile[]): NormalisedSet {
   const notes: string[] = [];
   const infos = files.map((f) => classifyLayer(f.name, f.text));
+  // Copper named by level only (PADS "art001 … art004"): with a top and no bottom, the highest level is the bottom.
+  if (infos.some((i) => i.type === "copper" && i.side === "top") && !infos.some((i) => i.type === "copper" && i.side === "bottom")) {
+    const inner = infos.map((i, k) => ({ i, k })).filter(({ i }) => i.type === "copper" && i.side === "inner" && i.index !== undefined);
+    const last = inner.sort((a, b) => (b.i.index ?? 0) - (a.i.index ?? 0))[0];
+    if (last) infos[last.k] = { ...last.i, side: "bottom" };
+  }
   const copperLayers = infos.filter((i) => i.type === "copper").length;
   let out = files.map((f) => ({ ...f }));
   let panel: PanelFacts | null = null;

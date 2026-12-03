@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { autoMap, detectHeaderRow, headerSignature } from "@/lib/bom/columns";
+import { autoMap, detectHeaderRow, headerAcross, headerSignature } from "@/lib/bom/columns";
 import { parseBomFile } from "@/lib/bom/parse";
-import { cleanMpn, findBareBoard, parseQty, scrubRows } from "@/lib/bom/scrub";
+import { cleanMpn, findBareBoard, makerInMpnCell, parseQty, scrubRows, splitMpns } from "@/lib/bom/scrub";
 import { parseBoardSpec } from "@/lib/bom/bare-board";
 import { parseDescription } from "@/lib/bom/describe";
 import { Catalog, levenshtein, matchLine, type CatalogPart } from "@/lib/bom/match";
@@ -378,3 +378,36 @@ describe("a line's own words against each other", () => {
   });
 });
 
+
+describe("a house BoM with its header over two lines and the maker in the part-number cell", () => {
+  // Made up, laid out the way some house BoMs are: a title block, part-number headers on the line above the rest.
+  const rows = [
+    ["WIDGET 9 - BILL OF MATERIAL", "", "", "Doc.No: X-1", "", "", "", ""],
+    ["Board name: WIDGET MAIN REV 2", "", "", "", "", "MFG Part number", "Make", "MPN"],
+    ["Sl.No", "Store Part Number", "Description", "Circuit ID", "Qty", "", "", "Remarks"],
+    ["1", "ST100", "ELECT. CAP 100MFD/25V", "C1,C3", "2", "Acme / AC1E107M05011", "Acme", "AC1E107M0511X"],
+    ["2", "ST200", "0.1UF ML CAP 0805 25V X7R", "C2,C4,C5", "3", "Bolt / 0805B104K250", "Bolt", "0805B104K250"],
+    ["3", "ST300", "RES 10K 0603 1%", "R1", "1", "RC0603FR-0710KL", "Yageo", "(OD)8 x (H)12"],
+  ];
+
+  it("reads the names above as the part-number columns, and Circuit ID as the designators", () => {
+    const at = detectHeaderRow(rows);
+    expect(at).toBe(2);
+    const header = headerAcross(rows, at);
+    expect(header.slice(3, 8)).toEqual(["Circuit ID", "Qty", "MFG Part number", "Make", "MPN Remarks"]);
+    const { mapping } = autoMap(header, rows.slice(at + 1));
+    expect([mapping[3], mapping[4], mapping[5], mapping[6]]).toEqual(["refDes", "qty", "mpn", "manufacturer"]);
+  });
+
+  it("leaves a header alone when the row above is a title, not names", () => {
+    const plain = [["Project WIDGET", "", ""], ["RefDes", "MPN", "Qty"], ["R1", "RC0603FR-0710KL", "1"]];
+    expect(headerAcross(plain, 1)).toEqual(["RefDes", "MPN", "Qty"]);
+  });
+
+  it("takes the maker off the front of the part number", () => {
+    expect(splitMpns("Acme / AC1E107M05011")).toEqual(["AC1E107M05011"]);
+    expect(makerInMpnCell("Acme / AC1E107M05011")).toBe("Acme");
+    expect(makerInMpnCell("LM2596S-5.0/NOPB")).toBeNull();
+    expect(splitMpns("RC0603FR-0710KL / ERJ-3EKF1002V")).toEqual(["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
+  });
+});

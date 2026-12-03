@@ -288,7 +288,11 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
   // A BoM with its board (Gerbers, a quick look's board, or a pick-and-place file) goes straight to the footprint match
   // with the columns the reader took; they stay one click away there ("Check columns"). Only columns that cannot be
   // used at all (nothing to match a line by, no quantity or designators) still stop at the mapping page.
-  const pairedBoardUpload = (!!board?.gerbers.length || !!preview || !!board?.centroid) && !mappingProblem(mapping);
+  // A BoM sent with its board is checked against it designator by designator: with no designator column read, it
+  // stops at the mapping page so the column is named, instead of going on to a board with nothing on it.
+  const withBoard = !!board?.gerbers.length || !!preview || !!board?.centroid;
+  const pairedBoardUpload = withBoard && !mappingProblem(mapping) && mapping.includes("refDes");
+  if (withBoard && !mapping.includes("refDes") && !matchNote) matchNote = "noRefDes=1";
   if ((columns?.certain || pairedBoardUpload) && !boardNote) {
     let matched = false;
     try {

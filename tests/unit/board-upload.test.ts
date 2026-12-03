@@ -130,3 +130,34 @@ describe("archives with folders and archives inside", () => {
     expect(() => sortBoardFiles([{ name: "job.zip", bytes: zipSync({ "inner/layers.7z": sevenZip }) }])).toThrow(/“inner\/layers\.7z” is a 7-Zip archive inside the upload/);
   });
 });
+
+describe("PADS Layout CAM output: layers named by level, in folders", () => {
+  const g = (tag: string) => `*\nG04 PADS Layout generated Gerber (RS-274-X) file*\n%MOIN*%\n%FSLAX35Y35*%\nG04 ${tag}*\nM02*\n`;
+  it("reads art001 … art004 as top, inner and bottom copper, and the silk, mask and drill drawing by their level", () => {
+    const zip = zipSync({
+      "CAM/Routing/art001.pho": strToU8(g("1")),
+      "CAM/Routing/art002.pho": strToU8(g("2")),
+      "CAM/Routing/art003.pho": strToU8(g("3")),
+      "CAM/Routing/art004.pho": strToU8(g("4")),
+      "CAM/Routing/art001.rep": strToU8("Photo-Plotter Apertures Report"),
+      "CAM/Silk Screen/sst001026.pho": strToU8(g("silk top")),
+      "CAM/Silk Screen/sst004029.pho": strToU8(g("silk bottom")),
+      "CAM/Solder Mask/sm001021.pho": strToU8(g("mask top")),
+      "CAM/Solder Mask/sm004028.pho": strToU8(g("mask bottom")),
+      "CAM/Drill Drawing/dd001024.pho": strToU8(g("drill drawing")),
+      "CAM/NC Drill/drl001.drl": strToU8(drill),
+      "CAM/default.lst": strToU8("No Name Plotter"),
+    });
+    const r = sortBoardFiles([{ name: "cam.zip", bytes: zip }]);
+    const fn = (name: string) => r.gerbers.find((x) => x.name === name)?.text.match(/%TF\.FileFunction,([^*]+)\*%/)?.[1] ?? null;
+    expect(fn("art001.pho")).toBe("Copper,L1,Top");
+    expect(fn("art002.pho")).toBe("Copper,L2,Inr");
+    expect(fn("art003.pho")).toBe("Copper,L3,Inr");
+    expect(fn("art004.pho")).toBe("Copper,L4,Bot");
+    expect(fn("sst001026.pho")).toBe("Legend,Top");
+    expect(fn("sst004029.pho")).toBe("Legend,Bot");
+    expect(fn("sm004028.pho")).toBe("Soldermask,Bot");
+    expect(r.gerbers.map((x) => x.name)).toEqual(expect.arrayContaining(["dd001024.pho", "drl001.drl"]));
+    expect(r.skipped).toEqual(expect.arrayContaining(["art001.rep", "default.lst"]));
+  });
+});

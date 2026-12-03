@@ -21,6 +21,8 @@ const SYNONYMS: Record<BomField, { exact: string[]; weak?: string[] }> = {
     exact: [
       "refdes", "designator", "designators", "reference", "references", "referencedesignator", "referencedesignators",
       "partreference", "ref", "refs", "position", "positions", "location",
+      // Indian and European house BoMs: "Circuit ID", "Circuit Ref" (checked against the cells, as "Location" is).
+      "circuitid", "circuitids", "circuitref", "circuitreference", "circuitreferences", "circuitno", "circuitdesignator",
     ],
   },
   description: {
@@ -156,6 +158,28 @@ export function detectHeaderRow(rows: string[][], scan = 25): number {
   return best;
 }
 
+/**
+ * The header of a table whose header runs over two lines: the row above names some columns the header row leaves
+ * empty or covers with a word no field takes ("Remarks"), e.g. "MFG Part number · Make · MPN" over "… Qty | | | Remarks".
+ * Those names are taken (a named header row below keeps its own name; one that is not a field's gets the name above
+ * in front). The row above must name at least two columns, so a title line is never read as a header.
+ */
+export function headerAcross(rows: string[][], at: number): string[] {
+  const own = [...(rows[at] ?? [])];
+  const above = at > 0 ? (rows[at - 1] ?? []) : [];
+  const named = above.map((c, j) => (c.trim() && isHeaderLike(c) ? j : -1)).filter((j) => j >= 0);
+  // Only columns the header row does not name with a field of its own ("Remarks" is a known word, but no field).
+  const namesField = (c: string) => (Object.keys(SYNONYMS) as BomField[]).some((f) => headerConfidence(c, f) >= 65);
+  const fills = named.filter((j) => !own[j]?.trim() || !namesField(own[j]));
+  if (fills.length < 2 || fills.length !== named.length) return own;
+  for (const j of fills) {
+    while (own.length <= j) own.push("");
+    const below = own[j]?.trim() ?? "";
+    own[j] = below ? `${above[j].trim()} ${below}` : above[j].trim();
+  }
+  return own;
+}
+
 /** A cell of designators: "C1", "R1-R4", "U1, U2 U3". */
 export function isDesignatorCell(cell: string): boolean {
   const tokens = cell.split(/[\s,;]+/).filter(Boolean);
@@ -198,7 +222,7 @@ export function autoMap(headers: string[], sample?: string[][]): AutoMapResult {
   }
   // "Location" or "Position" holds designators in some BoMs and a store location in others: the cells decide.
   const refCol = mapping.indexOf("refDes");
-  if (sample?.length && refCol >= 0 && (confidence[refCol] <= 75 || /^(locations?|positions?)$/.test(normaliseHeader(headers[refCol])))) {
+  if (sample?.length && refCol >= 0 && (confidence[refCol] <= 75 || /^(locations?|positions?|circuit\w*)$/.test(normaliseHeader(headers[refCol])))) {
     const cells = sample.slice(0, 40).map((r) => (r[refCol] ?? "").trim()).filter(Boolean);
     if (cells.length && cells.filter(isDesignatorCell).length < cells.length * 0.6) {
       mapping[refCol] = null;
