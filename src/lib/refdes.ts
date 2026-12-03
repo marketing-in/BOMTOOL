@@ -42,3 +42,29 @@ export function boardRefs(input: string | null | undefined): string[] {
   return expandRefDes(input).filter(isDesignator);
 }
 
+
+/** Designators as ranges where they run on ("R1–R4, C2"), for lists a person reads. */
+export function compressRefs(refs: string[]): string {
+  const out: string[] = [];
+  let run: { prefix: string; from: number; to: number } | null = null;
+  const flush = () => {
+    if (run) out.push(run.from === run.to ? `${run.prefix}${run.from}` : `${run.prefix}${run.from}–${run.prefix}${run.to}`);
+    run = null;
+  };
+  for (const r of refs) {
+    const m = r.match(/^([A-Za-z_]+)(\d+)$/);
+    if (!m) {
+      flush();
+      out.push(r);
+      continue;
+    }
+    const n = Number(m[2]);
+    if (run && run.prefix === m[1] && n === run.to + 1) run.to = n;
+    else {
+      flush();
+      run = { prefix: m[1], from: n, to: n };
+    }
+  }
+  flush();
+  return out.join(", ");
+}

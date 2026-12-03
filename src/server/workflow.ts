@@ -2,11 +2,11 @@ import "server-only";
 import { cache } from "react";
 import { db } from "@/lib/db";
 import { sectionStates, type StepFacts } from "@/lib/bom/workflow";
-import { matchFootprints, matchHeldNote, matchNote, type FootprintMatch } from "@/lib/board/footprint-match";
+import { matchFootprints, matchHeldNote, matchNote, waiveRefs, type FootprintMatch } from "@/lib/board/footprint-match";
 import { placementFit, type BoardFit } from "@/lib/board/placement-fit";
 import { copperPads, type CopperPads } from "@/lib/board/copper-pads";
 import { bodyFromFootprint, mountFromFootprint } from "@/lib/board/find-parts";
-import { findMismatches, mismatchNote, type Mismatches } from "@/lib/bom/mismatch";
+import { findMismatches, mismatchNote, type MismatchLineIn, type Mismatches } from "@/lib/bom/mismatch";
 import { SILK_READER, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
 import { getCache } from "@/server/sourcing/cache";
 import { boardHead, fullArtwork, slimArtwork } from "@/server/board-art";
@@ -115,8 +115,20 @@ export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | 
   });
 });
 
-/** The BoM against the board: every designator's package and value against the footprint and value placed under it. */
-export const footprintMatchFor = cache(async (revisionId: string): Promise<FootprintMatch> => {
+/**
+ * Flags a reviewer marked "not a problem" (accepted false calls, Validation's table): key → why. The footprint check and
+ * the mismatches leave them out of their counts and list them apart.
+ */
+export const notProblemsFor = cache(async (revisionId: string): Promise<Map<string, string | null>> => {
+  const calls = await db.validationCall.findMany({ where: { revisionId, status: "ACCEPTED" }, select: { key: true, reason: true } });
+  return new Map(calls.map((c) => [c.key, c.reason]));
+});
+
+/**
+ * The BoM against the board: every designator's package and value against the footprint and value placed under it —
+ * as the check found it, before the reviewers' calls. The step-3 page lays the calls over it in the browser.
+ */
+export const footprintMatchRawFor = cache(async (revisionId: string): Promise<FootprintMatch> => {
   await alignedOnce(revisionId);
   const [lines, placements] = await Promise.all([
     db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, refDes: true, rawPackage: true, rawMpn: true, rawValue: true, rawDescription: true, customerPartNumber: true, dnp: true, needsReview: true, partId: true, part: { select: { mpn: true, package: { select: { name: true } } } } } }),
@@ -128,7 +140,7 @@ export const footprintMatchFor = cache(async (revisionId: string): Promise<Footp
   const differs = new Set(silk?.mismatches.map((m) => m.refDes) ?? []);
   const unchecked = new Set(silk?.unchecked ?? []);
   const designators = new Set(lines.flatMap((l) => expandRefDes(l.refDes).map((r) => r.toUpperCase())));
-  return matchFootprints(
+  const match = matchFootprints(
     lines.map((l) => ({
       id: l.id,
       lineNo: l.lineNo,
@@ -154,15 +166,28 @@ export const footprintMatchFor = cache(async (revisionId: string): Promise<Footp
     fit,
     silk?.unlisted,
   );
+  return match;
 });
 
+/** The footprint check with the designators reviewers marked "not a problem" out of its counts and level. */
+export const footprintMatchFor = cache(async (revisionId: string): Promise<FootprintMatch> => waiveRefs(await footprintMatchRawFor(revisionId), await notProblemsFor(revisionId)));
+
 /** Every mismatch in the product: the BoM against the board and against itself (Part 1, step 3). */
+/** What the mismatches are worked out from: the footprint check as found, and the BoM's lines. */
+export const mismatchInputsFor = cache(async (revisionId: string): Promise<{ match: FootprintMatch; lines: MismatchLineIn[] }> => {
+  const [match, lines] = await Promise.all([
+    footprintMatchRawFor(revisionId),
+    db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { lineNo: true, refDes: true, qtyPerBoard: true, rawMpn: true, dnp: true, issues: true, part: { select: { mpn: true } } } }),
+  ]);
+  return { match, lines: lines.map((l) => ({ lineNo: l.lineNo, refDes: l.refDes, qtyPerBoard: l.qtyPerBoard, mpn: l.part?.mpn ?? l.rawMpn, dnp: l.dnp, issues: l.issues })) };
+});
+
 export const mismatchesFor = cache(async (revisionId: string): Promise<Mismatches> => {
   const [match, lines] = await Promise.all([
     footprintMatchFor(revisionId),
     db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { lineNo: true, refDes: true, qtyPerBoard: true, rawMpn: true, dnp: true, issues: true, part: { select: { mpn: true } } } }),
   ]);
-  return findMismatches(match, lines.map((l) => ({ lineNo: l.lineNo, refDes: l.refDes, qtyPerBoard: l.qtyPerBoard, mpn: l.part?.mpn ?? l.rawMpn, dnp: l.dnp, issues: l.issues })));
+  return findMismatches(match, lines.map((l) => ({ lineNo: l.lineNo, refDes: l.refDes, qtyPerBoard: l.qtyPerBoard, mpn: l.part?.mpn ?? l.rawMpn, dnp: l.dnp, issues: l.issues })), await notProblemsFor(revisionId));
 });
 
 /**

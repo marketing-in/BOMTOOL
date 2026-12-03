@@ -335,6 +335,8 @@ export type RefResult = {
   notes?: RefNote[];
   /** The value (or part name) each side gives, when both give one and they were compared. */
   values?: ValuePair;
+  /** A reviewer said it is not a problem (a pad left empty on purpose, a package named another way): why. Its status stays. */
+  waived?: string;
 };
 
 export type FootprintMatch = {
@@ -348,8 +350,12 @@ export type FootprintMatch = {
   valueDiffs: number;
   /** Designators whose value (or part name) both sides give, and so was compared. */
   valuesChecked: number;
+  /** Of those, how many agree. */
+  valuesAgree?: number;
   total: number;
   refs: RefResult[];
+  /** Designators a reviewer marked "not a problem": out of the counts and the level, still listed (with `waived`). */
+  waived?: number;
   /** Do the placements sit on the Gerbers (src/lib/board/placement-fit.ts)? Absent when there were no Gerbers to look at. */
   fit?: { level: "green" | "amber" | "red"; note: string; foreign: boolean; misses: number };
 };
@@ -441,11 +447,8 @@ export function matchFootprints(
       refs,
     };
   }
-  let valueDiffs = 0;
   let valuesChecked = 0;
   let valuesAgree = 0;
-  let footprintDiffs = 0;
-  let boardMisses = 0;
   for (const l of fitted)
     for (const ref of boardRefs(l.refDes)) {
       if (seen.has(ref)) continue;
@@ -459,13 +462,10 @@ export function matchFootprints(
       const off = fit?.why[ref];
       if (off) {
         // Not on the Gerbers: that comes first, and makes the designator red whatever its footprint name says.
-        boardMisses++;
         j.notes.unshift({ on: "board", level: "mismatch", text: off, detail: off });
         j.why = j.status === "match" ? off : `${off} · ${j.why}`;
         j.status = "mismatch";
       }
-      if (valueStop(j.notes)) valueDiffs++;
-      if (j.notes.some((x) => x.level === "mismatch" && x.on !== "value" && x.on !== "board")) footprintDiffs++;
       if (j.valueCompared) valuesChecked++;
       if (j.values?.same) valuesAgree++;
       refs.push({ ref, status: j.status, why: j.why, lineNo: l.lineNo, mpn: l.mpn, bomPkg: l.pkg, footprint: p.footprint, x: p.x, y: p.y, side: p.side, notes: j.notes, ...(j.values ? { values: j.values } : {}) });
@@ -483,8 +483,22 @@ export function matchFootprints(
     seen.add(ref);
     refs.push({ ref, status: "not-in-bom", why: `printed on the board at a ${p.copper} land, no BoM line`, lineNo: null, mpn: null, bomPkg: null, footprint: p.copper, x: p.x, y: p.y, side: p.side });
   }
-  for (const r of refs) counts[r.status]++;
+  return summarise(refs, fit, valuesChecked, valuesAgree);
+}
+
+/**
+ * The verdict on a set of judged designators: counts, level, title and summary. A designator a reviewer waived is
+ * listed but not counted: the board is judged on what is left.
+ */
+function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesChecked: number, valuesAgree: number): FootprintMatch {
+  const counts: Record<MatchStatus, number> = { match: 0, mismatch: 0, check: 0, "not-on-board": 0, "not-in-bom": 0 };
+  const live = refs.filter((r) => !r.waived);
+  const waived = refs.length - live.length;
+  for (const r of live) counts[r.status]++;
   const total = refs.length;
+  const boardMisses = live.filter((r) => r.notes?.some((x) => x.on === "board")).length;
+  const footprintDiffs = live.filter((r) => r.notes?.some((x) => x.level === "mismatch" && x.on !== "value" && x.on !== "board")).length;
+  const valueDiffs = live.filter((r) => valueStop(r.notes)).length;
   const bad = counts.mismatch + counts["not-on-board"] + counts["not-in-bom"];
   const level: Level = bad ? "red" : counts.check ? "amber" : "green";
   const problems = [
@@ -498,6 +512,7 @@ export function matchFootprints(
   const agree = valuesChecked ? `, and the ${n(valuesChecked, "value")} both name agree` : "";
   // Where some values are wrong, say how many were compared and agree, so nobody wonders whether the rest were looked at.
   const compared = valuesChecked ? ` ${valuesAgree.toLocaleString("en-IN")} of the ${n(valuesChecked, "value")} both name agree.` : "";
+  const notProblems = waived ? ` ${waived.toLocaleString("en-IN")} marked not a problem.` : "";
   return {
     level,
     hasBoard: true,
@@ -505,15 +520,42 @@ export function matchFootprints(
     summary: fit?.foreign
       ? `${fit.note}${/[.?!]$/.test(fit.note) ? "" : "."} Nothing below can be trusted until the Gerbers and the pick-and-place file are the same board.`
       : level === "green"
-        ? `All ${n(total, "designator")} have the same footprint in the BoM and on the board${agree}.`
-        : `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} match. ${problems.join(" · ")}.${compared}`,
+        ? waived
+          ? `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} match;${notProblems}`
+          : `All ${n(total, "designator")} have the same footprint in the BoM and on the board${agree}.`
+        : `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} match. ${problems.join(" · ")}.${compared}${notProblems}`,
     counts,
     valueDiffs,
     valuesChecked,
     total,
     refs,
+    ...(waived ? { waived } : {}),
     ...(fit ? { fit: { level: fit.level, note: fit.note, foreign: fit.foreign, misses: Object.keys(fit.why).length } } : {}),
+    valuesAgree,
   };
+}
+
+/**
+ * The key a reviewer's call on a designator is stored under — the same key the Validation page gives its flag
+ * (src/lib/validation/checks.ts): a wrong or unchecked footprint is "footprint:R5", a part on one side only
+ * "placement:TP9". Null for a match: there is nothing to call.
+ */
+export function callKey(r: Pick<RefResult, "ref" | "status">): string | null {
+  if (r.status === "mismatch" || r.status === "check") return `footprint:${r.ref}`;
+  if (r.status === "not-on-board" || r.status === "not-in-bom") return `placement:${r.ref}`;
+  return null;
+}
+
+/** The check with the designators reviewers marked "not a problem" (key → why) taken out of its counts and level. */
+export function waiveRefs(m: FootprintMatch, accepted: Map<string, string | null>): FootprintMatch {
+  if (!m.hasBoard || !accepted.size) return m;
+  const refs = m.refs.map((r) => {
+    const key = callKey(r);
+    return key && accepted.has(key) ? { ...r, waived: accepted.get(key) || "Not a problem" } : r;
+  });
+  const out = summarise(refs, m.fit ? { level: m.fit.level, note: m.fit.note, foreign: m.fit.foreign, why: {} } : null, m.valuesChecked, m.valuesAgree ?? 0);
+  // The Gerber fit's misses stay as the check found them.
+  return m.fit ? { ...out, fit: m.fit } : out;
 }
 
 /** The strip's one-line note for the step. */

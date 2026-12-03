@@ -30,6 +30,7 @@ export function RefCard({ r, bottom }: { r: RefResult; bottom?: boolean }) {
         <dd className="num truncate">{r.footprint ?? "—"}{r.values ? ` · ${r.values.board}` : ""}</dd>
       </dl>
       {r.status !== "match" ? <p className="mt-1.5 text-muted-foreground">{r.why}</p> : null}
+      {r.waived ? <p className="mt-1 font-medium text-risk-green">Not a problem{/^not a problem\.?$/i.test(r.waived.trim()) ? "" : ` · ${r.waived}`}</p> : null}
       {bottom ? <p className="mt-1 text-muted-foreground">Bottom side</p> : null}
     </>
   );

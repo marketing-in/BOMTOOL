@@ -5,14 +5,19 @@
  */
 import { expandRefDes } from "@/lib/refdes";
 import { readIssue } from "./issues";
-import type { FootprintMatch } from "@/lib/board/footprint-match";
+import { callKey, type FootprintMatch } from "@/lib/board/footprint-match";
 
 export type Level = "green" | "amber" | "red";
 export type MismatchKey = "board" | "footprint" | "not-on-board" | "not-in-bom" | "value" | "part" | "check" | "qty" | "mpn" | "refdes" | "duplicate";
 
-export type MismatchItem = { ref: string | null; lineNo: number | null; mpn: string | null; detail: string };
+/**
+ * One mismatch. `key`: where a reviewer's "not a problem" is stored — the Validation page's own flag key
+ * (src/lib/validation/checks.ts), so a call made on either page holds on both. `at`: the designator has a place on the
+ * board to show. `waived`: why it is not a problem (set on the items of `Mismatches.waived`).
+ */
+export type MismatchItem = { ref: string | null; lineNo: number | null; mpn: string | null; detail: string; key?: string | null; at?: boolean; waived?: string };
 export type MismatchGroup = { key: MismatchKey; title: string; level: Level; ask: string; items: MismatchItem[] };
-export type Mismatches = { level: Level; hasBoard: boolean; total: number; groups: MismatchGroup[]; summary: string };
+export type Mismatches = { level: Level; hasBoard: boolean; total: number; groups: MismatchGroup[]; summary: string; /** Marked not a problem: listed apart, not counted. */ waived: (MismatchItem & { group: string })[] };
 
 export type MismatchLineIn = { lineNo: number; refDes: string | null; qtyPerBoard: number; mpn: string | null; dnp: boolean; issues: string[] };
 
@@ -50,17 +55,24 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
 const ORDER: MismatchKey[] = ["board", "footprint", "value", "not-on-board", "not-in-bom", "mpn", "refdes", "qty", "part", "check", "duplicate"];
 const RED_MPN = new Set(["MPN_VALUE_MISMATCH", "MPN_VOLTAGE_LOW", "MPN_SIZE_MISMATCH"]);
 
-export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[]): Mismatches {
+export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], accepted: Map<string, string | null> = new Map()): Mismatches {
   const items = new Map<MismatchKey, MismatchItem[]>();
   const levels = new Map<MismatchKey, Level>();
+  const waived: (MismatchItem & { group: string })[] = [];
   const add = (k: MismatchKey, it: MismatchItem, level?: Level) => {
+    // A reviewer said it is not a problem: listed apart, once per group it would have been in.
+    const why = it.waived ?? (it.key && accepted.has(it.key) ? accepted.get(it.key) || "Not a problem" : null);
+    if (why) {
+      waived.push({ ...it, waived: why, group: GROUPS[k].title });
+      return;
+    }
     items.set(k, [...(items.get(k) ?? []), it]);
     if (level === "red" || (level && !levels.has(k))) levels.set(k, level);
   };
 
   // ── The BoM against the board. A designator wrong in more than one way is listed under each (footprint and value).
   for (const r of match.refs) {
-    const it = { ref: r.ref, lineNo: r.lineNo, mpn: r.mpn, detail: r.why };
+    const it: MismatchItem = { ref: r.ref, lineNo: r.lineNo, mpn: r.mpn, detail: r.why, key: callKey(r), at: r.x !== null && r.y !== null, ...(r.waived ? { waived: r.waived } : {}) };
     if (r.notes?.length) {
       const into = new Map<MismatchKey, { details: string[]; level: Level }>();
       for (const note of r.notes) {
@@ -84,7 +96,7 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[]): 
   for (const l of lines) {
     for (const stored of l.issues) {
       const { code, detail, info } = readIssue(stored);
-      const base = { ref: null, lineNo: l.lineNo, mpn: l.mpn };
+      const base = { ref: null, lineNo: l.lineNo, mpn: l.mpn, key: `part:${l.lineNo}-${code}` };
       if (code === "QTY_REFDES_MISMATCH" || code === "MISSING_QTY") {
         const refs = expandRefDes(l.refDes).length;
         add("qty", { ...base, detail: code === "MISSING_QTY" ? "no quantity and no designators" : `quantity ${l.qtyPerBoard} · ${plural(refs, "designator")}` }, code === "MISSING_QTY" ? "red" : "amber");
@@ -96,7 +108,7 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[]): 
       if (!prev) owner.set(ref, { lineNo: l.lineNo, dnp: l.dnp });
       else if (prev.lineNo !== l.lineNo) {
         const oneFitted = prev.dnp !== l.dnp;
-        add("refdes", { ref, lineNo: l.lineNo, mpn: l.mpn, detail: oneFitted ? `fitted on one line and do-not-populate on line ${prev.lineNo}` : `also on line ${prev.lineNo}` }, oneFitted ? "amber" : "red");
+        add("refdes", { ref, lineNo: l.lineNo, mpn: l.mpn, key: `refdes:${ref}`, detail: oneFitted ? `fitted on one line and do-not-populate on line ${prev.lineNo}` : `also on line ${prev.lineNo}` }, oneFitted ? "amber" : "red");
       }
     }
   }
@@ -115,7 +127,7 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[]): 
       ? "No mismatches: the BoM agrees with the board and with itself."
       : "The BoM agrees with itself. Add Gerbers or a pick-and-place file to check it against the board."
     : `${plural(total, "mismatch", "mismatches")} in ${plural(groups.length, "group")}: ${groups.map((g) => GROUPS[g.key].count(g.items.length)).join(" · ")}.`;
-  return { level, hasBoard: match.hasBoard, total, groups, summary };
+  return { level, hasBoard: match.hasBoard, total, groups, summary: waived.length && total ? `${summary.replace(/\.$/, "")} · ${waived.length.toLocaleString("en-IN")} marked not a problem.` : waived.length ? `${summary.replace(/\.$/, "")} — ${waived.length.toLocaleString("en-IN")} marked not a problem.` : summary, waived };
 }
 
 /** The strip's one-line note for the step. */

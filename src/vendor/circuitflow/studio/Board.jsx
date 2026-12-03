@@ -214,7 +214,7 @@ const segBtn=on=>'inline-flex h-9 items-center justify-center rounded-[5px] px-3
  * result outlines on the board, onIntro('start'|'end'), onFail() when WebGL cannot start or its context is lost, and
  * clearTools frames the board beside the tool column on narrow stages (phones) instead of under it.
  */
-export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false,picking=false,onPick,hints=null}){
+export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false,picking=false,onPick,hints=null,zoomTo=null}){
  const host=useRef(),wrap=useRef(),tip=useRef(),tools=useRef(),sceneRef=useRef(),cb=useRef({});cb.current={onSelect,onHover,onIntro,onFail};
  const partsRef=useRef(parts);partsRef.current=parts;
  // Marking by hand (the app's mechanical parts): while `picking`, a click on the board says where, not which part.
@@ -347,7 +347,29 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    ex.gerber=true;applyExplode();return present()};
   setLayerList(present());
   const goTo=pos=>{controls.target.set(0,0,0);if(reduce){camera.position.copy(far(pos));invalidate()}else desired=far(pos)};
-  sceneRef.current={fresh:true,hintMeshes,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
+  // A cinematic flight to one part (the app's footprint check: a problem clicked in a table). The camera swings round
+  // the board on an arc while it closes in, the target gliding to the part; the part ends framed, about 55° down.
+  // With reduced motion it is simply there.
+  let flight=null;
+  const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2,easeDolly=t=>t<.5?16*t*t*t*t*t:1-Math.pow(-2*t+2,5)/2;
+  const fly=(ref,flip)=>{const m=clickable.find(c=>c.userData.part?.ref===ref);if(!m)return false;const p=m.userData.part;
+   // Where the part will stand once the board shows its side (a bottom part: the board turned over).
+   // From the part's own place, not its mesh: during the fly-in the mesh may still be in the air.
+   const sg=p.side==='bottom'?-1:1,at=new THREE.Vector3(p.x*scale,sg*(THICK/2+(m.userData.h||0)/2),p.y*scale);if(flip){at.y=-at.y;at.z=-at.z}
+   const size=Math.max(.12,Math.max(p.w,p.d)*scale),dist=Math.min(7.5,Math.max(2.2,size*5.2))*fitK();
+   const fromT=controls.target.clone(),o0=camera.position.clone().sub(fromT),s0=new THREE.Spherical().setFromVector3(o0);
+   // Swing a little round, keep on the side the viewer is on, come down to look at the part from ~55° below the zenith.
+   let theta=s0.theta+.55;const s1=new THREE.Spherical(dist,.62,theta);
+   let dth=s1.theta-s0.theta;while(dth>Math.PI)dth-=Math.PI*2;while(dth<-Math.PI)dth+=Math.PI*2;
+   desired=null;flight={t0:performance.now(),dur:reduce?0:2100,fromT,toT:at,s0,dr:s1.radius-s0.radius,dphi:s1.phi-s0.phi,dth,arc:Math.max(.4,s0.radius*.18)};
+   invalidate();return true};
+  const stepFlight=now=>{if(!flight)return false;const f=flight,t=f.dur?Math.min(1,(now-f.t0)/f.dur):1,e=easeInOut(t),d=easeDolly(t);
+   controls.target.lerpVectors(f.fromT,f.toT,e);
+   // Out a little first (the arc), then in: a crane move rather than a straight zoom.
+   const r=f.s0.radius+f.dr*d+Math.sin(Math.PI*t)*f.arc*(1-t);
+   const o=new THREE.Vector3().setFromSphericalCoords(r,f.s0.phi+f.dphi*e,f.s0.theta+f.dth*e);camera.position.copy(controls.target).add(o);
+   if(t>=1)flight=null;return true};
+  sceneRef.current={fresh:true,fly,hintMeshes,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
   // The footprint check (intro / marks): once the board is well in view every part drops in from just above the top of
   // the picture and lands on its pads, then shows its result — a match glows green on the board for a moment, a
   // mismatch blinks red (steady with reduced motion). Bodies are never faded: before their turn they are not there yet.
@@ -401,6 +423,7 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
   let frame;const animate=()=>{frame=requestAnimationFrame(animate);
    if(Math.abs(ex.k-ex.target)>.002){ex.k+=(ex.target-ex.k)*.12;if(Math.abs(ex.k-ex.target)<.003)ex.k=ex.target;applyExplode()}
    if(desired){camera.position.lerp(desired,.14);dirty=true;if(camera.position.distanceTo(desired)<.02)desired=null}
+   if(stepFlight(performance.now()))dirty=true;
    const mv=motion?.tick(performance.now());if(mv){dirty=true;if(mv==='move')shade=true}
    if(controls.update())dirty=true;if(dirty){dirty=false;if(shade){renderer.shadowMap.needsUpdate=true;shade=false}renderer.render(scene,camera)}};animate();
   return()=>{motion?.stop();viewMemory.set(board.id,{pos:camera.position.clone()});cancelAnimationFrame(frame);if(raf)cancelAnimationFrame(raf);ro.disconnect();
@@ -417,6 +440,11 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
  const styleKey=[selected,(related||[]).join(','),JSON.stringify(tint||{}),(focus||[]).join(',')].join('|');
  useEffect(()=>{sceneRef.current?.restyleAll?.()},[styleKey,mode,geomKey]);
  useEffect(()=>{const sc=sceneRef.current;if(sc){sc.group.rotation.x=flipped?Math.PI:0;sc.invalidate()}},[flipped,mode,geomKey]);
+ // Fly to a part asked for by the host (zoomTo {ref, n}; a new n flies again): the board shows the part's side, the
+ // layers join, then the camera's flight (the scene's fly()).
+ const zoomN=zoomTo?.n??0;
+ useEffect(()=>{if(!zoomTo?.ref||mode==='2D')return;const sc=sceneRef.current;const part=partsRef.current.find(p=>p.ref===zoomTo.ref);if(!sc?.fly||!part)return;
+  const bottomSide=part.side==='bottom';setExploded(false);setFlipped(bottomSide);sc.group.rotation.x=bottomSide?Math.PI:0;setView('');sc.fly(part.ref,bottomSide)},[zoomN,mode]);
  useEffect(()=>{setExploded(false);setHiddenLayers([])},[board.id]);
  useEffect(()=>{const sc=sceneRef.current;if(!sc?.setExplode)return;if(exploded&&flipped)setFlipped(false);sc.setExplode(exploded,{instant:sc.fresh});sc.fresh=false;sc.setHidden(hiddenLayers)},[exploded,mode,board,geomKey]);
  useEffect(()=>{sceneRef.current?.setHidden?.(hiddenLayers)},[hiddenLayers]);

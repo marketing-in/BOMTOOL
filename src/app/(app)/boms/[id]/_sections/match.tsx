@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { boardFrameFor, footprintMatchFor } from "@/server/workflow";
+import { boardFrameFor, footprintMatchRawFor } from "@/server/workflow";
 import { boardThumbFor } from "@/server/board-thumb";
 import type { PartBody } from "@/lib/board/placement-film";
 import { FootprintMatchView } from "@/components/bom/footprint-match";
@@ -24,7 +24,7 @@ export default async function CompareSection({ id }: { id: string }) {
         .then((d) => (d ? forStudio(d) : null))
         .catch(() => null)
     : null;
-  const [match, frame, thumb, viewerData] = await Promise.all([footprintMatchFor(id), boardFrameFor(id).catch(() => null), boardThumbFor(id).catch(() => null), studio]);
+  const [match, frame, thumb, viewerData] = await Promise.all([footprintMatchRawFor(id), boardFrameFor(id).catch(() => null), boardThumbFor(id).catch(() => null), studio]);
   const viewer = match.hasBoard ? viewerData : null;
   // Each placed part's body (from its package) and turn, so the board film draws real sizes.
   const bodies: Record<string, PartBody> = {};

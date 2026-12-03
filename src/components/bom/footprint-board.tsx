@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircuitBoard } from "lucide-react";
 import type { MatchStatus, RefResult } from "@/lib/board/footprint-match";
 import type { PartBody } from "@/lib/board/placement-film";
@@ -10,6 +10,7 @@ import { FilmLegend, LegendGlyph, PlacementFilm, type BoardArt } from "@/compone
 import { ORDER, STATUS } from "@/components/bom/footprint-status";
 import type { ViewerData } from "@/components/viewer/types";
 import { cn } from "@/lib/utils";
+import { FOCUS_PART } from "@/components/bom/problem-controls";
 
 // WebGL only in the browser.
 const FootprintStudio = dynamic(() => import("./footprint-studio"), {
@@ -88,7 +89,29 @@ export function FootprintBoard({
     setCan3D(false);
     setMode("2D");
   }, []);
-  const plan = useMemo(() => planFlyIn(refs), [refs]);
+  // A designator marked not a problem is drawn as settled: no red blink, no place in the feeder strip.
+  const shown = useMemo(() => refs.map((r) => (r.waived && r.status !== "match" ? { ...r, status: (r.x !== null && r.y !== null ? "match" : r.status) as MatchStatus } : r)), [refs]);
+  const plan = useMemo(() => planFlyIn(shown.filter((r) => !(r.waived && r.status === "not-on-board"))), [shown]);
+  // A problem clicked anywhere on the page (the tables, the mismatches): the board comes into view in 3D and the camera
+  // flies to the part (FootprintStudio → the studio's zoomTo). Also on arrival with ?part=R5.
+  const figure = useRef<HTMLElement>(null);
+  const [zoom, setZoom] = useState<{ ref: string; n: number } | null>(null);
+  useEffect(() => {
+    const go = (ref: string) => {
+      setMode((m) => (can3D ? "3D" : m));
+      const el = figure.current ?? document.getElementById("compare");
+      el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      setZoom((z) => ({ ref: ref.toUpperCase(), n: (z?.n ?? 0) + 1 }));
+    };
+    const on = (e: Event) => {
+      const ref = (e as CustomEvent<{ ref?: string }>).detail?.ref;
+      if (ref) go(ref);
+    };
+    window.addEventListener(FOCUS_PART, on);
+    const asked = new URLSearchParams(location.search).get("part");
+    if (asked) go(asked);
+    return () => window.removeEventListener(FOCUS_PART, on);
+  }, [can3D]);
   /** Where the fly-in is: the feeder strip turns red as it ends (at once with reduced motion). */
   const [phase, setPhase] = useState<"wait" | "start" | "end">("wait");
   /** Parts drawn as not fitted (a DNP line only; a designator the check judged is drawn fitted). */
@@ -99,7 +122,7 @@ export function FootprintBoard({
   }, [viewer, refs]);
   const switcher = can3D ? <ModeSwitch mode={mode} onChange={setMode} /> : null;
 
-  if (!viewer || !can3D) return <PlacementFilm refs={refs} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} />;
+  if (!viewer || !can3D) return <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} />;
 
   const bottoms = refs.filter((r) => r.x !== null && r.y !== null && (r.side ?? "").toUpperCase() === "BOTTOM").length;
   const label = `The board in 3D, part by part: ${ORDER.filter((s) => counts[s])
@@ -108,14 +131,14 @@ export function FootprintBoard({
   // The 3D board stays mounted (hidden) while the 2D film shows: switching back keeps its scene and its board pictures.
   return (
     <div>
-      {mode === "2D" ? <PlacementFilm refs={refs} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} /> : null}
-      <figure className={cn("overflow-hidden rounded-xl border bg-card", mode === "2D" && "hidden")} aria-label={label}>
+      {mode === "2D" ? <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} /> : null}
+      <figure ref={figure} className={cn("scroll-mt-24 overflow-hidden rounded-xl border bg-card", mode === "2D" && "hidden")} aria-label={label}>
         <figcaption className="flex items-center gap-2 px-5 pt-4 text-sm font-semibold">
           <CircuitBoard className="size-4 text-primary" aria-hidden /> The board, part by part
           <span className="ml-auto font-normal">{switcher}</span>
         </figcaption>
         <div className="px-2 pt-3 sm:px-5">
-          <FootprintStudio data={viewer} refs={refs} plan={plan} onIntro={setPhase} onFail={fail} />
+          <FootprintStudio data={viewer} refs={shown} plan={plan} onIntro={setPhase} onFail={fail} zoom={zoom} />
         </div>
 
         {plan.feeder.length ? (

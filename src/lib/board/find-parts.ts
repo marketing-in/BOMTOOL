@@ -145,30 +145,7 @@ export function groupFound(parts: FoundPart[]): FoundGroup[] {
 }
 
 /** "P1–P44, U3, U7" from a sorted designator list: runs of consecutive numbers become ranges. */
-export function compressRefs(refs: string[]): string {
-  const out: string[] = [];
-  let run: { prefix: string; from: number; to: number } | null = null;
-  const flush = () => {
-    if (run) out.push(run.from === run.to ? `${run.prefix}${run.from}` : `${run.prefix}${run.from}–${run.prefix}${run.to}`);
-    run = null;
-  };
-  for (const r of refs) {
-    const m = r.match(/^([A-Za-z_]+)(\d+)$/);
-    if (!m) {
-      flush();
-      out.push(r);
-      continue;
-    }
-    const n = Number(m[2]);
-    if (run && run.prefix === m[1] && n === run.to + 1) run.to = n;
-    else {
-      flush();
-      run = { prefix: m[1], from: n, to: n };
-    }
-  }
-  flush();
-  return out.join(", ");
-}
+export { compressRefs } from "@/lib/refdes";
 
 /** What a group is, in words: the kind, or what a guessed two-pad part could be. */
 export function kindLabel(g: Pick<FoundGroup, "kind" | "passive">): string {

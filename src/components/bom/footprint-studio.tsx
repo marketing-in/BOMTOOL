@@ -40,10 +40,13 @@ export default function FootprintStudio({
   plan,
   onIntro,
   onFail,
+  zoom = null,
 }: {
   data: ViewerData;
   refs: RefResult[];
   plan: FlyPlan;
+  /** Fly the camera to this designator (a new `n` flies again) and pin its card. */
+  zoom?: { ref: string; n: number } | null;
   onIntro?: (phase: "start" | "end") => void;
   onFail?: () => void;
 }) {
@@ -77,6 +80,15 @@ export default function FootprintStudio({
   );
 
   const [selected, setSelected] = useState<string | null>(null);
+  // The part asked for: its studio designator (the board's own spelling), picked so its card is pinned.
+  const zoomTo = useMemo(() => {
+    if (!zoom || !parts) return null;
+    const p = parts.find((x) => x.ref.toUpperCase() === zoom.ref);
+    return p ? { ref: p.ref, n: zoom.n } : null;
+  }, [zoom, parts]);
+  useEffect(() => {
+    if (zoomTo) setSelected(zoomTo.ref);
+  }, [zoomTo]);
   const [full, setFull] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -125,6 +137,7 @@ export default function FootprintStudio({
           onToggleFull={toggleFull}
           full={full}
           clearTools
+          zoomTo={zoomTo}
         />
       ) : (
         <div className="grid h-full place-items-center text-sm text-muted-foreground">Rendering board…</div>

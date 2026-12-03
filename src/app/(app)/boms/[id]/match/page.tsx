@@ -3,7 +3,8 @@ import { Columns3 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { StepPage } from "@/components/bom/step-page";
-import { columnsTakenFor } from "@/server/workflow";
+import { columnsTakenFor, notProblemsFor } from "@/server/workflow";
+import { CallsProvider } from "@/components/bom/calls-context";
 import CompareSection from "../_sections/match";
 import MismatchSection from "../_sections/mismatch";
 import MechanicalSection from "../_sections/mechanical";
@@ -19,7 +20,7 @@ export default async function FootprintStepPage({ params }: { params: Promise<{ 
   await openRevision(id);
   // The upload took the columns without the mapping page: said once, quietly, with the way to check them for those
   // who may change them (the mapping page needs bom.write).
-  const [user, taken] = await Promise.all([requireUser(), columnsTakenFor(id).catch(() => null)]);
+  const [user, taken, calls] = await Promise.all([requireUser(), columnsTakenFor(id).catch(() => null), notProblemsFor(id)]);
   const mayMap = can(user.role, "bom.write");
   const note = taken ? (
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
@@ -35,5 +36,12 @@ export default async function FootprintStepPage({ params }: { params: Promise<{ 
       ) : null}
     </p>
   ) : null;
-  return <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} />, mechanical: <MechanicalSection id={id} /> }} />;
+  // The reviewers' "not a problem" calls, held by the page: the footprint check and the mismatches show a new call at
+  // once (src/components/bom/calls-context.tsx), as Validation's page does with the same calls.
+  const mayCall = can(user.role, "bom.write") || can(user.role, "compliance.write");
+  return (
+    <CallsProvider revisionId={id} initial={[...calls.entries()]} mayCall={mayCall}>
+      <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} />, mechanical: <MechanicalSection id={id} /> }} />
+    </CallsProvider>
+  );
 }
