@@ -8,11 +8,14 @@ import { FootprintMatchView } from "@/components/bom/footprint-match";
 import { viewerDataFor } from "@/server/board-view";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { forStudio } from "@/lib/board/studio-data";
+import { mpnChoicesFor } from "@/server/mpn-options";
+import { can } from "@/lib/rbac";
+import type { Role } from "@prisma/client";
 
 
 /** Step 4, section 1: do the BoM and the board agree, designator by designator? */
 export default async function CompareSection({ id }: { id: string }) {
-  await requireUser();
+  const user = await requireUser();
   const rev = await db.bomRevision.findUnique({ where: { id }, select: { status: true, board: { select: { widthMm: true, heightMm: true } }, _count: { select: { placements: true } } } });
   if (!rev) notFound();
   if (rev.status === "DRAFT") redirect(`/boms/${id}/map`);
@@ -24,10 +27,10 @@ export default async function CompareSection({ id }: { id: string }) {
         .then((d) => (d ? forStudio(d) : null))
         .catch(() => null)
     : null;
-  const [match, frame, thumb, viewerData] = await Promise.all([footprintMatchRawFor(id), boardFrameFor(id).catch(() => null), boardThumbFor(id).catch(() => null), studio]);
+  const [match, frame, thumb, viewerData, choices] = await Promise.all([footprintMatchRawFor(id), boardFrameFor(id).catch(() => null), boardThumbFor(id).catch(() => null), studio, mpnChoicesFor(id).catch(() => [])]);
   const viewer = match.hasBoard ? viewerData : null;
   // Each placed part's body (from its package) and turn, so the board film draws real sizes.
   const bodies: Record<string, PartBody> = {};
   for (const p of thumb?.parts ?? []) bodies[p.refDes.toUpperCase()] = { kind: p.body.kind, l: p.body.length, w: p.body.width, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, rot: p.rotation };
-  return <FootprintMatchView match={match} revisionId={id} board={rev.board} art={frame?.hasTop ? { href: `/boms/${id}/picture`, box: frame.box } : null} bodies={bodies} mask={thumb?.maskColor ?? null} viewer={viewer} />;
+  return <FootprintMatchView match={match} revisionId={id} board={rev.board} art={frame?.hasTop ? { href: `/boms/${id}/picture`, box: frame.box } : null} bodies={bodies} mask={thumb?.maskColor ?? null} viewer={viewer} choices={choices} mayChoose={can(user.role as Role, "bom.write")} />;
 }

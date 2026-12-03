@@ -244,11 +244,11 @@ describe("the BoM and the Gerbers dropped together", () => {
 });
 
 describe("after the footprint match", () => {
-  it("goes on from step 3 to step 4, Line possible, and on through the steps", () => {
+  it("goes on from step 3 to step 4, Mechanical parts, then Line possible and on through the steps", () => {
     const at = locate("/match").step!;
     expect(at).toMatchObject({ key: "footprint", n: 3 });
     const order: string[] = [];
     for (let step: typeof at | null = at; step; step = neighbours(step).next) order.push(`${step.n}. ${step.label}`);
-    expect(order).toEqual(["3. Footprint & mismatch", "4. Line possible", "5. Bare board", "6. Components", "7. Estimate"]);
+    expect(order).toEqual(["3. Footprint & mismatch", "4. Mechanical parts", "5. Line possible", "6. Bare board", "7. Components", "8. Estimate"]);
   });
 });

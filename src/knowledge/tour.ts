@@ -305,7 +305,7 @@ export const GUIDED_TOUR: GuidedStop[] = [
     path: "/",
     target: ['section[aria-labelledby="home-boms"]'],
     title: "Every BoM, and its next step",
-    text: "Each BoM shows its own board and how far its seven steps have got. “Next” goes straight to the step it waits on.",
+    text: "Each BoM shows its own board and how far its steps have got. “Next” goes straight to the step it waits on.",
   },
   {
     key: "upload",
@@ -320,8 +320,8 @@ export const GUIDED_TOUR: GuidedStop[] = [
     chapter: "The BoM",
     path: "/boms/{bom}",
     target: ['nav[aria-label^="Process for"]'],
-    title: "Seven steps, ticked as they are done",
-    text: "BoM, Gerber, footprints, our lines, bare board, components, estimate. Green is done, amber needs a look.",
+    title: "Eight steps, ticked as they are done",
+    text: "BoM, Gerber, footprints, mechanical parts, our lines, bare board, components, estimate. Green is done, amber needs a look.",
   },
   {
     key: "files",
@@ -366,7 +366,7 @@ export const GUIDED_TOUR: GuidedStop[] = [
   {
     key: "mechanical",
     chapter: "Board check",
-    path: "/boms/{bom}/match",
+    path: "/boms/{bom}/mechanical",
     target: ["#mechanical"],
     title: "Screws, standoffs, a module",
     text: "Parts the files do not place are marked by hand, in 3D or 2D, one click a part — a click near a mounting hole lands on it.",

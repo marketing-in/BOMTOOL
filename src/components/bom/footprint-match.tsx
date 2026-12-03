@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 import { Ring } from "@/components/viz/ring";
 import { callKey, waiveRefs } from "@/lib/board/footprint-match";
 import { useCalls } from "@/components/bom/calls-context";
+import { MpnChoices } from "@/components/bom/mpn-choices";
+import type { LineChoice } from "@/server/mpn-options";
 import { FocusPart, NotProblemButton } from "@/components/bom/problem-controls";
 
 /**
@@ -92,7 +94,7 @@ function Refs({ r }: { r: Row }) {
  * showValues: a Value column, when the board files carry values that were compared. calls: the reader may mark rows
  * "not a problem" (or, with `undo`, take that back).
  */
-function Table({ list, showValues = false, calls = false, undo = false }: { list: Row[]; showValues?: boolean; calls?: boolean; undo?: boolean }) {
+function Table({ list, showValues = false, calls = false, undo = false, options }: { list: Row[]; showValues?: boolean; calls?: boolean; undo?: boolean; /** BoM line → how many part numbers it offers (see "Choose the part"). */ options?: Map<number, number> }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -113,7 +115,14 @@ function Table({ list, showValues = false, calls = false, undo = false }: { list
             return (
               <tr key={i}>
                 <td className="px-4 py-2"><Refs r={r} /> <span className="text-xs text-muted-foreground">×{r.refs.length}</span></td>
-                <td className="px-4 py-2">{r.lineNo ? <><span className="num text-muted-foreground">L{r.lineNo}</span> <span className="num">{r.mpn ?? ""}</span></> : <span className="text-muted-foreground">—</span>}</td>
+                <td className="px-4 py-2">
+                  {r.lineNo ? <><span className="num text-muted-foreground">L{r.lineNo}</span> <span className="num">{r.mpn ?? ""}</span></> : <span className="text-muted-foreground">—</span>}
+                  {r.lineNo && (options?.get(r.lineNo) ?? 0) > 1 ? (
+                    <a href="#choose-part" className="mt-0.5 block w-fit rounded-sm text-xs font-medium text-part underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                      {options!.get(r.lineNo)} part numbers · choose
+                    </a>
+                  ) : null}
+                </td>
                 <td className="num px-4 py-2">{r.bomPkg ?? <span className="font-sans text-muted-foreground">—</span>}</td>
                 <td className="num px-4 py-2">{r.footprint ?? <span className="font-sans text-muted-foreground">—</span>}</td>
                 {showValues ? (
@@ -146,6 +155,8 @@ export function FootprintMatchView({
   bodies,
   mask,
   viewer = null,
+  choices = [],
+  mayChoose = false,
 }: {
   match: FootprintMatch;
   revisionId: string;
@@ -157,6 +168,10 @@ export function FootprintMatchView({
   mask?: string | null;
   /** The assembled board for the 3D view (null: the 2D film only). */
   viewer?: ViewerData | null;
+  /** BoM lines that offer several part numbers for their places, to choose one (src/server/mpn-options.ts). */
+  choices?: LineChoice[];
+  /** The reader may choose a line's part (BoM editing). */
+  mayChoose?: boolean;
 }) {
   // The check as the server made it, with the page's "not a problem" calls laid over it.
   const { accepted, mayCall } = useCalls();
@@ -167,6 +182,7 @@ export function FootprintMatchView({
   const waived = all.filter((r) => r.waived);
   const good = all.filter((r) => r.status === "match");
   const calls = mayCall;
+  const optionCount = useMemo(() => new Map(choices.map((c) => [c.lineNo, c.options.length])), [choices]);
   const problemKeys = problems.flatMap((r) => r.keys);
   return (
     <div className="space-y-6">
@@ -211,13 +227,15 @@ export function FootprintMatchView({
 
           <FootprintBoard refs={m.refs} board={board} art={art} bodies={bodies} mask={mask} counts={m.counts} viewer={viewer} />
 
+          <MpnChoices revisionId={revisionId} choices={choices} editable={mayChoose} />
+
           {problems.length ? (
             <section aria-labelledby="to-fix" className="overflow-hidden rounded-xl border bg-card">
               <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3">
                 <h2 id="to-fix" className="text-base font-semibold">To fix or check <span className="num font-normal text-muted-foreground">· {problems.reduce((s, r) => s + r.refs.length, 0)} designators</span></h2>
                 {calls ? <NotProblemButton keys={problemKeys} all className="ml-auto" /> : null}
               </div>
-              <Table list={problems} showValues={m.valuesChecked > 0} calls={calls} />
+              <Table list={problems} showValues={m.valuesChecked > 0} calls={calls} options={optionCount} />
             </section>
           ) : null}
 

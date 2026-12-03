@@ -123,6 +123,14 @@ A new **shape** is five places, or the 3D view falls back to a grey box: `BodySh
 `src/components/viewer/part-shapes.tsx`. `tests/unit/part-bodies.test.ts` ("draws every named shape") fails until
 all five agree.
 
+### Gerber archives (Phase 70)
+
+| What the customer sent | What happens | Where |
+| --- | --- | --- |
+| Folders in the zip; a zip or RAR inside the zip | Opened down to four levels; each file keeps its folder | `src/lib/board/upload.ts` `unzipDeep`, `src/lib/board/archive.ts` |
+| Two sets of layers (board and panel, rev A and rev B, a copy) | One set read — the Gerber/fab/CAM folder before panel/old/stencil; a note names what was left out | `pickLayerSet` |
+| Several MPNs for one place (cell, alternates column, description) | Footprint check, "Choose the part" | `src/lib/bom/mpn-options.ts` |
+
 ### Mechanical parts (Phase 67)
 
 | What the BoM has | What happens | Where |

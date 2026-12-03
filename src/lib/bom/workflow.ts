@@ -1,7 +1,9 @@
 /**
- * One BoM's process, in seven steps, as the user set them on 18 Nov 2026: 1 the BoM · 2 its Gerbers · 3 footprints
- * and mismatches (the BoM against the board) · 4 which of our lines can build it, with the process route · 5 the
- * bare board's estimate · 6 its components · 7 the estimate (the customer quotation was removed on 30 Nov 2026, Phase 53). The steps run down the left side of every
+ * One BoM's process, in eight steps (seven as the user set them on 18 Nov 2026, Mechanical parts made a step of its own on
+ * 3 Dec 2026): 1 the BoM · 2 its Gerbers · 3 footprints
+ * and mismatches (the BoM against the board) · 4 mechanical parts (optional) · 5 which of our lines can build it, with
+ * the process route · 6 the bare board's estimate · 7 its components · 8 the estimate (the customer quotation was
+ * removed on 30 Nov 2026, Phase 53). The steps run down the left side of every
  * BoM page; the views (Analysis, Supply chain, 3D view) sit on top. The SMT line is no longer a step: it runs in the
  * 3D view, beside the board in 3D, 2D and layers. There is no box step either. A section's old address still works:
  * it opens its step's page (or the 3D view) at that section. Pure.
@@ -9,7 +11,7 @@
 
 /** The parts of the process the data can judge, each a section of one step's page ("box" and "line" are not steps). */
 export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "mechanical" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line";
-export type StepKey = "bom" | "gerbers" | "footprint" | "parts" | "lines" | "board" | "estimate";
+export type StepKey = "bom" | "gerbers" | "footprint" | "mechanical" | "parts" | "lines" | "board" | "estimate";
 export type ViewKey = "analysis" | "supply" | "viewer" | "validation";
 
 /** `path`: the section's own address (it redirects to the step's page at `#anchor`); `also`: other pages that belong to it. */
@@ -28,13 +30,21 @@ export const WORKFLOW: Step[] = [
     sections: [
       { key: "match", label: "Footprint", path: "/match", anchor: "compare" },
       { key: "mismatch", label: "Mismatches", path: "/mismatch", anchor: "mismatches" },
-      // Screws, standoffs and parts the files do not place, marked on the board by hand (Phase 67).
-      { key: "mechanical", label: "Mechanical parts", path: "/mechanical", anchor: "mechanical" },
     ],
+  },
+  // Screws, standoffs and parts the files do not place (a power module the board sits on), marked on the board by hand
+  // (Phase 67) — a step of its own since 3 Dec 2026. Most boards have none, so it is never the step to take next.
+  {
+    key: "mechanical",
+    n: 4,
+    label: "Mechanical parts",
+    path: "/mechanical",
+    sections: [{ key: "mechanical", label: "Mechanical parts", path: "/mechanical", anchor: "mechanical" }],
+    optional: true,
   },
   {
     key: "lines",
-    n: 4,
+    n: 5,
     label: "Line possible",
     path: "/lines",
     sections: [
@@ -44,10 +54,10 @@ export const WORKFLOW: Step[] = [
       { key: "paste", label: "Paste & joints", path: "/paste", anchor: "paste-joints" },
     ],
   },
-  { key: "board", n: 5, label: "Bare board", path: "/build/board", sections: [{ key: "board", label: "Bare board", path: "/build/board", anchor: "bare-board", also: ["/build"] }] },
-  { key: "parts", n: 6, label: "Components", path: "/build/parts", sections: [{ key: "parts", label: "Components", path: "/build/parts", anchor: "components" }] },
+  { key: "board", n: 6, label: "Bare board", path: "/build/board", sections: [{ key: "board", label: "Bare board", path: "/build/board", anchor: "bare-board", also: ["/build"] }] },
+  { key: "parts", n: 7, label: "Components", path: "/build/parts", sections: [{ key: "parts", label: "Components", path: "/build/parts", anchor: "components" }] },
   // The quote's old addresses still belong to this step: they open the estimate.
-  { key: "estimate", n: 7, label: "Estimate", path: "/feasibility", sections: [{ key: "feasibility", label: "Estimate", path: "/feasibility", anchor: "estimate", also: ["/build/quote", "/build/print"] }] },
+  { key: "estimate", n: 8, label: "Estimate", path: "/feasibility", sections: [{ key: "feasibility", label: "Estimate", path: "/feasibility", anchor: "estimate", also: ["/build/quote", "/build/print"] }] },
 ];
 
 /** Views of the same BoM that are not steps of the process. The 3D view also runs the board on our SMT lines. */

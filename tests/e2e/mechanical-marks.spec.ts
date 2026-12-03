@@ -30,7 +30,7 @@ test("Mechanical parts: mark a standoff on the board in 2D, turn it, remove it",
 
   try {
     await page.goto(`${base}/mechanical`);
-    await expect(page).toHaveURL(/\/match#mechanical$/);
+    await expect(page).toHaveURL(/\/mechanical$/);
     const panel = page.getByRole("complementary", { name: "Mark mechanical parts" });
     await expect(panel).toBeVisible({ timeout: 60_000 });
 

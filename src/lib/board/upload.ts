@@ -25,7 +25,8 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 80 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 25 * 1024 * 1024;
 
-export type UploadFile = { name: string; bytes: Uint8Array };
+/** `path`: where it was inside the archives it came from ("Gerbers/Top.gbr", "fab.zip/out/Top.gbr"); absent at the top. */
+export type UploadFile = { name: string; bytes: Uint8Array; path?: string };
 export type BoardFiles = {
   gerbers: { name: string; text: string }[];
   centroid: UploadFile | null;
@@ -58,32 +59,125 @@ const LIMITS = { expanded: MAX_EXPANDED_BYTES, entry: MAX_ENTRY_BYTES };
 /** The caps on what an archive may unpack to (also for RAR: src/lib/board/archive.ts). */
 export const BOARD_LIMITS = LIMITS;
 
+/** How deep archives inside archives are opened (a zip in a zip in a zip …). */
+export const MAX_ARCHIVE_DEPTH = 4;
+
+/** A zip that is an archive of files (not a workbook or a document, which are zips inside). */
+export const isFileZip = (f: UploadFile) => isZip(f.bytes) && !OFFICE_FILE.test(f.name);
+
 /**
- * Opens zips (one level deep), then sorts every file into Gerber/drill layers and one centroid file. The layers
- * come back readable: named, a panel cut to one board, a Gerber-format drill file as Excellon (normalise.ts).
+ * Opens the zips among the files — and the zips inside those, down to MAX_ARCHIVE_DEPTH — and returns every file in
+ * their place with the folder it came from in `path`. Folders, hidden files and macOS's own copies are left out, and
+ * the whole may not unpack to more than the limit. A RAR or 7-Zip found inside is passed on as it is (openArchives
+ * opens RARs; anything else is refused by name).
  */
-export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles {
-  const flat: UploadFile[] = [];
-  let expanded = 0;
+export function unzipDeep(files: UploadFile[], limits = LIMITS, budget = { expanded: 0 }, depth = 0): UploadFile[] {
+  const out: UploadFile[] = [];
   for (const f of files) {
-    const archive = unreadableArchive(f.bytes);
-    if (archive) throw new Error(`“${f.name}” is a ${archive} archive. This tool opens .zip and .rar archives: unpack it and upload the files inside, or pack them again as a .zip.`);
-    // A workbook is a zip inside, but it is one file: it may hold the placement table.
-    if (!isZip(f.bytes) || OFFICE_FILE.test(f.name)) {
-      flat.push(f);
+    if (!isFileZip(f)) {
+      out.push(f);
       continue;
     }
+    if (depth >= MAX_ARCHIVE_DEPTH) throw new Error(`“${f.name}” holds archives more than ${MAX_ARCHIVE_DEPTH} deep — unpack it and upload the board files.`);
     const entries = unzipSync(f.bytes, {
       filter: (e) => !e.name.endsWith("/") && !e.name.startsWith("__MACOSX/") && !/(^|\/)\./.test(e.name) && e.originalSize <= limits.entry,
     });
+    const inner: UploadFile[] = [];
     for (const [path, bytes] of Object.entries(entries)) {
-      expanded += bytes.length;
-      if (expanded > limits.expanded) throw new Error(`The zip expands to more than ${Math.round(limits.expanded / 1048576)} MB — upload the board files only.`);
-      flat.push({ name: path.split("/").pop() ?? path, bytes });
+      budget.expanded += bytes.length;
+      if (budget.expanded > limits.expanded) throw new Error(`The zip expands to more than ${Math.round(limits.expanded / 1048576)} MB — upload the board files only.`);
+      // The archive's own name is part of the path only below the top: a zip uploaded on its own is the set itself.
+      inner.push({ name: path.split("/").pop() ?? path, bytes, path: f.path ? `${f.path}/${path}` : depth ? `${f.name}/${path}` : path });
     }
+    out.push(...unzipDeep(inner, limits, budget, depth + 1));
+  }
+  return out;
+}
+
+/** The folder a file came from ("" at the top of the archive). */
+const folderOf = (f: { path?: string }) => (f.path?.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "");
+
+/** Folder names that say "the board's layers" and names that say "not these" (a panel, an old revision, a stencil). */
+const GOOD_FOLDER = /gerber|gbr|\bfab|fabricat|\bcam\b|manufactur|production|\bpcb\b|output/i;
+const POOR_FOLDER = /panel|array|\bold\b|archive|backup|\bprev|obsolete|superseded|stencil|\bpaste\b|\bassy|assembl|\bdoc|drawing|\bpdf|3d|step\b/i;
+
+/**
+ * Archives that hold more than one set of layers (the board and its panel, this revision and the last, the CAM output
+ * and a copy): the set to read is the folder with the most of the board's layers, a folder named for the Gerbers
+ * before one named for a panel, an old revision or a stencil. A folder that draws the same copper, mask or legend
+ * again is another set and is left out; others join it only with kinds it has none of (a drill folder beside the
+ * Gerber folder); exact copies are dropped. One set: everything as it was.
+ */
+export function pickLayerSet<T extends { name: string; text: string; folder: string }>(files: T[]): { files: T[]; note: string | null } {
+  const keyOf = (f: T) => {
+    const l = classifyLayer(f.name, f.text);
+    return `${l.type}:${l.side}:${l.index ?? ""}`;
+  };
+  const keyed = files.map((f) => ({ f, key: keyOf(f) }));
+  const folders = [...new Set(keyed.map((k) => k.f.folder))];
+  const repeats = new Set<string>();
+  const seen = new Map<string, string>();
+  for (const k of keyed) {
+    const at = seen.get(k.key);
+    if (at !== undefined && at !== k.f.folder) repeats.add(k.key);
+    else seen.set(k.key, k.f.folder);
+  }
+  if (folders.length < 2 || !repeats.size) return { files, note: null };
+  const score = (folder: string) => {
+    const keys = new Set(keyed.filter((k) => k.f.folder === folder).map((k) => k.key));
+    const base = folder.split("/").pop() ?? folder;
+    return [...keys].filter((k) => /^(copper|soldermask|silkscreen|outline|drill):/.test(k)).length * 2 + keys.size + (GOOD_FOLDER.test(base) ? 3 : 0) - (POOR_FOLDER.test(folder) ? 6 : 0);
+  };
+  const order = [...folders].sort((a, b) => score(b) - score(a) || a.length - b.length);
+  const kept: T[] = [];
+  const have = new Set<string>();
+  /** Each kept layer's drawing and its folder: the same drawing in another folder is a copy. */
+  const texts = new Map<string, string>();
+  const dropped = new Set<string>();
+  for (const folder of order) {
+    const inHere = keyed.filter((k) => k.f.folder === folder);
+    const first = folder === order[0];
+    // A folder that draws the board's copper, mask or legend again is another set (a panel, an old revision): none of
+    // it is used. One that only adds a kind the set lacks (its drills) fills in.
+    if (!first && inHere.some((k) => /^(copper|soldermask|silkscreen):/.test(k.key) && have.has(k.key))) {
+      dropped.add(folder || "(top)");
+      continue;
+    }
+    for (const k of inHere) {
+      const copyOf = texts.get(k.f.text);
+      if (copyOf !== undefined && copyOf !== folder) continue;
+      if (!first && have.has(k.key)) {
+        dropped.add(folder || "(top)");
+        continue;
+      }
+      kept.push(k.f);
+      texts.set(k.f.text, folder);
+    }
+    for (const k of inHere) have.add(k.key);
+  }
+  const chosen = order[0] || "the top of the archive";
+  const note = dropped.size ? `The archive holds more than one set of layers: read the set in “${chosen}”; left out the repeated layers in ${[...dropped].map((d) => `“${d}”`).join(", ")}.` : null;
+  return { files: kept, note };
+}
+
+/**
+ * Opens zips (and zips inside them), then sorts every file into Gerber/drill layers and one centroid file. The layers
+ * come back readable: named, one set where the archive holds several (pickLayerSet), a panel cut to one board, a
+ * Gerber-format drill file as Excellon (normalise.ts).
+ */
+export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles {
+  for (const f of files) {
+    const archive = unreadableArchive(f.bytes);
+    if (archive) throw new Error(`“${f.path ?? f.name}” is a ${archive} archive. This tool opens .zip and .rar archives: unpack it and upload the files inside, or pack them again as a .zip.`);
+  }
+  const flat = unzipDeep(files, limits);
+  for (const f of flat) {
+    const archive = unreadableArchive(f.bytes);
+    if (archive) throw new Error(`“${f.path ?? f.name}” is a ${archive} archive inside the upload. This tool opens .zip and .rar archives: unpack it and upload the files inside, or pack them again as a .zip.`);
   }
 
   const out: BoardFiles = { gerbers: [], centroid: null, skipped: [], panel: null, notes: [] };
+  const layerFiles: { name: string; text: string; folder: string }[] = [];
   const placementFiles: UploadFile[] = [];
   for (const f of flat) {
     const text = decoder.decode(f.bytes.subarray(0, Math.min(f.bytes.length, limits.entry)));
@@ -91,9 +185,12 @@ export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles
     // By its name (Eagle's .mnt / .mnb mount files among them) or by what its first lines hold.
     const looksCentroid = /pick|place|centroid|\.pos$|\.mn[tb]$|xy|position|(^|[-_ .])cpl([-_ .]|$)/i.test(f.name) || /designator|refdes|mid x|posx/i.test(head);
     if ((looksCentroid || holdsPlacements(f)) && !/%FS|M48/.test(text.slice(0, 500))) placementFiles.push(f);
-    else if (classifyLayer(f.name, text).type !== "unknown") out.gerbers.push({ name: f.name, text });
+    else if (classifyLayer(f.name, text).type !== "unknown") layerFiles.push({ name: f.name, text, folder: folderOf(f) });
     else out.skipped.push(f.name);
   }
+  const set = pickLayerSet(layerFiles);
+  out.gerbers = set.files.map(({ name, text }) => ({ name, text }));
+  if (set.note) out.notes.push(set.note);
   // One plain file is used as it is. Several (one a side, as KiCad and Eagle write them), or one in a format of its
   // own (UTF-16 from EasyEDA, a table lined up with spaces from Altium, Eagle's mount files), are read here and
   // handed on as one plain table — so both sides arrive, whatever wrote them.

@@ -7,7 +7,6 @@ import { columnsTakenFor, notProblemsFor } from "@/server/workflow";
 import { CallsProvider } from "@/components/bom/calls-context";
 import CompareSection from "../_sections/match";
 import MismatchSection from "../_sections/mismatch";
-import MechanicalSection from "../_sections/mechanical";
 import { openRevision, stepTitle } from "../_sections/guard";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
@@ -41,7 +40,7 @@ export default async function FootprintStepPage({ params }: { params: Promise<{ 
   const mayCall = can(user.role, "bom.write") || can(user.role, "compliance.write");
   return (
     <CallsProvider revisionId={id} initial={[...calls.entries()]} mayCall={mayCall}>
-      <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} />, mechanical: <MechanicalSection id={id} /> }} />
+      <StepPage step="footprint" note={note} sections={{ match: <CompareSection id={id} />, mismatch: <MismatchSection id={id} /> }} />
     </CallsProvider>
   );
 }

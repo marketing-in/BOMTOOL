@@ -81,3 +81,52 @@ describe("board file upload", () => {
     expect(() => sortBoardFiles([{ name: "g.tgz", bytes: new Uint8Array([0x1f, 0x8b, 8, 0]) }])).toThrow(/gzip \/ tar archive/);
   });
 });
+
+describe("archives with folders and archives inside", () => {
+  const top = (tag: string) => `%FSLAX26Y26*%\n%MOMM*%\nG04 top ${tag}*\nM02*\n`;
+  const bot = (tag: string) => `%FSLAX26Y26*%\n%MOMM*%\nG04 bottom ${tag}*\nM02*\n`;
+
+  it("opens a zip inside the zip, and one inside that", () => {
+    const inner2 = zipSync({ "board.DRL": strToU8(drill) });
+    const inner = zipSync({ "out/board.GTL": strToU8(top("a")), "out/board.GBL": strToU8(bot("a")), "drills.zip": inner2 });
+    const r = sortBoardFiles([{ name: "customer.zip", bytes: zipSync({ "fab/gerbers.zip": inner, "readme.txt": strToU8("hello") }) }]);
+    expect(r.gerbers.map((g) => g.name).sort()).toEqual(["board.DRL", "board.GBL", "board.GTL"]);
+  });
+
+  it("reads one set where the archive holds the board and its panel, and the drills beside them", () => {
+    const zip = zipSync({
+      "Gerber/board.GTL": strToU8(top("board")),
+      "Gerber/board.GBL": strToU8(bot("board")),
+      "Panel/panel.GTL": strToU8(top("panel")),
+      "Panel/panel.GBL": strToU8(bot("panel")),
+      "Panel/panel.DRL": strToU8(drill + "; panel\n"),
+      "NC Drill/board.DRL": strToU8(drill),
+    });
+    const r = sortBoardFiles([{ name: "job.zip", bytes: zip }]);
+    expect(r.gerbers.map((g) => g.name).sort()).toEqual(["board.DRL", "board.GBL", "board.GTL"]);
+    expect(r.notes.join(" ")).toMatch(/read the set in “Gerber”; left out the repeated layers in “Panel”/);
+  });
+
+  it("leaves out an old revision's folder and exact copies, and keeps an archive of one set as it was", () => {
+    const zip = zipSync({
+      "rev B/board.GTL": strToU8(top("B")),
+      "rev B/board.GBL": strToU8(bot("B")),
+      "rev B/board.DRL": strToU8(drill),
+      "old/rev A/board.GTL": strToU8(top("A")),
+      "old/rev A/board.GBL": strToU8(bot("A")),
+      "copy/board.GTL": strToU8(top("B")),
+    });
+    const r = sortBoardFiles([{ name: "job.zip", bytes: zip }]);
+    expect(r.gerbers.map((g) => g.text)).toEqual(expect.arrayContaining([expect.stringContaining("top B"), expect.stringContaining("bottom B")]));
+    expect(r.gerbers.some((g) => g.text.includes("top A"))).toBe(false);
+    expect(r.gerbers.filter((g) => g.name === "board.GTL")).toHaveLength(1);
+    // Two layers drawn alike in one folder are both kept: only another folder's copy is one.
+    const one = sortBoardFiles([{ name: "x.zip", bytes: zipSync({ "g/a.GTL": strToU8(gerber), "g/a.GBL": strToU8(gerber) }) }]);
+    expect(one.gerbers).toHaveLength(2);
+  });
+
+  it("names the archive inside when it cannot be opened", () => {
+    const sevenZip = new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4]);
+    expect(() => sortBoardFiles([{ name: "job.zip", bytes: zipSync({ "inner/layers.7z": sevenZip }) }])).toThrow(/“inner\/layers\.7z” is a 7-Zip archive inside the upload/);
+  });
+});
