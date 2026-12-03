@@ -4,7 +4,7 @@
  * footprint is "C21". Pure; everything in the Gerbers' own millimetres, Y up.
  */
 
-import { SILK_GLYPHS } from "./silk-font";
+import { SILK_GLYPHS, TRUETYPE_GLYPHS } from "./silk-font";
 
 export type SilkStroke = { pts: [number, number][]; width: number };
 
@@ -36,24 +36,39 @@ function arcPoints(x0: number, y0: number, rx: number, ry: number, large: boolea
  * left out: lettering is drawn with a round pen.
  */
 export function strokesFromSvg(svg: string | null | undefined): SilkStroke[] {
+  return pathsOf(svg)
+    .filter((p) => p.stroked)
+    .flatMap((p) => p.lines.map((pts) => ({ pts, width: p.width })));
+}
+
+type DrawnPath = { lines: [number, number][][]; stroked: boolean; width: number };
+
+/**
+ * Every path of the artwork (the `<defs>` with the mask knock-outs left out), in mm: its pen-downs, arcs followed
+ * round, and whether it is a stroked line (`fill="none"`, a pen width) or a filled shape (a Gerber region).
+ * `clear`: the knock-outs instead — what clear polarity (%LPC) cuts out of the artwork, such as the holes of filled
+ * letters a CAM tool draws as dark outlines with the counters cleared afterwards.
+ */
+function pathsOf(svg: string | null | undefined, clear = false): DrawnPath[] {
   if (!svg) return [];
   const unit = (/<svg[^>]*\swidth="[\d.]+in"/.test(svg.slice(0, 800)) ? 25.4 : 1) / 1000;
   const end = svg.indexOf("</defs>");
-  const body = end >= 0 ? svg.slice(end) : svg;
-  const out: SilkStroke[] = [];
+  const body = !clear ? (end >= 0 ? svg.slice(end) : svg) : end >= 0 ? [...svg.slice(0, end).matchAll(/<mask\b[\s\S]*?<\/mask>/g)].map((m) => m[0]).join("") : "";
+  const out: DrawnPath[] = [];
   const token = new RegExp(String.raw`[MLAZmlaz]|${NUM}`, "g");
   for (const m of body.matchAll(/<path\b[^>]*>/g)) {
     const tag = m[0];
-    if (!/\sfill="none"/.test(tag)) continue;
+    const stroked = /\sfill="none"/.test(tag);
     const width = Number(tag.match(new RegExp(String.raw`\sstroke-width="(${NUM})"`))?.[1] ?? 0) * unit;
     const d = tag.match(/\sd="([^"]*)"/)?.[1];
-    if (!d || !(width > 0)) continue;
+    if (!d || (stroked && !(width > 0))) continue;
+    const lines: [number, number][][] = [];
     const t = d.match(token) ?? [];
     let cur: [number, number][] = [];
     let cmd = "M";
     let i = 0;
     const flush = () => {
-      if (cur.length && cur.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) out.push({ pts: cur, width });
+      if (cur.length && cur.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) lines.push(cur);
       cur = [];
     };
     while (i < t.length) {
@@ -80,14 +95,18 @@ export function strokesFromSvg(svg: string | null | undefined): SilkStroke[] {
       } else i++;
     }
     flush();
+    if (lines.length) out.push({ lines, stroked, width });
   }
   return out;
 }
 
 // ───────────────────────────── Strokes that touch: one drawn thing ─────────────────────────────
 
-/** Strokes that touch each other: a letter, or a part's outline. */
-type Comp = { strokes: SilkStroke[]; x0: number; y0: number; x1: number; y1: number; pen: number };
+/**
+ * Strokes that touch each other: a letter, or a part's outline. `filled`: the centre lines of a filled letter
+ * (`filledLetters`), which is lettering or nothing — never a part's outline.
+ */
+type Comp = { strokes: SilkStroke[]; x0: number; y0: number; x1: number; y1: number; pen: number; filled?: boolean };
 
 function segmentGap(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
   const side = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
@@ -151,6 +170,290 @@ function components(strokes: SilkStroke[]): Comp[] {
     }
   });
   return [...by.values()];
+}
+
+// ───────────────────────────── Filled lettering: back to centre lines ─────────────────────────────
+
+/**
+ * Lettering in a TrueType font (Altium's "TrueType" text, KiCad 7's fonts) comes out of the CAM tool as filled
+ * regions, one outline per letter, not as pen strokes. Each letter is drawn on a fine grid and thinned down to its
+ * centre line (Zhang–Suen); the centre lines are then a letter like any stroke font's, and are read the same way.
+ */
+
+/** All filled letters share one made-up pen: the words they make are told apart by height and spacing alone. */
+const FILLED_PEN = -1;
+/** The grid: this many cells across the letter's stroke width, at least this fine and at most this coarse, mm. */
+const CELLS_PER_STROKE = 8, CELL_MIN = 0.004, CELL_MAX = 0.05;
+/** Filled shapes that overlap are drawn together; a group larger than this many cells is artwork, not a letter. */
+const FILL_CELLS_MAX = 1_500_000;
+
+type Fill = { rings: [number, number][][]; x0: number; y0: number; x1: number; y1: number };
+
+function fillOf(rings: [number, number][][]): Fill {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rings)
+    for (const [x, y] of r) {
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+  return { rings, x0, y0, x1, y1 };
+}
+
+/**
+ * The stroke width of filled lettering, from area and outline length (a long thin shape: area ≈ length × width).
+ * Counters cut out by knock-outs take their area off and add their outline.
+ */
+function strokeWidthOf(fills: Fill[], cuts: Fill[]): number {
+  let area = 0, edge = 0;
+  for (const [list, sign] of [[fills, 1], [cuts, -1]] as const)
+    for (const f of list) {
+      let a = 0;
+      for (const r of f.rings)
+        for (let k = 0; k < r.length; k++) {
+          const [ax, ay] = r[k], [bx, by] = r[(k + 1) % r.length];
+          a += ax * by - bx * ay;
+          edge += Math.hypot(bx - ax, by - ay);
+        }
+      area += (sign * Math.abs(a)) / 2;
+    }
+  return edge > 0 && area > 0 ? (2 * area) / edge : 0;
+}
+
+/** Sets (`value` 1) or clears (0) the cells of a grid whose middles lie inside a shape, even–odd. */
+function paint(img: Uint8Array, w: number, h: number, x0: number, y0: number, cell: number, f: Fill, value: 0 | 1): void {
+  for (let j = Math.max(0, Math.floor((f.y0 - y0) / cell)); j < h; j++) {
+    const y = y0 + (j + 0.5) * cell;
+    if (y > f.y1) break;
+    const xs: number[] = [];
+    for (const r of f.rings)
+      for (let k = 0; k < r.length; k++) {
+        const [ax, ay] = r[k], [bx, by] = r[(k + 1) % r.length];
+        if (ay <= y !== by <= y) xs.push(ax + ((y - ay) * (bx - ax)) / (by - ay));
+      }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2)
+      for (let i = Math.max(0, Math.ceil((xs[k] - x0) / cell - 0.5)); i < w && x0 + (i + 0.5) * cell <= xs[k + 1]; i++) img[j * w + i] = value;
+  }
+}
+
+/** Zhang–Suen thinning, in place: what is left is one cell wide and joined where the shape was. */
+function thin(img: Uint8Array, w: number, h: number): void {
+  const at = (i: number, j: number) => (i >= 0 && j >= 0 && i < w && j < h ? img[j * w + i] : 0);
+  const gone: number[] = [];
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const pass of [0, 1]) {
+      gone.length = 0;
+      for (let j = 0; j < h; j++)
+        for (let i = 0; i < w; i++) {
+          if (!img[j * w + i]) continue;
+          // Neighbours clockwise from north: p2 … p9.
+          const p = [at(i, j + 1), at(i + 1, j + 1), at(i + 1, j), at(i + 1, j - 1), at(i, j - 1), at(i - 1, j - 1), at(i - 1, j), at(i - 1, j + 1)];
+          const b = p.reduce((s, v) => s + v, 0);
+          if (b < 2 || b > 6) continue;
+          let a = 0;
+          for (let k = 0; k < 8; k++) if (!p[k] && p[(k + 1) % 8]) a++;
+          if (a !== 1) continue;
+          if (pass === 0 ? p[0] * p[2] * p[4] || p[2] * p[4] * p[6] : p[0] * p[2] * p[6] || p[0] * p[4] * p[6]) continue;
+          gone.push(j * w + i);
+        }
+      for (const k of gone) img[k] = 0;
+      if (gone.length) changed = true;
+    }
+  }
+}
+
+/** Distance of point k from the chord a–b (Douglas–Peucker). */
+function simplify(pts: [number, number][], tol: number): [number, number][] {
+  if (pts.length <= 2) return pts;
+  const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1];
+  let far = -1, at = 0;
+  for (let k = 1; k < pts.length - 1; k++) {
+    const d = pointToSegment(pts[k][0], pts[k][1], ax, ay, bx, by);
+    if (d > far) [far, at] = [d, k];
+  }
+  if (far <= tol) return [pts[0], pts[pts.length - 1]];
+  return [...simplify(pts.slice(0, at + 1), tol).slice(0, -1), ...simplify(pts.slice(at), tol)];
+}
+
+/**
+ * The centre lines of one thinned shape as polylines, in cell units. Neighbours are the four sides, and a corner only
+ * where neither side cell beside it is set (else a stair step would close a little triangle). A branch shorter than
+ * `spur` cells that ends in the open is a stub the thinning leaves at a corner and is dropped.
+ */
+function traceCells(cells: Set<number>, w: number, spur: number): [number, number][][] {
+  const has = (i: number, j: number) => i >= 0 && j >= 0 && i < w && cells.has(j * w + i);
+  const nbrs = (k: number): number[] => {
+    const i = k % w, j = (k - i) / w;
+    const out: number[] = [];
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (has(i + di, j + dj)) out.push((j + dj) * w + i + di);
+    for (const [di, dj] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (has(i + di, j + dj) && !has(i + di, j) && !has(i, j + dj)) out.push((j + dj) * w + i + di);
+    return out;
+  };
+  const chains = (): number[][] => {
+    const seen = new Set<string>();
+    const edge = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
+    const out: number[][] = [];
+    const walk = (from: number, to: number) => {
+      const chain = [from, to];
+      seen.add(edge(from, to));
+      let [prev, cur] = [from, to];
+      for (;;) {
+        const n = nbrs(cur);
+        if (n.length !== 2) break;
+        const next = n[0] === prev ? n[1] : n[0];
+        if (seen.has(edge(cur, next))) break;
+        seen.add(edge(cur, next));
+        chain.push(next);
+        [prev, cur] = [cur, next];
+      }
+      out.push(chain);
+    };
+    for (const k of cells) {
+      const n = nbrs(k);
+      if (n.length === 0) out.push([k]);
+      else if (n.length !== 2) for (const m of n) if (!seen.has(edge(k, m))) walk(k, m);
+    }
+    // Closed loops with no end or branch (an O).
+    for (const k of cells) for (const m of nbrs(k)) if (!seen.has(edge(k, m))) walk(k, m);
+    return out;
+  };
+  // Stubs off a branch point, shortest first, until none is left.
+  for (let pruned = true; pruned; ) {
+    pruned = false;
+    for (const c of chains()) {
+      const [a, b] = [nbrs(c[0]).length, nbrs(c[c.length - 1]).length];
+      if (c.length - 1 >= spur || !((a === 1 && b >= 3) || (b === 1 && a >= 3))) continue;
+      for (const k of a === 1 ? c.slice(0, -1) : c.slice(1)) cells.delete(k);
+      pruned = true;
+    }
+  }
+  return chains().map((c) => c.map((k) => [k % w, Math.floor(k / w)] as [number, number]));
+}
+
+/**
+ * The letters of a filled grid (1 = ink; row 0 at the bottom), each as its centre lines in cell units and the box a
+ * pen of its own stroke width would have run in: the filled extent less half a stroke all round. Measured on the
+ * filled shape, because a centre line stops short of a pointed top (the apex of an A or a 4) and would make the
+ * letter look shorter than its neighbours. The letter's stroke is its area over its centre line's length. Clears the
+ * grid. Also what scripts/truetype-glyphs.ts measures a TrueType font's letters with.
+ */
+export function lettersInGrid(img: Uint8Array, w: number, h: number): { lines: [number, number][][]; x0: number; y0: number; x1: number; y1: number }[] {
+  const label = new Int32Array(w * h).fill(-1);
+  const boxes: number[][] = [];
+  const area: number[] = [];
+  for (let start = 0; start < img.length; start++) {
+    if (!img[start] || label[start] >= 0) continue;
+    const id = boxes.length;
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    boxes.push(box);
+    area.push(0);
+    const stack = [start];
+    label[start] = id;
+    while (stack.length) {
+      const k = stack.pop()!;
+      const i = k % w, j = (k - i) / w;
+      area[id]++;
+      box[0] = Math.min(box[0], i);
+      box[1] = Math.min(box[1], j);
+      box[2] = Math.max(box[2], i);
+      box[3] = Math.max(box[3], j);
+      for (let dj = -1; dj <= 1; dj++)
+        for (let di = -1; di <= 1; di++) {
+          const ni = i + di, nj = j + dj;
+          if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+          const n = nj * w + ni;
+          if (img[n] && label[n] < 0) {
+            label[n] = id;
+            stack.push(n);
+          }
+        }
+    }
+  }
+  thin(img, w, h);
+  const skeletons = boxes.map(() => new Set<number>());
+  for (let k = 0; k < img.length; k++) if (img[k]) skeletons[label[k]].add(k);
+  img.fill(0);
+  const out: { lines: [number, number][][]; x0: number; y0: number; x1: number; y1: number }[] = [];
+  boxes.forEach(([i0, j0, i1, j1], id) => {
+    const cells = skeletons[id];
+    if (!cells.size) return;
+    const pen = area[id] / cells.size;
+    // Stubs shorter than about half a stroke width go (what thinning leaves at a square corner; the stem of a 4
+    // below its bar is longer); bends are kept to a sixth of one. Both scale with the drawing.
+    const lines = traceCells(cells, w, Math.max(2, 0.6 * pen)).map((line) => simplify(line, Math.max(0.5, pen / 6)));
+    if (!lines.length) return;
+    // Cell i covers i … i + 1; its centre line point sits at i + 0.5.
+    const inset = (lo: number, hi: number): [number, number] => (hi + 1 - lo > pen ? [lo + pen / 2, hi + 1 - pen / 2] : [(lo + hi + 1) / 2, (lo + hi + 1) / 2]);
+    const [x0, x1] = inset(i0, i1), [y0, y1] = inset(j0, j1);
+    out.push({ lines: lines.map((l) => l.map(([i, j]) => [i, j] as [number, number])), x0: x0 - 0.5, y0: y0 - 0.5, x1: x1 - 0.5, y1: y1 - 0.5 });
+  });
+  return out;
+}
+
+/** Filled shapes of a drawing that are glyph-sized, as letter-like things made of their centre lines. */
+function filledLetters(paths: DrawnPath[], clears: DrawnPath[] = []): Comp[] {
+  const fills = paths.filter((p) => !p.stroked).map((p) => fillOf(p.lines));
+  const knockouts = clears.filter((p) => !p.stroked).map((p) => fillOf(p.lines));
+  // Shapes whose extents overlap are drawn together (a letter in pieces, or two letters set tight).
+  const parent = fills.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const grid = new Map<string, number[]>();
+  fills.forEach((f, i) => {
+    if (f.x1 - f.x0 > 4 * MAX_HEIGHT || f.y1 - f.y0 > 4 * MAX_HEIGHT) return;
+    for (let gx = Math.floor(f.x0); gx <= Math.floor(f.x1); gx++)
+      for (let gy = Math.floor(f.y0); gy <= Math.floor(f.y1); gy++) {
+        const key = `${gx},${gy}`;
+        for (const o of grid.get(key) ?? []) {
+          const g = fills[o];
+          if (f.x0 <= g.x1 && g.x0 <= f.x1 && f.y0 <= g.y1 && g.y0 <= f.y1) parent[find(i)] = find(o);
+        }
+        const list = grid.get(key);
+        if (list) list.push(i);
+        else grid.set(key, [i]);
+      }
+  });
+  const groups = new Map<number, Fill[]>();
+  fills.forEach((f, i) => {
+    if (f.x1 - f.x0 > 4 * MAX_HEIGHT || f.y1 - f.y0 > 4 * MAX_HEIGHT) return;
+    const r = find(i);
+    const list = groups.get(r);
+    if (list) list.push(f);
+    else groups.set(r, [f]);
+  });
+
+  const out: Comp[] = [];
+  for (const group of groups.values()) {
+    const [gx0, gy0] = [Math.min(...group.map((f) => f.x0)), Math.min(...group.map((f) => f.y0))];
+    const [gx1, gy1] = [Math.max(...group.map((f) => f.x1)), Math.max(...group.map((f) => f.y1))];
+    const cuts = knockouts.filter((f) => f.x0 >= gx0 && f.x1 <= gx1 && f.y0 >= gy0 && f.y1 <= gy1);
+    const stroke = strokeWidthOf(group, cuts);
+    if (!(stroke > 0)) continue;
+    const cell = Math.min(CELL_MAX, Math.max(CELL_MIN, stroke / CELLS_PER_STROKE));
+    const x0 = gx0 - cell, y0 = gy0 - cell;
+    const w = Math.ceil((gx1 - x0) / cell) + 2, h = Math.ceil((gy1 - y0) / cell) + 2;
+    if (w * h > FILL_CELLS_MAX) continue;
+    // Each shape even–odd (a letter's hole is part of its outline), the shapes together; then what clear polarity
+    // cuts out of them (counters drawn as knock-outs).
+    const img = new Uint8Array(w * h);
+    for (const f of group) paint(img, w, h, x0, y0, cell, f, 1);
+    for (const f of knockouts) if (f.x0 < x0 + w * cell && f.x1 > x0 && f.y0 < y0 + h * cell && f.y1 > y0) paint(img, w, h, x0, y0, cell, f, 0);
+    for (const l of lettersInGrid(img, w, h)) {
+      const strokes: SilkStroke[] = l.lines.map((line) => {
+        const pts = line.map(([i, j]) => [x0 + (i + 0.5) * cell, y0 + (j + 0.5) * cell] as [number, number]);
+        return { pts: pts.length === 1 ? [pts[0], pts[0]] : pts, width: FILLED_PEN };
+      });
+      const at = (n: number, from: number) => from + (n + 0.5) * cell;
+      const c: Comp = { strokes, x0: at(l.x0, x0), y0: at(l.y0, y0), x1: at(l.x1, x0), y1: at(l.y1, y0), pen: FILLED_PEN, filled: true };
+      if (Math.max(c.x1 - c.x0, c.y1 - c.y0) <= 1.4 * MAX_HEIGHT) out.push(c);
+    }
+  }
+  return out;
 }
 
 // ───────────────────────────── Glyph shapes and how alike two are ─────────────────────────────
@@ -223,7 +526,8 @@ function onSquare(lines: [number, number][][], cx: number, width: number, base: 
   return lines.map((line) => line.map(([x, y]) => [(x - cx) / wide + 0.5, (y - base) / height] as [number, number]));
 }
 
-type Template = { ch: number; shape: Shape };
+/** `filled`: a TrueType letter's shape, compared with filled letters only. */
+type Template = { ch: number; shape: Shape; filled: boolean };
 
 /** Marks are told by their place beside a word (`markAt`), never by their shape: a dash is any short line. */
 const MARKS = new Set(["+", "-", "_", "."]);
@@ -234,14 +538,14 @@ const CHARS: string[] = [...new Set(SILK_GLYPHS.map((g) => g.ch))];
 let templateCache: Template[] | null = null;
 function templates(): Template[] {
   if (templateCache) return templateCache;
-  templateCache = SILK_GLYPHS.map((g) => {
+  templateCache = [...SILK_GLYPHS.map((g) => ({ g, filled: false })), ...TRUETYPE_GLYPHS.map((g) => ({ g, filled: true }))].map(({ g, filled }) => {
     const lines = g.d.split("|").map((line) => line.split(" ").map((p) => p.split(",").map(Number) as [number, number]));
     let x0 = Infinity, x1 = -Infinity;
     for (const line of lines) for (const [x] of line) {
       x0 = Math.min(x0, x);
       x1 = Math.max(x1, x);
     }
-    return { ch: CHARS.indexOf(g.ch), shape: shapeOf(onSquare(lines, (x0 + x1) / 2, x1 - x0, 0, 100)) };
+    return { ch: CHARS.indexOf(g.ch), shape: shapeOf(onSquare(lines, (x0 + x1) / 2, x1 - x0, 0, 100)), filled };
   });
   return templateCache;
 }
@@ -249,12 +553,13 @@ function templates(): Template[] {
 /**
  * How unlike each character a glyph is (0 = the same lines), the glyph read upright (`turned` false) or upside down,
  * and from the copper side (`mirrored`). Root mean square of the distances both ways, so a missing or an extra
- * stroke (F against E, P against R) counts for more than a slightly different curve.
+ * stroke (F against E, P against R) counts for more than a slightly different curve. A `filled` letter (TrueType)
+ * is compared with the TrueType shapes as well as the stroke fonts'.
  */
-function unlikeness(g: Shape, turned: boolean, mirrored: boolean): Float32Array {
+function unlikeness(g: Shape, turned: boolean, mirrored: boolean, filled: boolean): Float32Array {
   const out = new Float32Array(CHARS.length).fill(Infinity);
   for (const t of templates()) {
-    if (MARKS.has(CHARS[t.ch])) continue;
+    if (MARKS.has(CHARS[t.ch]) || (t.filled && !filled)) continue;
     const cost = between(g, t.shape, turned !== mirrored, turned);
     if (cost < out[t.ch]) out[t.ch] = cost;
   }
@@ -641,7 +946,7 @@ function readLines(lines: Line[], mirrored: boolean, lexicon: Map<number, string
   const glyph = (frame: Frame, b: Box): Glyph => {
     const strokes = b.comp.strokes.map((s) => s.pts.map(([x, y]) => inFrame(frame, x, y)));
     const sq = onSquare(strokes, (b.x0 + b.x1) / 2, b.x1 - b.x0, b.y0, b.y1 - b.y0);
-    const key = sq.map((l) => l.map(([u, v]) => `${Math.round(u * 48)},${Math.round(v * 48)}`).join(" ")).join("|");
+    const key = (b.comp.filled ? "F" : "") + sq.map((l) => l.map(([u, v]) => `${Math.round(u * 48)},${Math.round(v * 48)}`).join(" ")).join("|");
     let hit = cache.get(key);
     if (!hit) cache.set(key, (hit = { shape: shapeOf(sq), costs: [] }));
     return hit;
@@ -654,7 +959,7 @@ function readLines(lines: Line[], mirrored: boolean, lexicon: Map<number, string
       for (const b of line.boxes) {
         if (!b.mark) {
           const g = glyph(line.frame, b);
-          costs.push((g.costs[way(turned)] ??= unlikeness(g.shape, turned, mirrored)));
+          costs.push((g.costs[way(turned)] ??= unlikeness(g.shape, turned, mirrored, !!b.comp.filled)));
           boxes.push(b);
           continue;
         }
@@ -892,7 +1197,8 @@ function splitDesignators(r: Reading, known: Set<string>): Reading[] {
  * a bottom side seen from the top; left out, it is found from which way the lettering reads better.
  */
 export function readSilk(svg: string | null | undefined, opts?: { lexicon?: string[]; mirrored?: boolean }): { labels: SilkLabel[]; outlines: SilkOutline[] } {
-  const comps = components(strokesFromSvg(svg));
+  const paths = pathsOf(svg);
+  const comps = [...components(paths.filter((p) => p.stroked).flatMap((p) => p.lines.map((pts) => ({ pts, width: p.width })))), ...filledLetters(paths, pathsOf(svg, true))];
   const lexicon = byLength(opts?.lexicon);
   const known = new Set([...lexicon.values()].flat());
   const all = [...linesIn(0, comps), ...linesIn(90, comps)];
@@ -1005,7 +1311,7 @@ export function readSilk(svg: string | null | undefined, opts?: { lexicon?: stri
   const text = new Set<Comp>();
   for (const c of taken) if (!doubtful.has(c)) text.add(c);
   for (const l of all) if (l.lower) for (const b of l.boxes) text.add(b.comp);
-  const free = comps.filter((c) => !text.has(c));
+  const free = comps.filter((c) => !text.has(c) && !c.filled);
   const frames = cornerFrames(free);
   const outlines = [...frames.outlines, ...free.filter((c) => !frames.used.has(c) && Math.max(c.x1 - c.x0, c.y1 - c.y0) >= OUTLINE_MIN).map(outlineOf)];
   return { labels, outlines };

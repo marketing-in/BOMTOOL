@@ -19,7 +19,7 @@ type Layer = { type: string; side: string; svg: string };
  * pins. Raise either and a board read before is read once more the next time it is looked at, so a saved BoM gets
  * the better placing without being uploaded again.
  */
-const READER = 7;
+const READER = 8;
 export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */

@@ -376,6 +376,64 @@ describe("a coarse-grid CAD font", () => {
   });
 });
 
+describe("filled (TrueType) lettering", () => {
+  /**
+   * A word drawn the way a CAM tool exports TrueType text: no pen strokes, only filled outlines. Each stroke of the
+   * letter shape becomes a filled band, each corner a filled octagon — a letter in overlapping pieces, as some tools
+   * write it.
+   */
+  const filledWord = (d: string, pen = 0.15): string => {
+    const r = (pen * 1000) / 2;
+    const out: string[] = [];
+    for (const part of d.split("M ").filter(Boolean)) {
+      const n = part.trim().split(" ").map(Number);
+      const pts: [number, number][] = [];
+      for (let k = 0; k + 1 < n.length; k += 2) pts.push([n[k], n[k + 1]]);
+      const shape = (p: [number, number][]) => `<path d="M ${p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" ")} Z"/>`;
+      for (const [x, y] of pts) out.push(shape(Array.from({ length: 8 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 4), y + r * Math.sin((i * Math.PI) / 4)] as [number, number])));
+      for (let k = 1; k < pts.length; k++) {
+        const [[ax, ay], [bx, by]] = [pts[k - 1], pts[k]];
+        const len = Math.hypot(bx - ax, by - ay) || 1;
+        const [nx, ny] = [(-(by - ay) / len) * r, ((bx - ax) / len) * r];
+        out.push(shape([[ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny], [ax - nx, ay - ny]]));
+      }
+    }
+    return out.join("");
+  };
+
+  it("reads words drawn as filled outlines, at four rotations, among outlines and a logo", () => {
+    const words: Draw[] = [
+      { text: "C21", x: 8, y: 50, rotation: 0, height: 1 },
+      { text: "U3", x: 16, y: 50, rotation: 90, height: 1 },
+      { text: "R105", x: 24, y: 50, rotation: 180, height: 1.2 },
+      { text: "Q7", x: 32, y: 50, rotation: 270, height: 1 },
+      { text: "TP68", x: 8, y: 40, rotation: 0, height: 1.5 },
+    ];
+    const { labels, outlines } = readSilk(drawing(words.map((w) => filledWord(word(w))).join("") + noise), { mirrored: false });
+    expect(labels.map((l) => l.text).sort()).toEqual(words.map((w) => w.text).sort());
+    for (const w of words) {
+      const [l] = find(labels, w.text);
+      expect(l.rotation).toBe(w.rotation);
+      expect(near(l.x, w.x, 0.15) && near(l.y, w.y, 0.15)).toBe(true);
+      expect(near(l.height, w.height!, 0.1)).toBe(true);
+    }
+    // Filled letters are lettering or nothing: the outlines are the noise's alone.
+    expect(outlines.every((o) => o.y0 < 47)).toBe(true);
+  });
+
+  it("takes a letter's hole from the clear shape that cuts it out (counters drawn as knock-outs)", () => {
+    // "C10": the 0 is a filled box with its counter cleared in the mask, as Altium writes a TrueType 0.
+    const c1 = filledWord(word({ text: "C1", x: 10, y: 10, height: 1 }));
+    const [x0, x1] = [10.9, 11.5];
+    const zero = `<path d="M ${mm(x0)} ${mm(9.425)} ${mm(x1)} ${mm(9.425)} ${mm(x1)} ${mm(10.575)} ${mm(x0)} ${mm(10.575)} Z"/>`;
+    const counter = `<mask id="clear"><rect x="0" y="0" width="80000" height="60000" fill="#fff"/><path d="M ${mm(x0 + 0.15)} ${mm(9.575)} ${mm(x1 - 0.15)} ${mm(9.575)} ${mm(x1 - 0.15)} ${mm(10.425)} ${mm(x0 + 0.15)} ${mm(10.425)} Z"/></mask>`;
+    const { labels } = readSilk(drawing(c1 + zero, counter), { lexicon: ["C10", "C1", "C18"], mirrored: false });
+    expect(labels.map((l) => l.text)).toEqual(["C10"]);
+    // Without the knock-out the 0 is a solid block: no letter, and the C1 beside it reads alone.
+    expect(readSilk(drawing(c1 + zero), { lexicon: ["C10", "C1", "C18"], mirrored: false }).labels.map((l) => l.text)).not.toContain("C10");
+  });
+});
+
 describe("brackets round a part", () => {
   it("reads two facing brackets as one outline, upright or lying down", () => {
     // "[ ]" round a pad 3 mm wide, and the same turned a quarter round another.
