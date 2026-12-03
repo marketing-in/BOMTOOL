@@ -57,6 +57,7 @@ next-env.d.ts
 /.next-prod.lock
 /.next-prod.current
 /.next-prod-build.log
+/.next-prod.action-key
 /.next-check/
 
 # local tools (cloudflared)

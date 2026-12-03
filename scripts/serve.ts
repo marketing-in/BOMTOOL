@@ -27,6 +27,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import net from "node:net";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 const root = process.cwd();
@@ -37,6 +38,26 @@ const pointerFile = path.join(root, ".next-prod.current");
 const buildLog = path.join(root, ".next-prod-build.log");
 const lockFile = path.join(root, ".next-prod.lock");
 const buildIdOf = (slot: Slot) => path.join(root, slot, "BUILD_ID");
+
+/**
+ * One key for the server actions of every build. Next.js derives each form action's id from a key it makes per build
+ * folder, so the two folders' ids never matched: a page opened before a switch to the new build submitted an action
+ * the new build did not know ("Failed to find Server Action", shown as "Application error: a server-side exception").
+ * One key, kept here (git-ignored) or given as NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, keeps the ids the same across
+ * builds, so an open page goes on working after the app updates itself.
+ */
+const actionKeyFile = path.join(root, ".next-prod.action-key");
+function actionKey(): string {
+  if (process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) return process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY;
+  try {
+    const kept = readFileSync(actionKeyFile, "utf8").trim();
+    if (kept) return kept;
+  } catch {}
+  const key = randomBytes(32).toString("base64");
+  writeFileSync(actionKeyFile, key + "\n", { mode: 0o600 });
+  return key;
+}
+const ACTION_KEY = { NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionKey() };
 /** When a folder's build started (BUILD_ID is stamped with it), or 0 when the folder holds no finished build. */
 const builtAt = (slot: Slot) => (existsSync(buildIdOf(slot)) ? statSync(buildIdOf(slot)).mtimeMs : 0);
 const otherSlot = (slot: Slot): Slot => (slot === SLOTS[0] ? SLOTS[1] : SLOTS[0]);
@@ -132,7 +153,7 @@ function next(cmd: string[], env: Record<string, string>, log?: number) {
 async function build(slot: Slot, opts: { quiet: boolean }): Promise<{ ok: boolean; seconds: number }> {
   const started = Date.now();
   const log = opts.quiet ? openSync(buildLog, "w") : undefined;
-  const code = await next(["build"], { NEXT_DIST_DIR: slot, NEXT_TELEMETRY_DISABLED: "1", SKIP_BUILD_CHECKS: "1" }, log);
+  const code = await next(["build"], { NEXT_DIST_DIR: slot, NEXT_TELEMETRY_DISABLED: "1", SKIP_BUILD_CHECKS: "1", ...ACTION_KEY }, log);
   if (log !== undefined) closeSync(log);
   const ok = code === 0 && existsSync(buildIdOf(slot));
   // Stamp the build with the time it started: a file saved while it ran is newer, so the next check rebuilds.
@@ -233,7 +254,7 @@ async function main() {
 
   const serve = (slot: Slot, update?: string) => {
     writeLock([...readLock(), { pid: process.pid, port, phase: "serving", slot, ...(buildingNow ? { building: buildingNow } : {}) }]);
-    server = spawn(process.execPath, [nextBin, "start", "-p", String(port)], { stdio: "inherit", env: { ...process.env, NEXT_DIST_DIR: slot, NEXT_TELEMETRY_DISABLED: "1", ...auth } });
+    server = spawn(process.execPath, [nextBin, "start", "-p", String(port)], { stdio: "inherit", env: { ...process.env, NEXT_DIST_DIR: slot, NEXT_TELEMETRY_DISABLED: "1", ...ACTION_KEY, ...auth } });
     server.on("exit", (code) => {
       // A switch stops the server on purpose; anything else (Ctrl+C, a crash) ends this script too.
       if (!switching) {
