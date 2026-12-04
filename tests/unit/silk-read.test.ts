@@ -434,6 +434,39 @@ describe("filled (TrueType) lettering", () => {
   });
 });
 
+describe("lettering at an angle and round outlines (Phase 74)", () => {
+  it("reads designators printed askew beside parts mounted at an angle, and says the angle", () => {
+    const askew = [
+      { text: "C7", x: 10, y: 10, rotation: 25 },
+      { text: "F12", x: 30, y: 10, rotation: 45 },
+      { text: "V1", x: 50, y: 10, rotation: 200 },
+    ];
+    const { labels } = readSilk(drawing(askew.map((w) => stroked(word({ ...w, rotation: w.rotation as Draw["rotation"] }))).join("") + noise), { mirrored: false });
+    for (const w of askew) {
+      const [l] = find(labels, w.text);
+      expect(l, w.text).toBeDefined();
+      expect(near(l.x, w.x, 0.2) && near(l.y, w.y, 0.2)).toBe(true);
+      expect(Math.abs((((l.angle! - w.rotation) % 360) + 540) % 360 - 180)).toBeLessThan(4);
+    }
+  });
+
+  it("leaves a slanted word that is no designator unread (a slogan, a logo)", () => {
+    const { labels } = readSilk(drawing(stroked(word({ text: "GO GO", x: 20, y: 20, rotation: 30 as Draw["rotation"] }))), { mirrored: false });
+    expect(labels).toEqual([]);
+  });
+
+  it("keeps a circle apart from the outline of the part it touches", () => {
+    // A radial can's circle, and a slanted fuse's box whose corner touches it.
+    const n = 24;
+    const ringPts = Array.from({ length: n + 1 }, (_, i) => `${mm(10 + 5 * Math.cos((i * 2 * Math.PI) / n))} ${mm(10 + 5 * Math.sin((i * 2 * Math.PI) / n))}`).join(" ");
+    const box = `M ${mm(10)} ${mm(5)} ${mm(18)} ${mm(2.4)} ${mm(19.2)} ${mm(6.2)} ${mm(11.2)} ${mm(8.8)} ${mm(10)} ${mm(5)}`;
+    const { outlines } = readSilk(drawing(stroked(`M ${ringPts}`, 0.12) + stroked(box, 0.12)), { mirrored: false });
+    expect(outlines.filter((o) => o.round)).toHaveLength(1);
+    expect(outlines.find((o) => o.round)).toMatchObject({ x0: 5, x1: 15 });
+    expect(outlines.filter((o) => !o.round && o.closed)).toHaveLength(1);
+  });
+});
+
 describe("brackets round a part", () => {
   it("reads two facing brackets as one outline, upright or lying down", () => {
     // "[ ]" round a pad 3 mm wide, and the same turned a quarter round another.

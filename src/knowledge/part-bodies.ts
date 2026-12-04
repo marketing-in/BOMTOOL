@@ -12,6 +12,9 @@
  * Sizes are datasheet body sizes (x = length along the pin rows, y = width, z = height above the board). A note
  * that says "typical" or "estimate" is a family value, not one maker's drawing.
  */
+import { ELECTROMECH_BODIES } from "./part-bodies-electromech";
+import { PASSIVE_BODIES } from "./part-bodies-passive";
+import { PROTECTION_BODIES } from "./part-bodies-protection";
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 import { parseDescription } from "@/lib/bom/describe";
 import { bandHexes, resistorBands } from "@/lib/board/resistor-bands";
@@ -19,7 +22,7 @@ import { RESISTOR_BODY } from "./resistor-colours";
 import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 7;
+export const PART_BODIES_VERSION = 8;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -83,7 +86,9 @@ function pitchFrom(t: string, usual: number): number {
  * board-to-board connectors (0.3–1 mm pitch, a few millimetres wide however many contacts), D-subs, card and cable
  * sockets. Drawn as a pin strip they come out 100–200 mm long.
  */
-const NOT_A_PIN_STRIP = /\bFPC\b|\bFFC\b|\bBTB\b|\bB2B\b|BOARD[-\s]TO[-\s]BOARD|MEZZ|D-?SUB|\bIC\b|DIP|PLCC|\bSIM\b|CARD|USB|HDMI|\bRJ|JACK|COAX|\bEDGE\b/;
+// Automotive and sealed wire-to-board headers (Aptiv SICMA, TE MQS, Molex MX150) are tab headers of mixed sizes in
+// several rows, not 2.54 mm post strips, whatever "pin header" their description says.
+const NOT_A_PIN_STRIP = /\bFPC\b|\bFFC\b|\bBTB\b|\bB2B\b|BOARD[-\s]TO[-\s]BOARD|MEZZ|D-?SUB|\bIC\b|DIP|PLCC|\bSIM\b|CARD|USB|HDMI|\bRJ|JACK|COAX|\bEDGE\b|AUTOMOTIVE|\bSEALED\b|\bSICMA\b|\bMQS\b|MX150/;
 /** Square posts and their sockets are made at 1 mm pitch and up. */
 const MIN_STRIP_PITCH = 1;
 
@@ -721,6 +726,10 @@ export const PART_BODIES: BodyRecogniser[] = [
   },
 
   // ---- Aluminium and tantalum capacitors ----
+  // ---- Phase 74: protection, passive and electromechanical parts by part number, from the makers' datasheets ----
+  ...PROTECTION_BODIES,
+  ...PASSIVE_BODIES,
+  ...ELECTROMECH_BODIES,
   {
     id: "smd-can",
     mpn: /^EE[EHV]-?[A-Z]|^U(?:WT|CD|UD|WX|CL|CM|CZ|UR|UX|WZ|CW|WG|CB|WD|WP|WF|WJ|UQ|UE)\d[A-Z]\d|^E(?:MVE|MZA|MVY|MZR|MVA|MHB|MZJ|MVH|MZK|MLA|MKZ)\d|^865\d{6}|^ED[KH]\d|^(?:PCV|PXA|APXA|HHX[A-D])\d/,
@@ -733,7 +742,8 @@ export const PART_BODIES: BodyRecogniser[] = [
     id: "radial-can",
     mpn: /^(?:EEU|ECA|EEA)-?[A-Z0-9]|^U(?:VR|VZ|PW|PM|HE|HW|PJ|PS|VK|VY|KA|FW|ES|RS|LD|BT|HD|HV|PA)\d[A-Z]\d|^\d+(?:\.\d+)?(?:ZLH|ZLJ|ZLQ|ZL|YXF|YXG|YXJ|YXM|PX|YK|ML|TXW)\d|^860\d{6}/,
     description: /(?:\bCAP|ALUM|ELECTROLYTIC).*(?:ALUM|ELECTROLYTIC|\bELEC\b)/,
-    pkg: /CP_RADIAL|RADIAL[_\s-]?D|(?:^|[^A-Z])(?:ELKO|ELCAP)/,
+    // KiCad's CP_Radial_D… and the designer's own C_Radial_10x17mm (diameter × length): a can on two leads.
+    pkg: /CP_RADIAL|(?:^|[^A-Z])C_RADIAL_|RADIAL[_\s-]?D|(?:^|[^A-Z])(?:ELKO|ELCAP)/,
     body: radialCan,
     source: "Standard radial can sizes Ø4 × 7 … Ø18 × 35.5 mm (Panasonic EEU, Nichicon UVR / UPW, Rubycon YXF / ZLH); unsized lines estimated from µF × V",
   },
@@ -1008,7 +1018,13 @@ export const PART_BODIES: BodyRecogniser[] = [
     id: "polyfuse",
     mpn: /^(0603|0805|1206|1210|1812|2016|2920)L\d{3}|^MF-(PSMF|NSMF|USMF|MSMF|FSMF|PSHT|NSHT|MSHT)|^(?:MINISMDC|NANOSMDC|MICROSMD)\d/,
     description: /POLY\s?(?:FUSE|SWITCH)|\bPPTC\b|RESETTABLE|\bPTC\b.*(?:RESET|FUSE)/,
-    body: (l, m) => polyfuse(m[1] ?? (m[2] ? BOURNS_PPTC[m[2]] : null) ?? (/^MINISMDC/.test(l.mpn) ? "1812" : /^NANOSMDC/.test(l.mpn) ? "1206" : /^MICROSMD/.test(l.mpn) ? "1210" : (l.text.match(/(?:^|[^0-9])(2016|2920)(?![0-9])/)?.[1] ?? chipCode(l.description + " " + l.pkg)))),
+    body: (l, m) => {
+      const code = m[1] ?? (m[2] ? BOURNS_PPTC[m[2]] : null) ?? (/^MINISMDC/.test(l.mpn) ? "1812" : /^NANOSMDC/.test(l.mpn) ? "1206" : /^MICROSMD/.test(l.mpn) ? "1210" : (l.text.match(/(?:^|[^0-9])(2016|2920)(?![0-9])/)?.[1] ?? chipCode(l.description + " " + l.pkg)));
+      // Only words, no size, and a footprint that is no chip ("Fuse_BelFuse_0ZRE…", a radial PPTC): the footprint
+      // says what it is, not the usual 1812.
+      if (!code && l.pkg && !/\bSMD\b|SMT|CHIP/.test(l.pkg)) return null;
+      return polyfuse(code);
+    },
     source: "Resettable fuses by chip size (Littelfuse 0603L … 2920L, Bourns MF-xSMF): 1812 = 4.5 × 3.2 × 1.1 mm",
   },
   {

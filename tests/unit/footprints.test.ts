@@ -521,3 +521,23 @@ describe("the print keeps parts apart", () => {
   });
 });
 
+
+describe("copper carried through the board (Phase 74)", () => {
+  it("a pad copied on the other side at the same place stands between no part's two pads", () => {
+    // A power inductor's two big pads on the top, and between them the top-side copy of a regulator's exposed pad
+    // that sits on the bottom (heat carried through on vias).
+    const ep = pad(20, 20, 3.2, 1.9);
+    const top = [pad(15.15, 20.5, 2.9, 5.4), pad(24.85, 20.5, 2.9, 5.4), ep];
+    const bottom = [...dual(20, 20, 4, 1.27, 5, 0.6, 1.9), { ...ep }];
+    const fps = findFootprints({ top, bottom } as CopperPads);
+    const inductor = fps.find((f) => f.side === "TOP" && f.pads.length === 2);
+    expect(inductor?.x).toBeCloseTo(20, 1);
+    expect(inductor?.read.length).toBeGreaterThan(12);
+  });
+
+  it("without the copy underneath, a pad between them still keeps them apart", () => {
+    const top = [pad(15.15, 20.5, 2.9, 5.4), pad(24.85, 20.5, 2.9, 5.4), pad(20, 20, 3.2, 1.9)];
+    const fps = findFootprints({ top, bottom: [] } as CopperPads);
+    expect(fps.some((f) => f.side === "TOP" && f.pads.length === 2 && f.read.length > 12)).toBe(false);
+  });
+});

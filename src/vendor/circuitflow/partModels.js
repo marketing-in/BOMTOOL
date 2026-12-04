@@ -4,7 +4,7 @@
 
 // A part can name its model outright (p.model: the app sets it from what the BoM line says the part is, with
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
-const MODELS=new Set(['electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal','screw','standoff','nut','washer','econo']);
+const MODELS=new Set(['disc','switch','electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal','screw','standoff','nut','washer','econo']);
 
 // The radius of a film resistor's body along its length (t from 0 at one end to 1 at the other): rounded ends, a
 // cap over each end and a waist about a sixth slimmer between the caps.
@@ -107,6 +107,9 @@ export function buildBody(THREE,p,s,{mat,partPads}){
    else{geo=new THREE.CylinderGeometry(r,r,w,32);geo.rotateZ(Math.PI/2);material=mat(tone(0xd8d4c8),.02,.62)}
    break}
   case 'buzzer':{const r=Math.min(w,d)/2;geo=new THREE.CylinderGeometry(r,r,h,40);material=mat(0x1b1b1d,.08,.55);break}
+  // A disc standing on edge on its two leads (a varistor, a disc NTC, a radial PPTC): its diameter along the leads' row,
+  // its thickness across, the disc at the top of the seated height with the leads below it.
+  case 'disc':{const r=Math.min(w,h)/2;geo=new THREE.CylinderGeometry(r,r,d,40);geo.rotateX(Math.PI/2);geo.translate(0,h/2-r,0);material=mat(tone(0x2f4f8f),.05,.55);break}
   case 'terminal':{geo=new THREE.BoxGeometry(w,h,d);material=mat(tone(0x2f8a43),.05,.55);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
   case 'smdcan':{geo=new THREE.BoxGeometry(w*1.04,h*.1,d*1.04);geo.translate(0,-h*.45,0);material=black;break}

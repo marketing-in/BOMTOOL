@@ -7,6 +7,7 @@ import { normaliseManufacturerKey, normaliseMpn } from "@/lib/normalise";
 import { BudgetExceededError, istDayKey } from "@/lib/rate-limit";
 import { detectOfferEvents, resolveLifecycle, type LifecycleReport } from "@/lib/sourcing-events";
 import { parseSiValue } from "@/lib/units";
+import { factsFromParams, factsText } from "@/lib/board/distributor-body";
 import { HSN_BY_CATEGORY } from "../../../prisma/seed-data/parts";
 import { scoreRevision } from "@/server/bom-pipeline";
 import { activeAdapters, callAdapter, mockEnabled, pickPart } from "./index";
@@ -281,7 +282,11 @@ export async function upsertPartFromAdapter(ap: AdapterPart, adapter: AdapterKey
 
   const mpnNormalised = normaliseMpn(ap.mpn);
   const existing = await db.part.findUnique({ where: { mpnNormalised_manufacturerId: { mpnNormalised, manufacturerId: manufacturer.id } } });
-  if (existing) return { partId: existing.id, created: false };
+  if (existing) {
+    // A part already known keeps what it has; it gains the distributor's body figures when it has none yet.
+    await keepBodyFacts(existing.id, ap.params);
+    return { partId: existing.id, created: false };
+  }
 
   const slug = guessCategory(ap.category, ap.description);
   const category = (await db.category.findUnique({ where: { slug } })) ?? (await db.category.findUniqueOrThrow({ where: { slug: "uncategorised" } }));
@@ -310,6 +315,24 @@ export async function upsertPartFromAdapter(ap: AdapterPart, adapter: AdapterKey
       },
     },
   });
+  await keepBodyFacts(part.id, ap.params);
   await db.sourcingEvent.create({ data: { kind: "NEW_PART", partId: part.id, data: { source: adapter, mpn: ap.mpn } } });
   return { partId: part.id, created: true };
+}
+
+/** The parameter a part's body figures are kept under (one line of facts, src/lib/board/distributor-body.ts). */
+export const BODY_PARAMETER = "body";
+
+/**
+ * Keeps what a distributor published about a part's body (package, size, height, lead spacing, mounting) with the
+ * part, once: the placer builds the part's body from it when no part rule knows the part number (Phase 74).
+ */
+async function keepBodyFacts(partId: string, params: Record<string, string> | undefined): Promise<void> {
+  const facts = factsFromParams(params);
+  if (!facts) return;
+  const parameter =
+    (await db.parameter.findFirst({ where: { key: BODY_PARAMETER, categoryId: null } })) ??
+    (await db.parameter.create({ data: { key: BODY_PARAMETER, name: "Body (distributor figures)", dataType: "string" } }));
+  const had = await db.partParameter.findUnique({ where: { partId_parameterId: { partId, parameterId: parameter.id } } });
+  if (!had) await db.partParameter.create({ data: { partId, parameterId: parameter.id, valueText: factsText(facts) } });
 }

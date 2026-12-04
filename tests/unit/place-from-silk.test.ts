@@ -564,3 +564,56 @@ describe("names printed in the BoM's own lettering that the BoM leaves out", () 
     expect(net.report.extra).toEqual([]);
   });
 });
+
+describe("big through-hole parts named by their CAD footprint (Phase 74)", () => {
+  /** Two plated holes `d` apart along a direction `deg` degrees from x, round a centre. */
+  const holes = (cx: number, cy: number, d: number, deg = 0, size = 1.6, drill = 0.8): CopperPad[] => {
+    const [dx, dy] = [(Math.cos((deg * Math.PI) / 180) * d) / 2, (Math.sin((deg * Math.PI) / 180) * d) / 2];
+    return [ring(cx - dx, cy - dy, size, drill), ring(cx + dx, cy + dy, size, drill)];
+  };
+  const round = (cx: number, cy: number, r: number): SilkOutline => ({ x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, closed: true, round: true, strokes: 1 });
+
+  it("a radial can named by diameter × length goes on the holes inside its circle, not on a bigger land nearer its name", () => {
+    // The can's own two holes 5 mm apart inside its Ø10 circle; to its left, a fuse's and a capacitor's holes drawn
+    // as one 4-hole group, nearer the name.
+    const four = [...holes(4, 10, 5, 90), ...holes(9, 10, 5, 90)];
+    const res = place({
+      top: [...holes(20, 10, 5), ...four],
+      labels: [label("C1", 13.8, 15.6)],
+      outlines: [round(20, 10, 5.1), outline(2, 6, 11, 14)],
+      lines: [{ refDes: "C1", mpn: "HOUSE-CAP-1", description: "Polarized Capacitor (Axial)", pkg: "C_Radial_10x17mm" }],
+    });
+    expect(at(res, "C1")).toMatchObject({ x: 20, y: 10 });
+  });
+
+  it("a part the BoM names only by a KiCad footprint takes that footprint's body: a Bel Fuse PPTC on its 5.35 mm holes", () => {
+    // Two pairs of holes by the name: 2.54 mm apart (a jumper) and 5.35 mm apart (the fuse's).
+    const res = place({
+      top: [...holes(10, 10, 2.54, 90, 1.7, 1), ...holes(16, 10, 5.35, 0, 1.5, 0.8)],
+      labels: [label("F1", 13, 12.5)],
+      lines: [{ refDes: "F1", mpn: "HOUSE-FUSE-1", description: "Resettable", pkg: "Fuse_BelFuse_0ZRE0005FF_L8.3mm_W3.8mm" }],
+    });
+    expect(at(res, "F1")).toMatchObject({ x: 16, y: 10 });
+  });
+
+  it("a two-lead part on holes set at an angle lies along them", () => {
+    const res = place({ top: holes(10, 10, 5, 40), labels: [label("C7", 10, 14)], lines: [{ refDes: "C7", mpn: "HOUSE-CAP-2", description: "Polarized Capacitor", pkg: "C_Radial_8x11.5mm" }] });
+    const c7 = at(res, "C7")!;
+    expect(c7.rotation % 180).toBeCloseTo(40, 0);
+  });
+
+  it("a connector read as three pin groups side by side (power columns either side of a signal grid) is one land", () => {
+    const pins: CopperPad[] = [];
+    // Two power pins at 4.2 mm, a 2 × 4 grid at 3.3 mm, two more power pins: 12 in all, in one band.
+    for (const x of [10, 30.1]) for (const y of [10, 14.2]) pins.push(ring(x, y, 2.2, 1.5));
+    for (let i = 0; i < 4; i++) for (const y of [10.45, 13.75]) pins.push(ring(15 + i * 3.3, y, 2, 1.2));
+    const res = place({
+      top: pins,
+      labels: [label("J1", 20, 18)],
+      lines: [{ refDes: "J1", mpn: "HOUSE-CONN-12", description: "Automotive connector 12 way pin header", pkg: "HOUSE_12W" }],
+    });
+    const j1 = at(res, "J1");
+    expect(j1?.pads).toBe(12);
+    expect(j1?.x).toBeCloseTo(20.05, 1);
+  });
+});

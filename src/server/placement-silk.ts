@@ -19,7 +19,7 @@ type Layer = { type: string; side: string; svg: string };
  * pins. Raise either and a board read before is read once more the next time it is looked at, so a saved BoM gets
  * the better placing without being uploaded again.
  */
-const READER = 8;
+const READER = 9;
 export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
@@ -94,7 +94,15 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     db.placement.count({ where: { revisionId, snap: "silk" } }),
     db.bomLine.findMany({
       where: { revisionId },
-      select: { id: true, refDes: true, rawMpn: true, rawDescription: true, rawPackage: true, dnp: true, part: { select: { mpn: true, description: true, package: { select: { name: true } } } } },
+      select: {
+        id: true,
+        refDes: true,
+        rawMpn: true,
+        rawDescription: true,
+        rawPackage: true,
+        dnp: true,
+        part: { select: { mpn: true, description: true, package: { select: { name: true } }, parameters: { where: { parameter: { key: "body" } }, select: { valueText: true } } } },
+      },
     }),
   ]);
   // "silk" placements this never made are a quick look's parts, saved with the BoM that was made from them.
@@ -113,7 +121,7 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
   // The customer's own words first: a part we matched to the line may still be our guess.
   const res = placeFromLayers(
     layers,
-    lines.map((l) => ({ refDes: l.refDes, mpn: l.rawMpn ?? l.part?.mpn, description: l.rawDescription ?? l.part?.description, pkg: l.rawPackage ?? l.part?.package?.name, dnp: l.dnp })),
+    lines.map((l) => ({ refDes: l.refDes, mpn: l.rawMpn ?? l.part?.mpn, description: l.rawDescription ?? l.part?.description, pkg: l.rawPackage ?? l.part?.package?.name, dnp: l.dnp, facts: l.part?.parameters[0]?.valueText ?? null })),
   );
   const lineOf = new Map<string, string>();
   for (const l of lines) for (const ref of boardRefs(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l.id);

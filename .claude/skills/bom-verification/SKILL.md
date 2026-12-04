@@ -53,7 +53,13 @@ A board is read right when every name sits on the land its own silkscreen prints
 | A lone pad right on top of a lead pad, a pair that will not form | The same hole flashed twice on one layer | `footprints.ts` `leadPads` (one lead per hole) |
 | A clearly printed name not read at all, or read at 0.4–0.6 confidence; a V read as U | A CAD font that draws some letters another way (R with a deep bowl, 4 with the bar at half height, V with upright sides) | `src/lib/board/silk-font.ts`: measure the glyph on its own grid and add the shape; `tests/unit/silk-read.test.ts` |
 | Next to nothing read off a board whose silkscreen plainly prints its names ("placed 2 of 60"); the legend file unusually large, full of G36 regions and few D02 | TrueType lettering (Altium "TrueType" text): each letter a filled region, the counters of 0 4 8 A B D R cut out in clear polarity (%LPC) | `silk-read.ts` `filledLetters` / `lettersInGrid` (filled → centre lines, knock-outs taken off); a TrueType font it reads badly: add it with `scripts/truetype-glyphs.ts "<font>" "bold <font>"` to `silk-font.ts` TRUETYPE |
-| A name printed at a slant (20°, 45°: beside a part set at an angle) never read | The reader looks for lettering along x and y only — a known gap, say so in the report | `silk-read.ts` `linesIn` (frames 0 and 90) |
+| A name printed at a slant (20°, 45°: beside a part set at an angle) not read, or read across two level words | Slanted words are read by `silk-read.ts` `slantedWords` (direction from the narrowest band of the glyphs); glyphs of a level row never join a slanted word; a slanted name takes a through-hole land any way round, a surface land only when its pads lie askew too | `silk-read.ts` `slantedWords`, `place-from-silk.ts` `tie` / `slantOf` |
+| A radial can (C1) on a 4-pad group beside its own circle, its two holes inside the circle left free | The line had no body ("C_Radial_10x17mm" read by nothing; the description said "Axial") — the footprint column decides the form | `part-bodies.ts` radial-can `pkg` (C_Radial_DxL), `place-from-silk.ts` `canPitchCost` (an Ø8 on 3.5 or 5 mm) |
+| Two parts' leads boxed as one 4-pad group where a circle touches the next part's outline | The circle and the outline it touches were joined into one closed shape | `silk-read.ts` `isRoundStroke` (a stroke round over 200° stays its own outline) |
+| A big SMD part's two pads read as two lone pads (an inductor over a regulator) | A pad between them that is a copy of the other side's exposed pad (heat through vias) stood in the way | `footprints.ts` `throughBoardTwins` |
+| A connector "missing" while its pins are boxed as 2 – 3 groups side by side (power columns either side of a signal grid) | One land split by pitch | `place-from-silk.ts` `joinPinGroups` (pin count from the connector body, or "24 WAY / PIN / POS" in the line); a tactile switch's two pairs the same way |
+| A 4-pad LED or other multi-pin chip-sized part put on a neighbour's 2-pad land | A chip-kind body with more than two pins taken for a two-terminal chip | `place-from-silk.ts` `wantOf` (two-terminal chip only when `pins <= 2`) |
+| The BoM's footprint says D_SMA but the copper is SMC-sized | The part number names the package (SMCJ = DO-214AB): the part number wins, report the footprint column | `part-bodies-protection.ts` tvs-by-series |
 | Names in the BoM's own lettering (V9 on a board of V1…V40, X3B beside X3A) not listed as "on the board, not in the BoM" | Letters no usual designator starts with, or a letter after the number | `place-from-silk.ts` `bomWay`: the BoM's own convention counts |
 | A "2×4 pin header" lying across four resistors or diodes; a "1×3 strip" over three test pads | Two-hole parts side by side at one pitch, or single pads in a line — each with its own outline (a box, or two facing brackets "[ ]") | `footprints.ts` `outlineOwners`: pads in different part outlines are never one row; an outline holding exactly two lead pads is one part. `silk-read.ts` `cornersOf`: facing brackets are one outline |
 | A pin grid over chips that each have a hole at both pads | A land drawn for a chip *or* a leaded part: the holes are the chip land's | `footprints.ts` `onSurfaceLand` |
@@ -99,6 +105,19 @@ A board is done when this list is empty or every line left is one of the last tw
 A line the app cannot picture ("no body") is placed by its letters alone and comes out "check by eye: the pads
 could not be compared with BUZZER". Every such line needs a body: `bodyForLine` reads `src/knowledge/part-bodies.ts`
 (part number first, then description, then package column; first recogniser wins, specific before general).
+
+The placer looks for a body in this order (`place-from-silk.ts` `wantOf`), so a new board needs no code when any of
+them knows the part:
+
+1. the part rules by part number / description / footprint (part-bodies.ts and its three family files);
+2. the distributor's own figures for the matched part (`body` parameter, kept on lookup when Digi-Key or Nexar keys
+   are set — the app fetches them by part number, nothing of the customer's is sent but the part number);
+3. KiCad's footprint library by the footprint column's exact name (through-hole and two-terminal parts);
+4. the designator's letter and the copper alone.
+
+Run `npx tsx scripts/verify-bom.ts`: "Package names nothing reads" lists the lines none of 1 – 3 knew. For each, find the
+maker's datasheet (a background research agent returning figures and URLs only is fine for a whole family) and add a
+recogniser with its source and a test — never a figure that is not in the datasheet.
 
 | The part | What says so | Its body |
 | --- | --- | --- |
@@ -168,6 +187,9 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
 | Maker spelling | `prisma/seed-data/manufacturers.ts` (aliases), then `npm run knowledge:sync` adds it to the running DB | tests/unit/lib.test.ts |
 | Package / footprint name form | `src/lib/board/footprint-match.ts` `signature()` (NAMED / FAMILY / pin-count-first) | tests/unit/footprint-match.test.ts |
 | A part's 3D body, or a part nothing pictures | `src/knowledge/part-bodies.ts` (sizes from the maker's datasheet, cite it in `source`; bump `PART_BODIES_VERSION`) | tests/unit/part-bodies.test.ts |
+| A protection part (MOV, PPTC, NTC, GDT, TVS series, bridge), a passive whose size is in its part number (electrolytic size codes, WIMA boxes, VY discs, chokes), an electromechanical part (tactile / DIP switch, relay, buzzer, coin-cell holder, jack, Micro-Fit / Phoenix / JST side-entry header) | `src/knowledge/part-bodies-protection.ts`, `part-bodies-passive.ts`, `part-bodies-electromech.ts` — one recogniser per family, every figure from the maker's drawing with its URL in `source`; research a new family with a background agent that returns figures and URLs only | tests/unit/part-bodies-families.test.ts |
+| A line no rule knows but whose footprint column is a KiCad library name (Fuse_BelFuse_…, L_Bourns_SRR1260, SW_PUSH_6mm, RV_Disc_…) | Nothing to add: `place-from-silk.ts` `libraryBody` reads KiCad's table (src/knowledge/data/kicad-footprints.data.ts) — for through-hole and two-terminal parts only, never IC packages or shelled connectors (their copper comes in several groups) | tests/unit/place-from-silk.test.ts |
+| A part the distributor knows but no rule does | Nothing to add when DIGIKEY / NEXAR keys are set: a lookup keeps the distributor's package, size, height and lead spacing as the part's `body` parameter (`src/lib/board/distributor-body.ts`, `refresh.ts` `keepBodyFacts`) and the placer uses it | tests/unit/distributor-body.test.ts |
 | Pads the reader does not see | `src/lib/board/copper-pads.ts` | tests/unit/placement-snap.test.ts ("copper pads from the layer drawings") |
 | Pads grouped into the wrong footprints | `src/lib/board/footprints.ts` | tests/unit/footprints.test.ts |
 | A designator tied to the wrong land, or flagged wrongly | `src/lib/board/place-from-silk.ts` | tests/unit/place-from-silk.test.ts |

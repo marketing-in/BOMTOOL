@@ -39,6 +39,10 @@ export type BodyShape =
   | "fuse"
   // A round sounder standing on two pins (Phase 57).
   | "buzzer"
+  /** A disc standing on its two leads: a varistor (MOV), a disc NTC, a radial PPTC fuse, a disc capacitor. */
+  | "disc"
+  /** A tactile switch on four pins at the corners of a rectangle: 6.5 × 4.5 mm (6 mm types), 12.5 × 5.0 (12 mm). */
+  | "tact"
   // Mechanical parts (Phase 67): screws, standoffs, nuts and washers, and a power module the board is mounted on.
   | "screw"
   | "standoff"
@@ -47,7 +51,7 @@ export type BodyShape =
   | "power-module";
 
 /** Shapes whose leads go through the board: their pads are drilled, and they are soldered after reflow. */
-export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
+export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["disc", "tact", "dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
 
 export type BodySpec = {
   kind: BodyKind;
@@ -90,6 +94,8 @@ export const MECHANICAL_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["sc
  * view both read it, so a part looks the same in the two.
  */
 export const SHAPE_MODEL: Partial<Record<BodyShape, string>> = {
+  disc: "disc",
+  tact: "switch",
   smdcan: "smdcan",
   tantalum: "tantalum",
   "power-inductor": "powerind",

@@ -20,6 +20,7 @@ import { boardRefs as expandRefDes } from "@/lib/refdes";
 import { signature, copperCheck, describedCheck } from "@/lib/board/footprint-match";
 import { checkSupplierPn, DIGIKEY_PREFIX, type Distributor } from "@/knowledge/distributor-pns";
 import { bodyForLine } from "@/lib/board/bodies";
+import { kicadFootprint } from "@/knowledge/kicad-footprints";
 import { MANUFACTURERS } from "../prisma/seed-data/manufacturers";
 
 const args = process.argv.slice(2);
@@ -87,7 +88,7 @@ for (const l of lines) {
     if (prefix && (l.supplierName ?? column) === "Digi-Key" && !DIGIKEY_PREFIX[prefix]) unknownPrefixes.add(`Digi-Key ${prefix}- (${l.rawManufacturer ?? "?"})`);
   }
   // A package the app cannot read from the column or the description, and no body the knowledge table draws.
-  if (!l.dnp && l.package && !signature(l.package) && !signature(l.description) && !bodyForLine({ mpn: l.mpn, description: l.description, pkg: l.package, refDes: expandRefDes(l.refDes)[0] })) unreadPackages.add(l.package);
+  if (!l.dnp && l.package && !signature(l.package) && !signature(l.description) && !bodyForLine({ mpn: l.mpn, description: l.description, pkg: l.package, refDes: expandRefDes(l.refDes)[0] }) && !kicadFootprint(l.package)) unreadPackages.add(l.package);
 }
 
 async function main() {

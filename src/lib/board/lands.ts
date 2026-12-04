@@ -54,6 +54,11 @@ export function drilledLands(b: BodySpec): Land[] | null {
       const [n, step] = b.solder ?? [b.pins, pitch];
       return grid(Math.max(1, n), 1, step, 0, Math.min(pitch, step) * 0.5);
     }
+    // A tactile switch: its four pins at the corners of a rectangle, `pitch` along the body and 4.5 mm (5.0 mm for the
+    // 12 mm types) across.
+    case "tact":
+      return grid(2, 2, pitch, pitch >= 10 ? 5.0 : 4.5, 1.0);
+    case "disc":
     case "axial":
     case "electrolytic":
     case "buzzer":

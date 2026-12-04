@@ -124,7 +124,35 @@ function pointToSegment(px: number, py: number, ax: number, ay: number, bx: numb
 /** Two strokes belong together when their centre lines meet (a CAD font joins its strokes exactly), mm. */
 const TOUCH = 0.02;
 
+/**
+ * A stroke that runs most of the way round one circle (over 200°): a round part's outline (a radial capacitor's can,
+ * a buzzer). Designers stop it where it would cross the outline of the part beside it, so it often touches that
+ * outline; it stays a thing of its own all the same.
+ */
+function isRoundStroke(s: SilkStroke): boolean {
+  const n = s.pts.length;
+  if (n < 8) return false;
+  // The circle through three points a third of the way apart (a closed circle ends where it began).
+  const [a, b, c] = [s.pts[0], s.pts[Math.floor(n / 3)], s.pts[Math.floor((2 * n) / 3)]];
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-9) return false;
+  const sq = (p: [number, number]) => p[0] * p[0] + p[1] * p[1];
+  const cx = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
+  const cy = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+  const r = Math.hypot(a[0] - cx, a[1] - cy);
+  if (!(r >= 0.5) || s.pts.some(([x, y]) => Math.abs(Math.hypot(x - cx, y - cy) - r) > 0.04 * r)) return false;
+  let swept = 0;
+  for (let k = 1; k < n; k++) {
+    let da = Math.atan2(s.pts[k][1] - cy, s.pts[k][0] - cx) - Math.atan2(s.pts[k - 1][1] - cy, s.pts[k - 1][0] - cx);
+    if (da > Math.PI) da -= 2 * Math.PI;
+    if (da < -Math.PI) da += 2 * Math.PI;
+    swept += da;
+  }
+  return Math.abs(swept) >= (200 * Math.PI) / 180;
+}
+
 function components(strokes: SilkStroke[]): Comp[] {
+  const round = strokes.map(isRoundStroke);
   const parent = strokes.map((_, i) => i);
   const find = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]];
@@ -154,7 +182,7 @@ function components(strokes: SilkStroke[]): Comp[] {
         const p = l[i] * 5, q = l[j] * 5;
         const r1 = find(segs[p]), r2 = find(segs[q]);
         // One pen draws a whole letter: a line of another pen that crosses it (an outline) stays a thing of its own.
-        if (r1 !== r2 && strokes[segs[p]].width === strokes[segs[q]].width && segmentGap(segs[p + 1], segs[p + 2], segs[p + 3], segs[p + 4], segs[q + 1], segs[q + 2], segs[q + 3], segs[q + 4]) <= TOUCH) parent[r1] = r2;
+        if (r1 !== r2 && strokes[segs[p]].width === strokes[segs[q]].width && round[segs[p]] === round[segs[q]] && segmentGap(segs[p + 1], segs[p + 2], segs[p + 3], segs[p + 4], segs[q + 1], segs[q + 2], segs[q + 3], segs[q + 4]) <= TOUCH) parent[r1] = r2;
       }
   const by = new Map<number, Comp>();
   strokes.forEach((s, i) => {
@@ -880,6 +908,11 @@ export type SilkLabel = {
    * left here (180).
    */
   rotation: 0 | 90 | 180 | 270;
+  /**
+   * Lettering set at an angle (beside a part mounted at 30° or 45°): the way its characters run, degrees
+   * counter-clockwise, as `rotation` is for upright lettering — which is then the nearest quarter turn.
+   */
+  angle?: number;
   /** Character height, mm. */
   height: number;
   /** True for bottom-side lettering (drawn mirrored when seen from the top). */
@@ -1191,6 +1224,159 @@ function splitDesignators(r: Reading, known: Set<string>): Reading[] {
   return parts.map((text) => ({ ...r, text, raw: text, boxes: r.boxes.slice(at, (at += text.length)) }));
 }
 
+// ───────────────────────────── Lettering at an angle ─────────────────────────────
+
+/** A word whose line runs within this many degrees of an axis is read along that axis, not here. */
+const SLANT_MIN = 8;
+/** The most glyphs one slanted word is looked for in. */
+const SLANT_GLYPHS = 12;
+
+/** A drawn thing turned by −θ about the origin (cos θ, sin θ given): the board turned so that a slanted word runs along x. */
+function turned(c: Comp, cos: number, sin: number): Comp {
+  const strokes = c.strokes.map((s) => ({ width: s.width, pts: s.pts.map(([x, y]) => [x * cos + y * sin, -x * sin + y * cos] as [number, number]) }));
+  const out: Comp = { strokes, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, pen: c.pen, filled: c.filled };
+  for (const st of strokes)
+    for (const [x, y] of st.pts) {
+      if (x < out.x0) out.x0 = x;
+      if (y < out.y0) out.y0 = y;
+      if (x > out.x1) out.x1 = x;
+      if (y > out.y1) out.y1 = y;
+    }
+  return out;
+}
+
+/**
+ * Designators printed at an angle, beside a part mounted askew (a fuse, a varistor, a capacitor turned 30° or 45° to
+ * fit). Glyph-sized things of one pen standing a letter apart are taken as one word; the line through their centres
+ * is the way it runs. The board is turned so that the word runs along x and the word read as any other. Only a word
+ * that reads as a designator (or a lexicon word) is kept: a slanted logo or slogan stays unread.
+ */
+function slantedWords(
+  comps: Comp[],
+  mirrored: boolean,
+  lexicon: Map<number, string[]>,
+  known: Set<string>,
+  cache: Map<string, Glyph>,
+  said: Set<string>,
+): { labels: SilkLabel[]; used: Set<Comp> } {
+  const size = (c: Comp) => Math.max(c.x1 - c.x0, c.y1 - c.y0);
+  // A glyph turned 45° takes up to √2 its height each way.
+  const glyphs = comps.filter((c) => size(c) >= MIN_HEIGHT * 0.6 && size(c) <= MAX_HEIGHT * 1.45 && c.strokes.length <= 40);
+  const centre = (c: Comp): [number, number] => [(c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2];
+  const parent = glyphs.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const grid = new Map<string, number[]>();
+  glyphs.forEach((c, i) => {
+    const [cx, cy] = centre(c);
+    const key = `${Math.floor(cx / 2)},${Math.floor(cy / 2)}`;
+    const list = grid.get(key);
+    if (list) list.push(i);
+    else grid.set(key, [i]);
+  });
+  glyphs.forEach((a, i) => {
+    const [ax, ay] = centre(a);
+    for (let gx = Math.floor(ax / 2) - 1; gx <= Math.floor(ax / 2) + 1; gx++)
+      for (let gy = Math.floor(ay / 2) - 1; gy <= Math.floor(ay / 2) + 1; gy++)
+        for (const j of grid.get(`${gx},${gy}`) ?? []) {
+          if (j <= i) continue;
+          const b = glyphs[j];
+          const [sa, sb] = [size(a), size(b)];
+          if (!samePen(a, b) || sa > 1.7 * sb || sb > 1.7 * sa) continue;
+          const [bx, by] = centre(b);
+          if (Math.hypot(bx - ax, by - ay) <= 1.25 * Math.max(sa, sb)) parent[find(i)] = find(j);
+        }
+  });
+  const groups = new Map<number, Comp[]>();
+  glyphs.forEach((c, i) => {
+    const r = find(i);
+    const list = groups.get(r);
+    if (list) list.push(c);
+    else groups.set(r, [c]);
+  });
+
+  const labels: SilkLabel[] = [];
+  const used = new Set<Comp>();
+  for (const group of groups.values()) {
+    if (group.length < 2 || group.length > SLANT_GLYPHS) continue;
+    // The way the word runs: the long axis of its glyphs' centres.
+    const pts = group.map(centre);
+    const [mx, my] = [pts.reduce((n, p) => n + p[0], 0) / pts.length, pts.reduce((n, p) => n + p[1], 0) / pts.length];
+    let [sxx, syy, sxy] = [0, 0, 0];
+    for (const [x, y] of pts) {
+      sxx += (x - mx) ** 2;
+      syy += (y - my) ** 2;
+      sxy += (x - mx) * (y - my);
+    }
+    // The centres of slanted glyphs' boxes give the way only roughly (a C and a 7 are not alike about their middles):
+    // the way the word runs is where its band is narrowest, letters of one height standing on one line.
+    const rough = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const ink = group.flatMap((c) => c.strokes.flatMap((st) => st.pts));
+    const band = (t: number) => {
+      const [c, sn] = [Math.cos(t), Math.sin(t)];
+      let lo = Infinity, hi = -Infinity;
+      for (const [x, y] of ink) {
+        const v = -x * sn + y * c;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      return hi - lo;
+    };
+    let theta = rough;
+    for (let k = -30; k <= 30; k++) {
+      const t = rough + (k * 0.5 * Math.PI) / 180;
+      if (band(t) < band(theta) - 1e-9) theta = t;
+    }
+    theta = Math.atan2(Math.sin(theta), Math.cos(theta));
+    if (theta > Math.PI / 2) theta -= Math.PI;
+    if (theta <= -Math.PI / 2) theta += Math.PI;
+    const deg = (theta * 180) / Math.PI;
+    const offAxis = Math.min(...[-90, 0, 90].map((a) => Math.abs(deg - a)));
+    if (offAxis < SLANT_MIN) continue;
+    const [cos, sin] = [Math.cos(theta), Math.sin(theta)];
+    const back = new Map<Comp, Comp>();
+    const level = group.map((c) => {
+      const t = turned(c, cos, sin);
+      back.set(t, c);
+      return t;
+    });
+    const words = linesIn(0, level).filter((l) => l.boxes.length >= 2 && !l.lower);
+    for (const r of readLines(words, mirrored, lexicon, cache)) {
+      const { cost, worst, how, raw, text } = r.reading;
+      if (cost > WORD_MAX || said.has(text) || !(DESIGNATOR.test(text) || known.has(text))) continue;
+      const fit = Math.max(0, Math.min(1, 1.1 - (cost + worst) / 2 / 0.08));
+      const confidence = Math.round(fit * (how === "lexicon" && raw !== text ? 0.9 : 1) * 100) / 100;
+      if (confidence < CONFIDENCE_MIN) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const { comp } of r.line.boxes) {
+        x0 = Math.min(x0, comp.x0);
+        y0 = Math.min(y0, comp.y0);
+        x1 = Math.max(x1, comp.x1);
+        y1 = Math.max(y1, comp.y1);
+      }
+      // The word's middle, turned back onto the board.
+      const [lx, ly] = [(x0 + x1) / 2, (y0 + y1) / 2];
+      const angle = (((deg + (r.turned !== mirrored ? 180 : 0)) % 360) + 360) % 360;
+      labels.push({
+        text,
+        x: r3(lx * cos - ly * sin),
+        y: r3(lx * sin + ly * cos),
+        rotation: ((Math.round(angle / 90) * 90) % 360) as SilkLabel["rotation"],
+        angle: Math.round(angle * 10) / 10,
+        height: r3(r.line.height),
+        mirrored,
+        confidence,
+        designator: true,
+      });
+      said.add(text);
+      for (const b of r.line.boxes) used.add(back.get(b.comp)!);
+    }
+  }
+  return { labels, used };
+}
+
 /**
  * The lettering and the part outlines of one silkscreen drawing. `lexicon` is what the board is expected to say
  * (the BoM's designators): a word the strokes support is read as its lexicon spelling. `mirrored` says the drawing is
@@ -1311,6 +1497,20 @@ export function readSilk(svg: string | null | undefined, opts?: { lexicon?: stri
   const text = new Set<Comp>();
   for (const c of taken) if (!doubtful.has(c)) text.add(c);
   for (const l of all) if (l.lower) for (const b of l.boxes) text.add(b.comp);
+  // Then lettering set at an angle, among what is left.
+  // A glyph that stands in a level row of lettering, read or not, is part of that row: two level words beside each
+  // other must not be read across, corner to corner, as one slanted word.
+  const inRows = new Set(all.filter((l) => l.boxes.filter((b) => !b.mark).length >= 2).flatMap((l) => l.boxes.map((b) => b.comp)));
+  const slanted = slantedWords(
+    comps.filter((c) => !text.has(c) && !inRows.has(c)),
+    mirrored,
+    lexicon,
+    known,
+    cache,
+    new Set(labels.map((l) => l.text)),
+  );
+  labels.push(...slanted.labels);
+  for (const c of slanted.used) text.add(c);
   const free = comps.filter((c) => !text.has(c) && !c.filled);
   const frames = cornerFrames(free);
   const outlines = [...frames.outlines, ...free.filter((c) => !frames.used.has(c) && Math.max(c.x1 - c.x0, c.y1 - c.y0) >= OUTLINE_MIN).map(outlineOf)];

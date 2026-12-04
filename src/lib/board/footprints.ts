@@ -712,16 +712,17 @@ function facingRows(rows: Row[]): Facing[] {
   return out;
 }
 
-type Work = { groups: Group[]; pool: CopperPad[]; rows: Row[]; all: CopperPad[]; blockers: CopperPad[] };
-type Draft = { smd: CopperPad[]; blockers: CopperPad[]; taken: Set<CopperPad>; groups: Group[]; rows: Row[]; alone: Edge[] };
+/** `twins`: pads copied at the same place on the other side (through-board copper), which stand in no pair's way. */
+type Work = { groups: Group[]; pool: CopperPad[]; rows: Row[]; all: CopperPad[]; blockers: CopperPad[]; twins: Set<CopperPad> };
+type Draft = { smd: CopperPad[]; blockers: CopperPad[]; taken: Set<CopperPad>; groups: Group[]; rows: Row[]; alone: Edge[]; twins: Set<CopperPad> };
 
 /** One side's ball grids and rows of leads, and the two-pad parts that stand clear of any row. */
-function draft(smd: CopperPad[], blockers: CopperPad[]): Draft {
+function draft(smd: CopperPad[], blockers: CopperPad[], twins: Set<CopperPad>): Draft {
   const taken = new Set<CopperPad>();
   const groups = ballGrids(smd, taken);
   const rows = leadRows(smd.filter((p) => !taken.has(p)));
   const inRow = new Set(rows.filter((r) => r.pads.length >= 3).flatMap((r) => r.pads));
-  return { smd, blockers, taken, groups, rows, alone: pairEdges(smd.filter((p) => !taken.has(p) && !inRow.has(p)), smd, blockers, []) };
+  return { smd, blockers, taken, groups, rows, twins, alone: pairEdges(smd.filter((p) => !taken.has(p) && !inRow.has(p)), smd, blockers, [], twins) };
 }
 
 /** Row spacings (pad centre to pad centre) of surface-mount DIP lands: gull-wing bent leads of a 7.62 mm body, mm. */
@@ -838,7 +839,7 @@ function assemble(d: Draft, seen: Seen): Work {
       groups.push({ pads: [...r.pads, tab], rotation: turn(r.axis), kind: "sot" });
     } else if (!chipChain(r)) orphans.push(r);
   }
-  return { groups, pool: smd.filter((p) => !taken.has(p)), rows: orphans, all: smd, blockers: d.blockers };
+  return { groups, pool: smd.filter((p) => !taken.has(p)), rows: orphans, all: smd, blockers: d.blockers, twins: d.twins };
 }
 
 /**
@@ -891,7 +892,7 @@ type Tile = { pads: CopperPad[]; rotation: 0 | 90; kind: FootprintKind | null; s
  * a part's body, nothing between them. A pad may have several (its own partner, and the pad of the part beside it).
  * `all` and `blockers` are everything that can stand in the way; leads of one of `rows` are not each other's partners.
  */
-function pairEdges(from: CopperPad[], all: CopperPad[], blockers: CopperPad[], rows: Row[]): Edge[] {
+function pairEdges(from: CopperPad[], all: CopperPad[], blockers: CopperPad[], rows: Row[], twins: Set<CopperPad> = new Set()): Edge[] {
   const pool = new Set(from);
   const inBox = indexOf([...all, ...blockers]);
   const rowOf = new Map<CopperPad, Row>();
@@ -906,7 +907,8 @@ function pairEdges(from: CopperPad[], all: CopperPad[], blockers: CopperPad[], r
       const half = size(a, across) / 2;
       const ahead = (axis === "x" ? inBox(a.x + 0.05, a.y - half - 3, a.x + reach, a.y + half + 3) : inBox(a.x - half - 3, a.y + 0.05, a.x + half + 3, a.y + reach))
         // In the way: overlapping the pad's width, and not copper of the pad's own land (footprints drawn over each other).
-        .filter((p) => p !== a && Math.abs(at(p, across) - at(a, across)) < (size(p, across) + size(a, across)) / 2 - 0.05 && !touches(p, a))
+        // A pad copied through the board (heat-spreading copper under a part on the other side) is in nobody's way.
+        .filter((p) => p !== a && Math.abs(at(p, across) - at(a, across)) < (size(p, across) + size(a, across)) / 2 - 0.05 && !touches(p, a) && (!twins.has(p) || samePad(a, p)))
         .sort((p, q) => at(p, axis) - at(q, axis));
       const b = ahead.find((p) => pool.has(p) && samePad(a, p) && Math.abs(at(p, across) - at(a, across)) <= ON_LINE);
       if (!b || ahead.some((p) => p !== b && at(p, axis) < at(b, axis) && !touches(p, b))) continue;
@@ -1215,19 +1217,38 @@ function footprint(g: Group, side: "TOP" | "BOTTOM", ids: Set<string>): Footprin
  * The footprints of a board from the pads of its two outer copper layers. Silkscreen outlines, when the caller has
  * them, settle what the pads leave open: which two of four alike pads are one part, and which loose pins are one.
  */
+/**
+ * Surface pads with an exact copy on the other side, the same size at the same place: copper carried through the board
+ * on vias to spread heat (the top-side copy of a regulator's exposed pad under an inductor). On the side where they
+ * are no part's land they would otherwise stand between the two pads of the part above them.
+ */
+function throughBoardTwins(top: CopperPad[], bottom: CopperPad[]): Set<CopperPad> {
+  const out = new Set<CopperPad>();
+  const inBox = indexOf(bottom);
+  for (const a of top)
+    for (const b of inBox(a.x - 0.05, a.y - 0.05, a.x + 0.05, a.y + 0.05))
+      if (Math.abs(a.w - b.w) <= 0.05 && Math.abs(a.h - b.h) <= 0.05 && Math.max(a.w, a.h) >= 1) {
+        out.add(a);
+        out.add(b);
+      }
+  return out;
+}
+
 export function findFootprints(pads: CopperPads, opts?: { outlines?: { top?: OutlineHint[]; bottom?: OutlineHint[] } }): Footprint[] {
   const leads = leadPads(pads);
   const ids = new Set<string>();
   const out: Footprint[] = throughHole(leads, [...(opts?.outlines?.top ?? []), ...(opts?.outlines?.bottom ?? [])]).map((g) => footprint(g, "TOP", ids));
+  const [topSmd, bottomSmd] = [pads.top.filter((p) => p.hole <= 0), pads.bottom.filter((p) => p.hole <= 0)];
+  const twins = throughBoardTwins(topSmd, bottomSmd);
   const sides = [
-    { side: "TOP" as const, draft: draft(pads.top.filter((p) => p.hole <= 0), leads), hints: opts?.outlines?.top ?? [] },
-    { side: "BOTTOM" as const, draft: draft(pads.bottom.filter((p) => p.hole <= 0), leads), hints: opts?.outlines?.bottom ?? [] },
+    { side: "TOP" as const, draft: draft(topSmd, leads, twins), hints: opts?.outlines?.top ?? [] },
+    { side: "BOTTOM" as const, draft: draft(bottomSmd, leads, twins), hints: opts?.outlines?.bottom ?? [] },
   ];
   // Both sides are read before anything is decided: an 0805 standing alone on the bottom says what a row of the
   // same pads on the top is, and how they pair.
   const seen: Seen = new Set(sides.flatMap((s) => s.draft.alone.map((e) => `${e.key}@${Math.round(e.d * 10)}`)));
   const work = sides.map((s) => assemble(s.draft, seen));
-  const edges = work.map((w) => pairEdges(w.pool, w.all, w.blockers, w.rows));
+  const edges = work.map((w) => pairEdges(w.pool, w.all, w.blockers, w.rows, w.twins));
   const score = support(edges.flat());
   const chipKeys = chipEvidence(edges.flat());
   sides.forEach((s, i) => {

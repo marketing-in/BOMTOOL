@@ -18,6 +18,8 @@ import { enclosedBy, findFootprints, type Footprint } from "./footprints";
 import { readSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
 import { signature, signatureLabel } from "./footprint-match";
 import { bodyForLine, pinsToCopper, THROUGH_HOLE_SHAPES, type BodySpec } from "./bodies";
+import { kicadBody } from "./kicad-body";
+import { bodyFromFacts, parseFacts } from "./distributor-body";
 import type { FoundPart, FoundParts } from "./find-parts";
 import { inferType, type CfType } from "@/vendor/circuitflow/gerber-entry";
 import { boardRefs } from "@/lib/refdes";
@@ -25,7 +27,8 @@ import { boardRefs } from "@/lib/refdes";
 // ───────────────────────────── What goes in and what comes out ─────────────────────────────
 
 /** One BoM line, as far as placing needs it. */
-export type PlaceLine = { refDes: string | null; mpn?: string | null; description?: string | null; pkg?: string | null; dnp?: boolean };
+/** `facts`: what a distributor published about the matched part's body (src/lib/board/distributor-body.ts `factsText`). */
+export type PlaceLine = { refDes: string | null; mpn?: string | null; description?: string | null; pkg?: string | null; dnp?: boolean; facts?: string | null };
 
 /**
  * A small drawn sign that says which way a part lies: the "+" of a capacitor, a pin-1 dot or star, a cut corner of
@@ -199,20 +202,51 @@ function chipFromBody(b: BodySpec): string {
   return [...CHIPS].sort((p, q) => Math.abs(CHIP_LENGTH[p] - b.length) + Math.abs(CHIP_WIDTH[p] - b.width) - Math.abs(CHIP_LENGTH[q] - b.length) - Math.abs(CHIP_WIDTH[q] - b.width))[0];
 }
 
+/**
+ * The body a footprint name gives when the line's own words name no package the part rules know: KiCad's library
+ * (varistors, fuses, switches, inductors, capacitors, pin headers, terminal blocks — with its body and land, Phase 50),
+ * by the footprint's exact name. A chip size alone is filed once per kind of part, told by the designator's letter.
+ */
+function libraryBody(pkg: string | null | undefined, ref: string): BodySpec | null {
+  if (!pkg?.trim()) return null;
+  const letter = ref.match(/^[A-Z]+/i)?.[0].toUpperCase() ?? "";
+  const body = kicadBody(pkg.trim(), letter === "C" ? "capacitor" : letter === "L" ? "inductor" : "resistor");
+  // A connector with a shell (USB, RJ45, card sockets) counts its shell and mounting pins with its contacts, and its
+  // land is read off the copper as several groups: its pin count says nothing about any one of them. Headers and
+  // terminal blocks are plain rows of pins and keep theirs.
+  if (!body || (body.kind === "connector" && !body.shape)) return null;
+  // An IC package is read off its own copper, which may come in more than one group (an LGA's corner pads): a strict
+  // pin count from the library would only send its name to another chip's land.
+  if (["gullwing", "quad", "leadless", "array"].includes(body.kind) && !(body.shape && THROUGH_HOLE_SHAPES.has(body.shape))) return null;
+  // The land is the footprint's, not the part's: the placer reads the land off the copper.
+  const rest: BodySpec = { ...body };
+  delete rest.land;
+  return rest;
+}
+
 /** What a line's part number, description and package say its land must look like. Null: nothing readable. */
 function wantOf(line: PlaceLine, ref: string): Want | null {
-  const body = bodyForLine({ mpn: line.mpn, description: line.description, pkg: line.pkg, refDes: ref });
+  // The part rules first (they know the part number), then the distributor's own figures for the part, then the CAD
+  // library's body for the footprint name.
+  const own = bodyForLine({ mpn: line.mpn, description: line.description, pkg: line.pkg, refDes: ref }) ?? bodyFromFacts(parseFacts(line.facts));
   // The description before the footprint name, as the body is read: a library's footprint name is the designer's own.
   const sig = signature(line.description) ?? signature(line.pkg);
+  // The CAD library only where nothing else reads the line: a package name the reader knows (an LGA-12, a SOIC-8)
+  // says what the land is, with room for copper read in more than one group.
+  const library = own || sig ? null : libraryBody(line.pkg, ref);
+  const body = own ?? library;
   if (body) {
     // A chip by size: the name says so, or the body is a plain chip. A fuse or a moulded part of chip shape is not.
-    if (body.kind === "chip" && (sig?.kind === "chip" || !body.shape)) {
+    // (A chip-shaped part with more than two terminals — a 4-pad LED such as a WS2812B-2020 — is no two-terminal chip.)
+    if (body.kind === "chip" && body.pins <= 2 && (sig?.kind === "chip" || !body.shape)) {
       const chip = sig?.kind === "chip" ? sig.size : chipFromBody(body);
       return { body, chip, pins: 2, exact: true, tht: false, says: chip };
     }
     const through = body.shape ? THROUGH_HOLE_SHAPES.has(body.shape) : false;
     const surface = (body.shape ? SURFACE_SHAPES.has(body.shape) : false) || (COUNTED_KINDS.has(body.kind) && !through) || body.kind === "molded" || body.kind === "chip";
-    const exact = (COUNTED_KINDS.has(body.kind) || (body.shape ? COUNTED_SHAPES.has(body.shape) : false)) && body.pins >= 3;
+    // A CAD library footprint named by the line is that land: its pad count is the part's, whatever the kind (a 4-pad
+    // LED cannot stand on two pads).
+    const exact = ((COUNTED_KINDS.has(body.kind) || (body.shape ? COUNTED_SHAPES.has(body.shape) : false)) && body.pins >= 3) || (!!library && body.pins >= 3);
     const name = sig && sig.kind !== "chip" ? signatureLabel(sig) : (body.shape ?? body.kind);
     return { body, chip: null, pins: body.pins > 0 ? body.pins : null, exact, tht: through ? true : surface ? false : null, says: body.pins > 2 && !/\d$/.test(name) ? `${name}, ${body.pins} pins` : name };
   }
@@ -243,6 +277,17 @@ function axialCost(body: BodySpec, pitch: number | null | undefined): number {
   if (!pitch) return 0;
   if (pitch >= body.length * 0.75 + 1) return pitch > body.length * 4 + 8 ? 0.5 : 0;
   return pitch <= body.width + 3.5 ? 0.3 : 0.7;
+}
+
+/**
+ * How well a radial can fits holes this far apart. A can of one diameter is sold on more than one lead spacing (an
+ * Ø8 on 3.5 or 5 mm, an Ø10 on 5 or 7.5 mm): any spacing its leads can be formed to under the can fits.
+ */
+function canPitchCost(body: BodySpec, pitch: number | null | undefined): number {
+  if (!pitch) return 0;
+  const d = Math.max(body.length, body.width);
+  if (pitch >= 0.25 * d && pitch <= 0.8 * d) return 0;
+  return pitchCost(body.pitch, pitch);
 }
 
 /** What a designator's letters alone say the footprint should be: 0 the usual land for such a part … 1 an unlikely one; null: cannot be. */
@@ -300,7 +345,7 @@ function misfit(w: Want | null, kind: CfType, ref: string, f: Footprint): number
     const count = f.pads.length === 2 ? 0 : 0.6;
     // Through the board the pins say more than the body, which overhangs them; on the surface the land follows the body.
     // An axial part's leads are bent to the holes: any spacing its body fits between (or stands upright on) is its own.
-    const size = f.tht ? (w.body?.shape === "axial" ? axialCost(w.body, f.read.pitch) : pitchCost(w.body?.pitch, f.read.pitch)) : w.body ? sizeCost(w.body.length, long) : 0.2;
+    const size = f.tht ? (w.body?.shape === "axial" ? axialCost(w.body, f.read.pitch) : w.body?.shape === "electrolytic" ? canPitchCost(w.body, f.read.pitch) : pitchCost(w.body?.pitch, f.read.pitch)) : w.body ? sizeCost(w.body.length, long) : 0.2;
     return clamp01(count + size);
   }
   if (w.pins !== null && w.pins >= 3) {
@@ -499,6 +544,9 @@ function tie(rows: Row[], footprints: Footprint[], hull: { TOP: (Box | null)[]; 
       const boxes = [f.box, hull[r.side][j], lies ? bodyBox(f, body) : null].filter((b): b is Box => !!b);
       const gap = Math.min(...boxes.map((b) => boxGap(r.box, b)));
       if (gap > REACH) continue;
+      // A part printed askew is mounted askew: on the surface its pads lie askew too. (A through-hole part's leads
+      // may be formed to holes any way round its body.) A level land beside a slanted name is another part's.
+      if (r.label.angle !== undefined && !f.tht && slantOf(f) === null) continue;
       const fit = misfit(r.want, r.kind, r.ref, f);
       if (fit === null) continue;
       const cost = gap + CENTRE_WEIGHT * Math.hypot(f.x - r.label.x, f.y - r.label.y) + FIT_WEIGHT * fit;
@@ -863,6 +911,14 @@ const ON_PAD = 0.35;
  * its pins is on one of the pads; the seat with the most pins on copper wins, the nearest of equals. Null: it sits
  * right already, nothing seats it better, or its pins are not known well enough to move it by.
  */
+/** A two-pad land's angle, degrees 0 – 180, when its pads lie off both axes by more than 8°; null otherwise. */
+function slantOf(f: Footprint): number | null {
+  if (f.pads.length !== 2) return null;
+  const [a, b] = f.pads;
+  const deg = ((((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI) % 180) + 180) % 180;
+  return Math.min(deg, Math.abs(90 - deg), 180 - deg) > 8 ? Math.round(deg * 10) / 10 : null;
+}
+
 export function seatByPins(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec, rotation: number): { x: number; y: number; rotation: number } | null {
   const pins = pinsOf(body);
   if (pins.length < 2 || pins.length > 40 || f.pads.length < 2) return null;
@@ -961,9 +1017,86 @@ function runningPrefix(f: Footprint, round = false): string {
  * With a BoM, its designators are placed and everything else is reported. Without one, every lettered footprint
  * keeps its letters and the rest are numbered by kind.
  */
+/**
+ * A connector whose power and signal pins stand at different spacings (an automotive header: a column of big pins
+ * either side of a grid of small ones) is read off the copper as several pin groups side by side. Where a BoM line
+ * names a connector of N pins, no one land beside its label has N pins, and pin groups next to each other in one
+ * band beside the label have N between them, they are that connector's one land. So are a tactile switch's two pairs
+ * of pins, a body's width apart.
+ */
+function joinPinGroups(footprints: Footprint[], labels: SilkLabel[], lines: PlaceLine[]): Footprint[] {
+  const wanted: { label: SilkLabel; pins: number; gap: number; tact?: boolean }[] = [];
+  for (const line of lines)
+    for (const ref of boardRefs(line.refDes)) {
+      const w = wantOf(line, ref);
+      // The pin count: a connector body's, else what a connector's own line says ("24 WAY", "24 PIN", "12 POS").
+      const said = !w?.body && /^(?:J|P|X|CN|CON)\d/i.test(ref) ? Number((line.description ?? "").match(/(?:^|[^0-9.])(\d{1,3})\s?-?\s?(?:WAYS?|POS(?:ITIONS?)?|PINS?|CIRCUITS?|CKT)\b/i)?.[1]) || null : null;
+      // A tactile switch's four pins come off the copper as two pairs, a body's width apart.
+      if (w?.body?.shape === "tact") {
+        for (const label of labels) if (label.text === ref) wanted.push({ label, pins: 4, gap: w.body.pitch, tact: true });
+        continue;
+      }
+      const pins = w?.exact && w.pins && w.tht !== false && w.body?.kind === "connector" ? w.pins : said;
+      if (!pins || pins < 6) continue;
+      for (const label of labels) if (label.text === ref) wanted.push({ label, pins, gap: 4 });
+    }
+  if (!wanted.length) return footprints;
+  const groups = footprints.filter((f) => f.tht && (f.kind === "tht-row" || f.kind === "tht-grid" || f.kind === "tht-other") && f.pads.length >= 2);
+  const joined = new Set<Footprint>();
+  const extra: Footprint[] = [];
+  for (const { label, pins, gap: apart, tact } of wanted) {
+    const box = labelBox(label);
+    const near = (f: Footprint) => boxGap(box, f.box) <= REACH;
+    if (!tact && footprints.some((f) => f.tht && f.pads.length === pins && near(f))) continue;
+    let best: { run: Footprint[]; gap: number } | null = null;
+    for (const axis of ["x", "y"] as const) {
+      const [lo, hi, a0, a1] = axis === "x" ? (["y0", "y1", "x0", "x1"] as const) : (["x0", "x1", "y0", "y1"] as const);
+      for (const anchor of groups) {
+        if (joined.has(anchor)) continue;
+        // In one band: the same extent across the line the groups stand along.
+        const band = groups.filter((g) => !joined.has(g) && Math.abs(g.box[lo] - anchor.box[lo]) <= 0.6 && Math.abs(g.box[hi] - anchor.box[hi]) <= 0.6).sort((p, q) => p.box[a0] - q.box[a0]);
+        const start = band.indexOf(anchor);
+        // Next to each other: a few millimetres between neighbouring groups at most.
+        let count = 0;
+        const run: Footprint[] = [];
+        for (let k = start; k < band.length; k++) {
+          if (k > start && band[k].box[a0] - band[k - 1].box[a1] > apart) break;
+          run.push(band[k]);
+          count += band[k].pads.length;
+          if (count >= pins) break;
+        }
+        if (run.length < 2 || count !== pins) continue;
+        // A switch's two pairs: one body pitch apart, centre to centre.
+        if (tact && (run.length !== 2 || run.some((g) => g.pads.length !== 2) || Math.abs(Math.abs(axis === "x" ? run[1].x - run[0].x : run[1].y - run[0].y) - apart) > 0.6)) continue;
+        const merged = { x0: Math.min(...run.map((g) => g.box.x0)), y0: Math.min(...run.map((g) => g.box.y0)), x1: Math.max(...run.map((g) => g.box.x1)), y1: Math.max(...run.map((g) => g.box.y1)) };
+        const gap = boxGap(box, merged);
+        if (gap <= REACH && (!best || gap < best.gap)) best = { run, gap };
+      }
+    }
+    if (!best) continue;
+    const pads = best.run.flatMap((g) => g.pads);
+    const b = { x0: Math.min(...best.run.map((g) => g.box.x0)), y0: Math.min(...best.run.map((g) => g.box.y0)), x1: Math.max(...best.run.map((g) => g.box.x1)), y1: Math.max(...best.run.map((g) => g.box.y1)) };
+    const along = b.x1 - b.x0 >= b.y1 - b.y0;
+    for (const g of best.run) joined.add(g);
+    extra.push({
+      id: best.run.map((g) => g.id).join("+"),
+      side: best.run[0].side,
+      x: r3((b.x0 + b.x1) / 2),
+      y: r3((b.y0 + b.y1) / 2),
+      rotation: along ? 0 : 90,
+      pads,
+      read: { pads: pads.length, length: r3(along ? b.x1 - b.x0 : b.y1 - b.y0), width: r3(along ? b.y1 - b.y0 : b.x1 - b.x0), pitch: null, ep: false, tht: true, label: `${pads.length} through-hole pins in ${best.run.length} groups` },
+      kind: "tht-grid",
+      tht: true,
+      box: b,
+    } as Footprint);
+  }
+  return extra.length ? [...footprints.filter((f) => !joined.has(f)), ...extra] : footprints;
+}
+
 export function placeFromSilk(input: PlaceInput): PlaceResult {
-  const footprints = input.footprints;
   const sides = { TOP: input.top ?? { labels: [], outlines: [] }, BOTTOM: input.bottom ?? { labels: [], outlines: [] } };
+  const footprints = joinPinGroups(input.footprints, [...sides.TOP.labels, ...sides.BOTTOM.labels], input.lines ?? []);
   const hull = {
     TOP: footprints.map((f) => (f.side === "TOP" ? hullOf(f, sides.TOP.outlines) : null)),
     BOTTOM: footprints.map((f) => (f.side === "BOTTOM" || f.tht ? hullOf(f, sides.BOTTOM.outlines) : null)),
@@ -1101,6 +1234,14 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       dnp: lineOf.get(ref)?.dnp ?? false,
       footprintId: f.id,
     };
+    // A two-lead part on holes set at an angle (a fuse or a varistor turned to fit) lies along them, not along an axis.
+    const slant = slantOf(f);
+    if (slant !== null) {
+      // Of the two ways along the holes, the one nearer what was worked out (the + end, the band end).
+      const along = [slant, (slant + 180) % 360];
+      const off = (a: number) => Math.min(Math.abs(a - p.rotation), 360 - Math.abs(a - p.rotation));
+      p.rotation = Math.round((off(along[0]) <= off(along[1]) ? along[0] : along[1]) * 10) / 10;
+    }
     // Its own pins on the land's pads: a part whose pins do not all stand on copper where the land's middle puts
     // them is moved to where they do (an axial resistor on the pair of holes its lead spacing fits), or turned
     // half a turn when only that seats it.
