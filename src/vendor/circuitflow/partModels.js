@@ -4,7 +4,7 @@
 
 // A part can name its model outright (p.model: the app sets it from what the BoM line says the part is, with
 // p.pins, p.pitch in mm and p.color); every other part's model is inferred from its package, value and type.
-const MODELS=new Set(['disc','switch','electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal','screw','standoff','nut','washer','econo']);
+const MODELS=new Set(['disc','housing','switch','electrolytic','smdcan','tantalum','can','passive','sot223','heatsink','transformer','ct','minifit','kk','boxheader','latchheader','pinheader','qfp','gull','hc49smd','powerind','fuse','to220v','dpak','buzzer','axial','terminal','screw','standoff','nut','washer','econo']);
 
 // The radius of a film resistor's body along its length (t from 0 at one end to 1 at the other): rounded ends, a
 // cap over each end and a waist about a sixth slimmer between the caps.
@@ -111,6 +111,13 @@ export function buildBody(THREE,p,s,{mat,partPads}){
   // its thickness across, the disc at the top of the seated height with the leads below it.
   case 'disc':{const r=Math.min(w,h)/2;geo=new THREE.CylinderGeometry(r,r,d,40);geo.rotateX(Math.PI/2);geo.translate(0,h/2-r,0);material=mat(tone(0x2f4f8f),.05,.55);break}
   case 'terminal':{geo=new THREE.BoxGeometry(w,h,d);material=mat(tone(0x2f8a43),.05,.55);break}
+  // A connector housing over the board's own pins (a sealed automotive header): the moulded block, no posts.
+  case 'housing':{// A right-angle header (p.front, p.land): a block over its pin field at the rear, the full width from the
+   // pins out to the mating face. Any other housing is the plain moulded block.
+   if(p.front&&p.land){const rw=Math.min(w,(p.land[0]+2.5)*s),rd=Math.min(d,(p.land[1]+2.5)*s),fd=d-rd,f=p.front;
+    geo=boxes(THREE,[[rw,h,rd,0,0,-f*(d/2-rd/2)],[w,h,fd,0,0,f*(d/2-fd/2)]])}
+   else geo=new THREE.BoxGeometry(w,h,d);
+   material=mat(tone(0x1c1c1f),.05,.62);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
   case 'smdcan':{geo=new THREE.BoxGeometry(w*1.04,h*.1,d*1.04);geo.translate(0,-h*.45,0);material=black;break}
   case 'tantalum':{geo=new THREE.BoxGeometry(w*.86,h,d);material=mat(0xd2a03a,.05,.55);break}
@@ -206,6 +213,10 @@ export function buildBody(THREE,p,s,{mat,partPads}){
     add(mesh,new THREE.CylinderGeometry(r,r,h*.05,20),metal,x,h/2+h*.025,-d*.14);
     add(mesh,new THREE.BoxGeometry(r*1.6,h*.02,r*.26),mat(0x3d4043,.6,.45),x,h/2+h*.055,-d*.14);
     add(mesh,new THREE.BoxGeometry(step*.52,h*.36,d*.04),mat(0x101112,.2,.75),x,-h*.14,d/2+d*.005)}
+   break}
+  case 'disc':{// Its two leads, from the board up into the disc: a radial part stands on them, it does not float.
+   const r=Math.min(w,h)/2,lead=Math.max(.0004,.3*s),len=Math.max(.001,h-r),half=Math.min(pitch/2,r*.8);
+   for(const e of [-1,1])add(mesh,new THREE.CylinderGeometry(lead,lead,len,10),mat(0xc9cdd1,.85,.3),e*half,-h/2+len/2,0);
    break}
   case 'buzzer':{const r=Math.min(w,d)/2;
    // A board-mount sounder: a black can with a raised rim, the sound hole in the middle of its top, and the "+" of

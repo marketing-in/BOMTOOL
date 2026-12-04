@@ -43,6 +43,8 @@ export type BodyShape =
   | "disc"
   /** A tactile switch on four pins at the corners of a rectangle: 6.5 × 4.5 mm (6 mm types), 12.5 × 5.0 (12 mm). */
   | "tact"
+  /** A connector housing with no pins of its own to draw: it stands over the board's own drilled pins (a sealed automotive header). */
+  | "housing"
   // Mechanical parts (Phase 67): screws, standoffs, nuts and washers, and a power module the board is mounted on.
   | "screw"
   | "standoff"
@@ -51,7 +53,7 @@ export type BodyShape =
   | "power-module";
 
 /** Shapes whose leads go through the board: their pads are drilled, and they are soldered after reflow. */
-export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["disc", "tact", "dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
+export const THROUGH_HOLE_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["disc", "tact", "housing", "dip", "to220", "to92", "header", "terminal", "axial", "hc49", "relay", "electrolytic", "heatsink", "transformer", "ct-transformer", "minifit", "kk-header", "box-header", "latch-header", "buzzer"]);
 
 export type BodySpec = {
   kind: BodyKind;
@@ -68,6 +70,12 @@ export type BodySpec = {
    * itself is known (src/lib/board/kicad-body.ts); otherwise it is estimated from the body.
    */
   land?: [number, number];
+  /**
+   * A housing lying on the board, deeper than its pin field (a right-angle header): the side of its width its mating
+   * face is on, away from its pins (+1 or −1 in the body's own frame). With `land` it is drawn as it is built: a
+   * narrower block over the pins, the full width from the pins out to the face.
+   */
+  front?: 1 | -1;
   /** A polarised axial part's band (a diode's cathode), its colour: drawn round the body's pin-1 end (−x). */
   band?: string;
   /**
@@ -96,6 +104,7 @@ export const MECHANICAL_SHAPES: ReadonlySet<BodyShape> = new Set<BodyShape>(["sc
 export const SHAPE_MODEL: Partial<Record<BodyShape, string>> = {
   disc: "disc",
   tact: "switch",
+  housing: "housing",
   smdcan: "smdcan",
   tantalum: "tantalum",
   "power-inductor": "powerind",

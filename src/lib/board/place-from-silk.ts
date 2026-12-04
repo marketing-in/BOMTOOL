@@ -1036,7 +1036,7 @@ function joinPinGroups(footprints: Footprint[], labels: SilkLabel[], lines: Plac
         for (const label of labels) if (label.text === ref) wanted.push({ label, pins: 4, gap: w.body.pitch, tact: true });
         continue;
       }
-      const pins = w?.exact && w.pins && w.tht !== false && w.body?.kind === "connector" ? w.pins : said;
+      const pins = w?.pins && w.tht !== false && w.body?.kind === "connector" && (w.exact || w.body.shape === "housing") ? w.pins : said;
       if (!pins || pins < 6) continue;
       for (const label of labels) if (label.text === ref) wanted.push({ label, pins, gap: 4 });
     }
@@ -1455,7 +1455,7 @@ function housingOnPins(copper: { label: string; length: number | null; width: nu
   const [l, w, pads] = [copper.length ?? 0, copper.width ?? 0, copper.pads ?? 0];
   if (pads < 6 || !(l > 0) || !(w > 0) || !/^\d+ through-hole (?:pins in \d+ groups|pads)$/.test(copper.label)) return null;
   const [long, short] = [Math.max(l, w) + 2.5, Math.min(l, w) + 2.5];
-  return { kind: "connector", length: Math.round(long * 100) / 100, width: Math.round(short * 100) / 100, height: Math.round(Math.max(4, Math.min(13, short * 0.6)) * 100) / 100, color: "#1c1c1f", pins: pads, pitch: 2.54 };
+  return { kind: "connector", shape: "housing", length: Math.round(long * 100) / 100, width: Math.round(short * 100) / 100, height: Math.round(Math.max(4, Math.min(13, short * 0.6)) * 100) / 100, color: "#1c1c1f", pins: pads, pitch: 2.54 };
 }
 
 /** Placements of a board read on its own, as the parts the quick look and the "components from the Gerbers" BoM use. */

@@ -36,6 +36,9 @@ type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: str
 const OFF_BOARD = new Set(["enclosure", "fastener", "hookup-wire", "ribbon-cable", "shielded-cable", "harness-component"]);
 
 /** Everything the 3D viewer needs for one BoM revision. */
+/** The studio draws a body's width axis the other way up from the board's y (its frame is y-down): −1 turns `front` to it. */
+const HOUSING_FRONT = -1;
+
 export async function getViewerData(revisionId: string, currency: Currency): Promise<ViewerData | null> {
   return (await viewerDataWithAnalysis(revisionId, currency))?.data ?? null;
 }
@@ -172,13 +175,22 @@ export async function viewerDataWithAnalysis(
     // A screw, standoff or the module the board sits on is fitted by hand at assembly, not placed on a line.
     const mount = body.shape && MECHANICAL_SHAPES.has(body.shape) ? "CHASSIS" : resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null });
     routeInfo.set(ref, { mount, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
+    // A right-angle connector's housing lies from its pins out towards the board edge: its rear stands at the pins,
+    // so a housing deeper than its pin field is drawn that much nearer the edge it faces.
+    const turn = squareUp(rotation);
+    const over = body.shape === "housing" && copper?.width && body.width > copper.width + 3 ? (body.width - copper.width) / 2 : 0;
+    const [dx, dy] = !over ? [0, 0] : turn % 180 === 0 ? [0, y < 0 ? -over : over] : [x < 0 ? -over : over, 0];
+    // Which side of the body's own width that is: its +width axis lies along (−sin, cos) of its rotation.
+    const rad = (turn * Math.PI) / 180;
+    const front = over ? ((dx * -Math.sin(rad) + dy * Math.cos(rad)) * HOUSING_FRONT >= 0 ? 1 : -1) : null;
+    const drawn: BodySpec = front && copper?.length && copper.width ? { ...body, front, land: [copper.length, copper.width] } : body;
     return {
       refDes: ref,
-      x,
-      y,
-      rotation: squareUp(rotation),
+      x: x + dx,
+      y: y + dy,
+      rotation: turn,
       side,
-      body,
+      body: drawn,
       // The real model of its package, when KiCad's library has one that fits (drawn in place of the body).
       // A screw, standoff or power module is drawn from its own sizes (src/knowledge/mechanical.ts), never a land's model.
       model3d: body.shape && MECHANICAL_SHAPES.has(body.shape) ? null : kicadLook({ footprint, pkg: pkg?.name ?? line?.rawPackage ?? null, copper: copper?.label ?? null, body, category: p?.category.slug ?? null, refDes: ref }),

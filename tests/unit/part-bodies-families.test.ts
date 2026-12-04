@@ -93,7 +93,11 @@ describe("electromechanical parts by part number", () => {
   });
 
   it("an automotive header is no 2.54 mm post strip, whatever its description says", () => {
-    expect(b("HCCPHPE24BKA90F", "Automotive Connectors 24 WAY PIN HEADER", "HCCPHPE24BKA90F")).toBeNull();
+    // The Aptiv SICMA 24-way 90° header: 46.2 along its pins, 40.2 deep, 27.3 tall, a housing over the board's own pins.
+    const sicma = b("HCCPHPE24BKA90F", "Automotive Connectors 24 WAY PIN HEADER", "HCCPHPE24BKA90F")!;
+    expect(sicma).toMatchObject({ kind: "connector", shape: "housing", length: 46.2, width: 40.2, height: 27.3, pins: 24 });
+    expect(pinsOf(sicma)).toEqual([]);
+    expect(b("HOUSE-AUTO-1", "Automotive Connectors 24 WAY PIN HEADER", "HOUSE_24W")).toBeNull();
     expect(b("HOUSE-HDR-1", "PIN HEADER 1X24 2.54MM", "")).toMatchObject({ shape: "header", pins: 24 });
   });
 });

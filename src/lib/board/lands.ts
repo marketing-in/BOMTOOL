@@ -58,6 +58,9 @@ export function drilledLands(b: BodySpec): Land[] | null {
     // 12 mm types) across.
     case "tact":
       return grid(2, 2, pitch, pitch >= 10 ? 5.0 : 4.5, 1.0);
+    // A housing over the board's own pin field: no pins of its own to lay out (their places are the copper's).
+    case "housing":
+      return [];
     case "disc":
     case "axial":
     case "electrolytic":

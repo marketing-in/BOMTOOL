@@ -230,6 +230,17 @@ export const ELECTROMECH_BODIES: BodyRecogniser[] = [
     source: "Same Sky PJ-002A / PJ-102A 14.40 × 9.00 × 11.00; Würth 632723300011 USB-C 8.74 × 11.2 × 2.96; Amphenol 10118194-0001LF micro-B 5.0 × 6.90 × 3.00; HanRun HR911105A 21.30 × 16.04 × 13.50; Würth 7499010211A 21.25 × 16.0 × 13.5 (the makers' drawings)",
   },
 
+  // ---- Sealed automotive headers ----
+  {
+    id: "aptiv-sicma-24-way-90",
+    mpn: /^HCCPHPE24[A-Z]{2}A90F/,
+    // Lying on the board: 46.2 along the pin rows, 40.2 from its rear out past the board edge, 27.3 above the board.
+    // Its pins are the board's own (three rows of mixed tab sizes): the pitch here is not used.
+    body: () => body("connector", "housing", 46.2, 40.2, 27.3, "#1c1c1f", 24, 2.54),
+    source:
+      "Aptiv (Delphi) SICMA 24-way 90° sealed PCB header, drawing 33501039: 46.20 × 27.30 × 40.20 mm (Aptiv SICMA full interconnect sealed series datasheet; Mouser and TTI list the same for HCCPHPE24BKA90F). A right-angle header: 40.2 is its depth along the board, 27.3 its height",
+  },
+
   // ---- Wire-to-board headers ----
   {
     id: "molex-micro-fit-3",
