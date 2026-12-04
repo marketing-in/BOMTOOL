@@ -20,6 +20,19 @@ then I check the second one myself."
 - Still not placed (25): three surge arresters whose six two-pin lands read as one 2 × 3 grid, and parts whose own
   land is not the usual one for their letter or was taken by a neighbour.
 
+## With the position (XY) file, as it is uploaded in the app
+
+The upload went through to the footprint check but said "0 % match — 674 to check by eye": the BoM has no package
+column and the XY file no footprints, so nothing was compared by name, and 310 of the file's 897 parts stood on no land.
+
+- The aligner takes a part's body from the part rules (its part number and description) when no package is named
+  anywhere, and leaves out descriptions that are another line's.
+- A part still on no land takes the land the silkscreen prints its designator at, when that is where the file puts
+  it: 745 of 897 on their lands (587 before). Aligner version 4 re-aligns saved boards.
+- With no footprint named on either side, the pads under a part and the package its description names — or a known
+  two-pad body a little shorter than a chip-size land — agree as a match: 498 match, 170 to check by eye, 27 do not
+  match (the slipped descriptions), where it had been 0 / 674 / 21.
+
 ## Tests (made-up boards and lines)
 
 `tests/unit/drill-fit.test.ts`, and additions to `bom.test.ts`, `footprints.test.ts`, `place-from-silk.test.ts`.

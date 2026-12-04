@@ -7,7 +7,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
 import { snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
-import { bodyFor, packageFromFootprint } from "@/lib/board/bodies";
+import { bodyFor, bodyForLine, packageFromFootprint } from "@/lib/board/bodies";
+import { readBoardOnSilk, wordsOfAnother } from "@/lib/board/place-from-silk";
 import { kicadBody } from "@/lib/board/kicad-body";
 import { bodyFromFootprint, kindForLine, mountFromFootprint } from "@/lib/board/find-parts";
 import { expandRefDes } from "@/lib/refdes";
@@ -21,9 +22,11 @@ type Layer = { type: string; side: string; svg: string };
  * before Phase 44) is aligned once more the next time it is looked at, so a saved BoM gets the better placing without
  * being uploaded again. 2: a file is no longer shifted onto pads that are not its parts' lands; one-pin parts and
  * wide two-pad parts placed on pin 1 are centred. 3: a footprint KiCad's library knows is placed by its own land
- * pattern (Phase 50).
+ * pattern (Phase 50). 4: a part with no package name takes its body from the part rules (its part number and
+ * description); a part still not on a land takes the land the silkscreen prints its designator at, when that is where
+ * the file puts it (Phase 76).
  */
-export const ALIGNER = 3;
+export const ALIGNER = 4;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -64,7 +67,7 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     db.placement.findMany({ where: { revisionId, ...FROM_FILES } }),
     db.bomLine.findMany({
       where: { revisionId },
-      select: { id: true, refDes: true, rawPackage: true, dnp: true, part: { select: { mpn: true, category: { select: { slug: true } }, package: true } } },
+      select: { id: true, refDes: true, rawPackage: true, rawMpn: true, rawDescription: true, dnp: true, part: { select: { mpn: true, description: true, category: { select: { slug: true } }, package: true } } },
     }),
     db.package.findMany({ select: { name: true, family: true, lengthMm: true, widthMm: true, heightMm: true, pinCount: true, pitchMm: true } }),
   ]);
@@ -73,6 +76,10 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
   if (!pads.top.length && !pads.bottom.length) return null;
 
   const names = packages.map((p) => p.name);
+  // Lines whose description tells of a neighbouring line's part (rows slipped): their words are not used.
+  const placeLines = lines.map((l) => ({ id: l.id, refDes: l.refDes, mpn: l.rawMpn ?? l.part?.mpn, description: l.rawDescription ?? l.part?.description, pkg: l.rawPackage ?? l.part?.package?.name, dnp: l.dnp }));
+  const off = wordsOfAnother(placeLines);
+  const slipped = new Set(placeLines.filter((l) => off.has(l)).map((l) => l.id));
   const byId = new Map(lines.map((l) => [l.id, l]));
   const byRef = new Map<string, (typeof lines)[number]>();
   for (const l of lines) for (const r of expandRefDes(l.refDes)) byRef.set(r.toUpperCase(), l);
@@ -84,7 +91,9 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     if (pkg) return bodyFor(pkg, { category: line?.part?.category.slug ?? null });
     if (footprint) return bodyFromFootprint(footprint, kindOf(ref, footprint));
     if (line?.rawPackage) return bodyFromFootprint(line.rawPackage, kindOf(ref, line.rawPackage));
-    return null;
+    // No package named anywhere (a BoM with no package column, a position file with no footprints): what the part
+    // rules make of the line's own part number and description — unless the description is another line's.
+    return line ? bodyForLine({ mpn: line.rawMpn ?? line.part?.mpn, description: slipped.has(line.id) ? null : (line.rawDescription ?? line.part?.description), refDes: ref }) : null;
   };
 
   const input: SnapIn[] = placements.map((p) => {
@@ -104,6 +113,22 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     };
   });
   const res = snapPlacements(input, pads);
+  // A part the file places but no land was found for: the silkscreen prints its designator at a land. Where that land
+  // is where the file puts the part (within the land's own size), the part stands on it — the file says where, the
+  // board says on which pads. The file's rotation is kept: it knows which way round.
+  if (res.parts.some((s) => s.how !== "pads") && all.some((l) => l.type === "silkscreen")) {
+    try {
+      const silk = readBoardOnSilk(all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill"), placeLines);
+      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), p]));
+      res.parts = res.parts.map((s) => {
+        const at = s.how === "pads" ? undefined : printed.get(s.refDes.toUpperCase());
+        if (!at || Math.hypot(at.x - s.x, at.y - s.y) > Math.max(2, 0.6 * Math.max(at.length, at.width))) return s;
+        return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: Math.hypot(at.x - s.x, at.y - s.y), copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
+      });
+    } catch (e) {
+      console.error(`[align] reading the silkscreen of ${revisionId} failed`, e);
+    }
+  }
   const byRefOut = new Map(res.parts.map((s) => [s.refDes, s]));
 
   // One statement per few hundred rows: a board of 700 parts is one round trip, not 700.

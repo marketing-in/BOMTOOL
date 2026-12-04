@@ -387,3 +387,26 @@ describe("packages as distributors and CAD libraries write them", () => {
   });
 });
 
+
+describe("no footprint named by the BoM or the board files (Phase 76)", () => {
+  const line = (over: Record<string, unknown>) => ({ id: "l", lineNo: 1, refDes: "X1", pkg: null, mpn: null, dnp: false, value: null, description: null, rawMpn: null, catalogPkg: null, catalogConfirmed: false, customerPn: null, ...over }) as Parameters<typeof judgeRef>[1];
+  const placed = (copper: string | null) => ({ footprint: null, value: null, copper });
+
+  it("the pads and the package the description names agree: a match", () => {
+    const j = judgeRef("C2", line({ description: "0.1UF ML CAP. 0805 25V X7R 10%", rawMpn: "HOUSE-C-1" }), placed("0805"));
+    expect(j.status).toBe("match");
+    expect(j.why).toBe("the pads are 0805, as the line describes");
+  });
+
+  it("a part known by its number, on pads of a chip size a little longer than its body: a match", () => {
+    expect(judgeRef("C3", line({ description: "10MFD/16V TANT CAP, SIZE A", rawMpn: "TAJA106K016RNJ" }), placed("1206")).status).toBe("match");
+    // The same part on pads far too long for it is still for a person to look at.
+    expect(judgeRef("C3", line({ description: "10MFD/16V TANT CAP, SIZE A", rawMpn: "TAJA106K016RNJ" }), placed("2512")).status).toBe("check");
+  });
+
+  it("the pads and the description disagree: a mismatch; nothing readable: to check", () => {
+    expect(judgeRef("U4", line({ description: "CD 4051, SO16, 150mil", rawMpn: "HOUSE-IC-1" }), placed("SOIC-14 1.27 mm")).status).toBe("mismatch");
+    expect(judgeRef("J9", line({ description: "3 PIN MALE CONNECTOR", rawMpn: "HOUSE-J-1" }), placed("1×3 through-hole, 2.54 mm")).status).toBe("check");
+    expect(judgeRef("C2", line({ description: "0.1UF ML CAP. 0805", rawMpn: "HOUSE-C-1" }), placed(null)).status).toBe("check");
+  });
+});

@@ -1,3 +1,4 @@
+import { bodyForLine } from "./bodies";
 import { boardRefs } from "@/lib/refdes";
 import { powerPackageOf } from "@/knowledge/part-bodies";
 import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, sameReading, samePartName, valueKindOf, type Quantity, type Reading, type ValueKind } from "@/lib/board/part-value";
@@ -383,6 +384,28 @@ function onPadsVerdict(l: MatchLineIn, copper: string, fits: boolean | null | un
   return { status: "check", why: own ? `the pads are ${copper}: they could not be compared with ${own}` : `the pads are ${copper}: the BoM line names no package to compare them with` };
 }
 
+/**
+ * The package the pads read as, when the line's own package — its matched part's, else the one its description
+ * names — can be read too and is the same; null when either cannot be read or they differ.
+ */
+function padsAgree(l: MatchLineIn, copper: string | null | undefined): string | null {
+  if (!copper?.trim()) return null;
+  const b = signature(copper);
+  if (!b) return null;
+  const own = l.catalogPkg?.trim() || described(l.description);
+  if (own && signature(own)) return copperCheck({ pkg: own, catalogPkg: null, mpn: l.mpn, catalogConfirmed: true }, copper) ? null : signatureLabel(b);
+  // No package named, but the part is known by its number or words (a size-A tantalum, a MELF diode): a two-pad
+  // body on pads of a chip size a little longer than itself is on its own land.
+  if (b.kind !== "chip") return null;
+  const body = bodyForLine({ mpn: l.rawMpn ?? l.mpn, description: l.description });
+  const land = CHIP_LAND[b.size];
+  if (!body || body.pins !== 2 || !(body.kind === "chip" || body.kind === "molded") || !land) return null;
+  return body.length >= 0.55 * land && body.length <= 1.15 * land ? signatureLabel(b) : null;
+}
+
+/** The length of a chip size's body, mm: what a land read as that size is drawn for. */
+const CHIP_LAND: Record<string, number> = { "0201": 0.6, "0402": 1, "0603": 1.6, "0805": 2, "1206": 3.2, "1210": 3.2, "1812": 4.5, "2010": 5, "2512": 6.35 };
+
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
 export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
   // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
@@ -392,7 +415,10 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   // is still to check.
   const copper = p.copper?.trim();
   const fromPads = !!p.onPads && !p.footprint?.trim() && !!copper;
-  const c = fromPads ? onPadsVerdict(l, copper, p.fits) : compare(l.pkg, p.footprint);
+  // Neither the BoM nor the board files name a footprint (a BoM with no package column, a position file with none):
+  // the pads under the part and the package its line describes can still agree, and that is a match.
+  const agreed = !fromPads && !l.pkg?.trim() && !p.footprint?.trim() ? padsAgree(l, copper) : null;
+  const c = fromPads ? onPadsVerdict(l, copper, p.fits) : agreed ? ({ status: "match", why: `the pads are ${agreed}, as the line describes` } as const) : compare(l.pkg, p.footprint);
   const notes: RefNote[] = [];
   const cu = copperCheck(l, p.copper) ?? describedCheck(l, p.copper);
   if (fromPads) {
