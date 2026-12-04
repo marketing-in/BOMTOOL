@@ -1439,8 +1439,23 @@ export function landWords(f: Pick<FoundPart, "kind" | "package" | "pads" | "tht"
  * long thin pads as a can; the BoM made from it must not turn the can into a chip. Null: nothing can be said.
  */
 export function bodyOnLand(refDes: string, copper: { label: string; length: number | null; width: number | null; pads: number | null; drill?: number | null }): BodySpec | null {
-  const land = landWords({ kind: inferType(refDes, "", ""), package: copper.label, pads: copper.pads ?? 0, tht: /through-hole|^DIP-/.test(copper.label), w: copper.length ?? 0, d: copper.width ?? 0, drill: copper.drill });
-  return land ? bodyForLine({ refDes, description: land.description, pkg: land.pkg }) : null;
+  const kind = inferType(refDes, "", "");
+  const land = landWords({ kind, package: copper.label, pads: copper.pads ?? 0, tht: /through-hole|^DIP-/.test(copper.label), w: copper.length ?? 0, d: copper.width ?? 0, drill: copper.drill });
+  if (land) return bodyForLine({ refDes, description: land.description, pkg: land.pkg });
+  return kind === "connector" ? housingOnPins(copper) : null;
+}
+
+/**
+ * A connector nothing describes, on a field of drilled pins that is no plain row or grid (pin groups of different
+ * pitch joined into one land, an odd pattern): a housing over its pins, a little plastic round the field, as tall as
+ * such connectors usually are. The maker's own body comes first wherever it is known; this is what the copper alone
+ * can say, and it says so in the 3D view by its plain shape.
+ */
+function housingOnPins(copper: { label: string; length: number | null; width: number | null; pads: number | null }): BodySpec | null {
+  const [l, w, pads] = [copper.length ?? 0, copper.width ?? 0, copper.pads ?? 0];
+  if (pads < 6 || !(l > 0) || !(w > 0) || !/^\d+ through-hole (?:pins in \d+ groups|pads)$/.test(copper.label)) return null;
+  const [long, short] = [Math.max(l, w) + 2.5, Math.min(l, w) + 2.5];
+  return { kind: "connector", length: Math.round(long * 100) / 100, width: Math.round(short * 100) / 100, height: Math.round(Math.max(4, Math.min(13, short * 0.6)) * 100) / 100, color: "#1c1c1f", pins: pads, pitch: 2.54 };
 }
 
 /** Placements of a board read on its own, as the parts the quick look and the "components from the Gerbers" BoM use. */

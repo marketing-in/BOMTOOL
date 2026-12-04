@@ -617,3 +617,12 @@ describe("big through-hole parts named by their CAD footprint (Phase 74)", () =>
     expect(j1?.x).toBeCloseTo(20.05, 1);
   });
 });
+
+describe("a connector nothing describes, on its own pin field (Phase 75)", () => {
+  it("is a housing over its pins when the land is no plain row or grid", () => {
+    expect(bodyOnLand("J1", { label: "24 through-hole pins in 3 groups", length: 27.2, width: 10.65, pads: 24 })).toMatchObject({ kind: "connector", length: 29.7, width: 13.15, pins: 24 });
+    // A plain grid is a pin header by its own name; a resistor on odd pads is no connector.
+    expect(bodyOnLand("J2", { label: "2×10 through-hole, 2.54 mm", length: 24.6, width: 4.3, pads: 20 })).toBeNull();
+    expect(bodyOnLand("R1", { label: "8 through-hole pads", length: 20, width: 8, pads: 8 })).toBeNull();
+  });
+});
