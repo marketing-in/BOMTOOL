@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flashesFromSvg, padsOfSide, pathPoints, type CopperPad } from "@/lib/board/copper-pads";
-import { readCopper, registerPlacements, snapPlacements, type SnapIn } from "@/lib/board/placement-snap";
+import { onLandOfItsPins, readCopper, registerPlacements, snapPlacements, type SnapIn, type Snapped } from "@/lib/board/placement-snap";
+import { findFootprints } from "@/lib/board/footprints";
 import { copperCheck } from "@/lib/board/footprint-match";
 import { bodyFromFootprint } from "@/lib/board/find-parts";
 import { bodyFromCopper } from "@/lib/board/bodies";
@@ -147,6 +148,65 @@ describe("parts nobody sized", () => {
     // A third alike pad in the row: which two are the part's cannot be told, so it stays where the file put it.
     const row = snapPlacements([clip], { top: [], bottom: [...bottom, pad(15.2, -6.5, 3, 4)] });
     expect(row.parts[0].how).toBe("kept");
+  });
+});
+
+describe("a placement file that gives each part's pin count (Phase 78)", () => {
+  const drilled = (x: number, y: number, d = 2.03) => pad(x, y, d, d, { shape: "round", hole: 1.0 });
+
+  it("puts a through-hole part whose point is the middle of its pads on the pads symmetric about it", () => {
+    // A disc capacitor: two pads 8.13 mm apart, the point half-way, other parts' pads about.
+    const top = [drilled(50, 46), drilled(50, 54.13), drilled(55.6, 49.5, 1.52), drilled(55.6, 52.04, 1.52)];
+    const disc: SnapIn = { refDes: "C9", x: 50, y: 50.065, rotation: 0, side: "TOP", tht: true, exactPins: true, body: { kind: "generic", length: 0, width: 0, pins: 2 } };
+    const s = snapPlacements([disc], { top, bottom: [] });
+    expect(s.parts[0]).toMatchObject({ how: "pads", copper: { pads: 2 } });
+    expect(near(s.parts[0].y, 50.065)).toBe(true);
+    // A relay: its four pins far apart, two pairs about its middle; a pad of another part inside its span is not one.
+    const relay = [drilled(100, 95), drilled(100, 105), drilled(74.6, 100, 2.8), drilled(125.4, 100, 2.8), drilled(100.25, 77.2, 2.79)];
+    const r = snapPlacements([{ refDes: "K3", x: 100, y: 100, rotation: 0, side: "TOP", tht: true, exactPins: true, body: { kind: "generic", length: 0, width: 0, pins: 4 } }], { top: relay, bottom: [] });
+    expect(r.parts[0]).toMatchObject({ how: "pads", copper: { pads: 4 } });
+    // Without the file's pin count nothing is guessed.
+    const plain = snapPlacements([{ ...disc, exactPins: false }], { top, bottom: [] });
+    expect(plain.parts[0].how).not.toBe("pads");
+  });
+
+  it("takes as many pads as the file says the part has, not the neighbour's as well", () => {
+    // A 5 W resistor standing on two holes 9.65 mm apart, the file's point on pin 1; two more holes in its window.
+    const top = [drilled(10, 10, 2.29), drilled(9.49, 19.65, 2.29), drilled(3.59, -0.81, 2.8), drilled(16.4, -0.81, 2.8)];
+    const r: SnapIn = { refDes: "R5", x: 10, y: 10, rotation: 0, side: "TOP", tht: true, exactPins: true, body: { kind: "can", length: 16.5, width: 7, pins: 2 } };
+    const s = snapPlacements([r], { top, bottom: [] });
+    expect(s.parts[0]).toMatchObject({ how: "pads", copper: { pads: 2 } });
+  });
+});
+
+describe("a part the file gives the pin count of, on the land of that many pads", () => {
+  const drilled = (x: number, y: number, d = 1.52) => pad(x, y, d, d, { shape: "round", hole: 0.9 });
+  const smd = (x: number, y: number) => pad(x, y, 1.88, 0.61);
+  const kept = (refDes: string, x: number, y: number): Snapped => ({ refDes, x, y, rotation: 0, how: "kept", moved: 0, turned: false, copper: null });
+  const file = (refDes: string, x: number, y: number, pins: number, mount: "SMD" | "THT", side = "TOP") => ({ refDes, x, y, cadX: x, cadY: y, side, pins, mount });
+
+  it("takes the one land of its pin count its point stands on, not one a part on the same side stands on", () => {
+    // An SOIC-8 on the bottom, the point its middle; a top-side resistor stands over it.
+    const bottom = [-1.905, -0.635, 0.635, 1.905].flatMap((y) => [smd(37.13, 40 + y), smd(42.87, 40 + y)]);
+    const lands = findFootprints({ top: [], bottom });
+    const parts = [kept("U4", 40, 40), { ...kept("R9", 40.5, 40.2), how: "pads" as const }];
+    const files = [file("U4", 40, 40, 8, "SMD", "BOTTOM"), file("R9", 40.5, 40.2, 2, "SMD", "TOP")];
+    const out = onLandOfItsPins(parts, files, lands, { dx: 0, dy: 0 });
+    expect(out[0]).toMatchObject({ how: "pads", copper: { pads: 8 } });
+    // The resistor on the bottom too: the land is its, and the chip stays where it was.
+    const same = onLandOfItsPins(parts, [files[0], { ...files[1], side: "BOTTOM" }], lands, { dx: 0, dy: 0 });
+    expect(same[0].how).toBe("kept");
+  });
+
+  it("joins a single-row part's two pin groups in line when together they are its pin count", () => {
+    // A five-pin SIP converter: pins 1–2, a gap, pins 5–7; the point on pin 1.
+    const top = [0, 2.54, 9.91, 12.45, 14.99].map((y) => drilled(20, 30 + y));
+    const lands = findFootprints({ top, bottom: [] });
+    const out = onLandOfItsPins([kept("U3", 20, 30)], [file("U3", 20, 30, 5, "THT")], lands, { dx: 0, dy: 0 });
+    expect(out[0]).toMatchObject({ how: "pads", copper: { pads: 5 } });
+    expect(Math.abs(out[0].y - 37.495) < 0.05).toBe(true);
+    // No count from the file: nothing is joined.
+    expect(onLandOfItsPins([kept("U3", 20, 30)], [{ ...file("U3", 20, 30, 5, "THT"), pins: null }], lands, { dx: 0, dy: 0 })[0].how).toBe("kept");
   });
 });
 

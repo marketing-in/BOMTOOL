@@ -73,3 +73,6 @@ next-env.d.ts
 
 # public open-hardware boards the reader is tested against (third parties' designs; npm run corpus:fetch)
 /.corpus/
+
+# local data dumps taken before a schema change
+/.db-backups/

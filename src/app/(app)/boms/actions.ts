@@ -14,8 +14,10 @@ import { isBomField, mappingProblem, type ColumnMapping } from "@/lib/bom/fields
 import { certainMapping, decidingColumns, type Certainty } from "@/lib/bom/certain-mapping";
 import { ingestRevision, scoreRevision } from "@/server/bom-pipeline";
 import { matchWithReadColumns } from "@/server/auto-match";
-import { MAX_UPLOAD_BYTES, isPlacementOnly, sortBoardFiles, type BoardFiles } from "@/lib/board/upload";
+import { MAX_UPLOAD_BYTES, isPlacementOnly, sameBoardSize, sortBoardFiles, type BoardFiles } from "@/lib/board/upload";
+import { placementText } from "@/lib/board/centroid";
 import { openArchives } from "@/lib/board/archive";
+import { removeBoardFiles } from "@/server/bom-delete";
 import { fromDrawings, hasRealDesignators, linkPlacements, placeFromBoard, renderGerbers, saveGerbers, savePlacements, savePlacementsFromFile, savePlacementsFromFound, wasGuessed } from "@/server/board";
 import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, type FoundParts } from "@/lib/board/find-parts";
 import { lookUpAfterMatch } from "@/server/jobs";
@@ -110,7 +112,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
   } else if (!bomFile && board?.gerbers.length) {
     // Gerbers only: read the parts off the board (designators from a pick-and-place file or the Gerbers, else from the silkscreen and the pads).
     try {
-      found = findParts(board.gerbers, board.centroid ? { name: board.centroid.name, text: new TextDecoder().decode(board.centroid.bytes) } : null);
+      found = findParts(board.gerbers, board.centroid ? placementText(board.centroid.name, board.centroid.bytes) : null);
     } catch {
       found = null;
     }
@@ -160,22 +162,36 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
   const bom =
     (await db.bom.findFirst({ where: { projectId: project.id, name: { equals: input.bomName, mode: "insensitive" } } })) ??
     (await db.bom.create({ data: { projectId: project.id, name: input.bomName } }));
-  const already = await db.bomRevision.findUnique({ where: { bomId_revision: { bomId: bom.id, revision: input.revision } }, select: { id: true, sourceFileName: true, board: { select: { id: true } } } });
+  const already = await db.bomRevision.findUnique({ where: { bomId_revision: { bomId: bom.id, revision: input.revision } }, select: { id: true, sourceFileName: true, board: { select: { id: true, widthMm: true, heightMm: true } } } });
   if (already) {
     // The same file uploaded again under the same BoM and revision: open what is there instead of refusing. Board files
-    // sent with it are kept when the revision has none yet; then, as for any BoM with its board, the footprint match.
+    // sent with it are the board the user means. Gerbers of another board than the one on file (another size) replace
+    // it together with the part positions read for it, so nothing of the old board is left beside the new one; the
+    // same board's Gerbers are drawn again and its positions kept. A placement file replaces the positions read from
+    // a file. Then, as for any BoM with its board, the footprint match.
     if (already.sourceFileName !== fileName) return { error: `${bom.name} rev ${input.revision} came from another file (${already.sourceFileName}). Use a new revision label for this one.` };
-    if (board && !already.board) {
+    let replaced = false;
+    if (board && (board.gerbers.length || board.centroid)) {
       try {
-        if (board.gerbers.length) await saveGerbers(db, already.id, board.gerbers, { panel: board.panel });
+        if (board.gerbers.length) {
+          const saved = await saveGerbers(db, already.id, board.gerbers, { panel: board.panel });
+          if (already.board && !sameBoardSize(already.board, saved)) {
+            await removeBoardFiles(db, already.id);
+            await saveGerbers(db, already.id, board.gerbers, { panel: board.panel });
+            replaced = true;
+          }
+        }
         if (board.centroid) await savePlacementsFromFile(db, already.id, board.centroid.name, board.centroid.bytes);
       } catch (e) {
         return { error: `Board files: ${e instanceof Error ? e.message : "could not be read"}` };
       }
     }
     const matched = await matchWithReadColumns(db, already.id, { userId: user.id, via: "uploaded-again", needBoard: true });
-    await db.auditLog.create({ data: { userId: user.id, action: "bom.reopen", entity: "BomRevision", entityId: already.id, data: { file: fileName, boardFiles: boardUploads.map((f) => f.name) } } });
+    // New Gerbers under a BoM matched before: the parts no file placed are placed from the silkscreen and the pads.
+    if (matched && board?.gerbers.length && (replaced || !already.board)) await placeFromBoard(db, already.id);
+    await db.auditLog.create({ data: { userId: user.id, action: "bom.reopen", entity: "BomRevision", entityId: already.id, data: { file: fileName, boardFiles: boardUploads.map((f) => f.name), boardReplaced: replaced } } });
     revalidatePath("/boms");
+    revalidatePath(`/boms/${already.id}`, "layout");
     redirect(matched ? `/boms/${already.id}/match` : `/boms/${already.id}/map`);
   }
 

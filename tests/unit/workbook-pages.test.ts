@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { boardSpecFromDetails, checkPackAgainstBom, previewPack, readJobPack, sideOfName, summarisePack, summaryWorthKeeping, type JobPack } from "@/lib/bom/workbook";
 import { autoMap, headerConfidence, headerSignature, templateMapping } from "@/lib/bom/columns";
-import { formDefaults, parseTitle, pickDetail, sameCustomer, sameRevision } from "@/lib/bom/details";
+import { formDefaults, pairsInCell, parseTitle, pickDetail, sameCustomer, sameRevision } from "@/lib/bom/details";
 import { partNumberIn, readAlternates, scrubRows } from "@/lib/bom/scrub";
 import { Catalog, matchLine, type CatalogPart } from "@/lib/bom/match";
 import { readSheets } from "@/lib/bom/parse";
@@ -79,6 +79,29 @@ describe("what the file says about itself", () => {
     expect(pack.details.items.some((d) => d.key === "revision" && d.via === "file-name" && d.value === "3")).toBe(true);
     expect(pack.findings).toEqual([]);
     expect(formDefaults(pack.details)).toMatchObject({ bomName: { value: "TYPE9 V2 MAIN BOARD" }, revision: { value: "3.0", from: "“CUSTOMER BOM” A1" } });
+  });
+
+  it("tells two boards of one product apart: the shared title is the product, the labelled board name the BoM", () => {
+    // Every BoM of the product carries the same heading; the board is named under a label of its own, and the
+    // revision shares its cell with the date.
+    const one = (board: string, rev: string) =>
+      readJobPack(
+        workbook({
+          Sheet1: [["ORBITER 9 -BILL OF MATERIAL", "", "", "Doc.No: X-BM 1"], ["", "", "", `Rev. No:${rev} Date: 05.02.2021`], [`Board name: ${board}`], BOM_HEAD, ["R1", 1, "RC0603FR-0710KL", "Yageo", "RES 10k 0603"], ["C1", 1, "GRM188R71H104KA93D", "Murata", "CAP 100nF 0603"]],
+        }),
+        "orbiter.xlsx",
+      );
+    const power = one("SUBPWR77 - ORBITER - POWER BOARD ASSY REV - 2.4", "7");
+    const logic = one("SUBLOG12 - ORBITER LOGIC REV 1.0", "12");
+    expect(formDefaults(power.details)).toMatchObject({ project: { value: "ORBITER 9" }, bomName: { value: "SUBPWR77 - ORBITER - POWER BOARD ASSY REV - 2.4" }, revision: { value: "7", from: "“Sheet1” D2" } });
+    expect(formDefaults(logic.details)).toMatchObject({ project: { value: "ORBITER 9" }, bomName: { value: "SUBLOG12 - ORBITER LOGIC REV 1.0" }, revision: { value: "12" } });
+    expect(pickDetail(power.details, "date")).toMatchObject({ value: "05.02.2021" });
+    // The board's own revision is read from its name, spaced dash and all.
+    expect(power.details.items.some((d) => d.key === "revision" && d.value === "2.4")).toBe(true);
+    expect(pairsInCell("Rev. No", "13 Date: 17.07.2025")).toEqual([["Rev. No", "13"], ["Date", "17.07.2025"]]);
+    // A label this reader does not know stays in the value.
+    expect(pairsInCell("Note", "see sheet 2 Ref: A")).toEqual([["Note", "see sheet 2 Ref: A"]]);
+    expect(parseTitle("H310M-A BOARD")).toEqual({ name: "H310M-A BOARD" });
   });
 
   it("splits a title that names the board's and the PCB's revision, and reads a CAD report's header", () => {

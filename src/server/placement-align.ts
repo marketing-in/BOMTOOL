@@ -6,7 +6,8 @@
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
-import { snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
+import { onLandOfItsPins, snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
+import { findFootprints } from "@/lib/board/footprints";
 import { bodyFor, bodyForLine, packageFromFootprint } from "@/lib/board/bodies";
 import { readBoardOnSilk, wordsOfAnother } from "@/lib/board/place-from-silk";
 import { kicadBody } from "@/lib/board/kicad-body";
@@ -25,9 +26,11 @@ type Layer = { type: string; side: string; svg: string };
  * pattern (Phase 50). 4: a part with no package name takes its body from the part rules (its part number and
  * description); a part still not on a land takes the land the silkscreen prints its designator at, when that is where
  * the file puts it (Phase 76). 5: a part whose file point stands on a pin of the land the silkscreen names for it
- * (a file that gives pin 1) is centred on that land (Phase 77).
+ * (a file that gives pin 1) is centred on that land (Phase 77). 6: the file's own pin count and SMD / THT column are
+ * read; a part still on no land, or on fewer pads than it has, takes the one land of exactly its pin count that its
+ * point stands on or right by (Phase 78).
  */
-export const ALIGNER = 5;
+export const ALIGNER = 6;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -99,7 +102,9 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
 
   const input: SnapIn[] = placements.map((p) => {
     const line = (p.bomLineId && byId.get(p.bomLineId)) || byRef.get(p.refDes.toUpperCase()) || null;
-    const body = bodyOf(p.refDes, p.footprint, line);
+    const said = bodyOf(p.refDes, p.footprint, line);
+    // The file's own pin count is the footprint's: it is what the copper has, whatever the line's words say.
+    const body: SnapBody | null = p.pins && p.pins >= 1 ? (said ? { ...said, pins: p.pins } : { kind: "generic", length: 0, width: 0, pins: p.pins }) : said;
     return {
       refDes: p.refDes,
       // Always from the file's own coordinates: a second run must not start from the first run's answer.
@@ -109,8 +114,10 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
       side: p.side === "BOTTOM" ? "BOTTOM" : "TOP",
       // The land is the footprint's, whatever part the line names: the copper was drawn from the footprint.
       body: body ? { kind: body.kind, length: body.length, width: body.width, pins: body.pins, pitch: body.pitch, land: kicadBody(p.footprint)?.land ?? body.land ?? null } : null,
-      tht: mountFromFootprint(p.footprint) === "THT",
+      tht: mountFromFootprint(p.footprint) === "THT" || p.mount === "THT",
+      exactPins: !!p.pins && p.pins >= 1,
       dnp: line?.dnp ?? false,
+      unlisted: !line,
     };
   });
   const res = snapPlacements(input, pads);
@@ -138,6 +145,8 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
         if (!beside && !onPin) return s;
         return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
       });
+      // The lands as the copper alone groups them as well: an outline drawn round two parts can join their pads.
+      res.parts = onLandOfItsPins(res.parts, placements, [...silk.footprints, ...findFootprints(pads)], res.registration);
     } catch (e) {
       console.error(`[align] reading the silkscreen of ${revisionId} failed`, e);
     }

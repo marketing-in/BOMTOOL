@@ -254,11 +254,15 @@ export function bodyFromCopper(c: CopperFacts, packages: PkgLike[], opts: { cate
 export function headerOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec {
   const pitch = body.pitch || 2.54;
   const strip = body.shape === "header" || (body.kind === "connector" && !body.shape && Math.abs(body.length * body.width - body.pins * pitch * pitch) < 0.1);
-  const grid = strip ? copper?.label.match(/^(\d+)×(\d+) through-hole/) : null;
+  const grid = strip ? copper?.label.match(/^(\d+)×(\d+) through-hole, (\d+(?:\.\d+)?) mm/) : null;
   if (!grid) return body;
-  const [rows, cols] = [Number(grid[1]), Number(grid[2])];
-  if (rows * cols !== body.pins || Math.round(body.width / pitch) === rows) return body;
+  const [rows, cols, at] = [Number(grid[1]), Number(grid[2]), Number(grid[3])];
   const r2 = (v: number) => Math.round(v * 100) / 100;
+  // A strip sold long to be cut to the board ("1 X 40 BERG STICK", a fraction of a strip per board): as many posts as
+  // the land has holes, in its own rows and at its own pitch. A header of a set count (12 ways) on fewer holes is
+  // another matter — left as it is, for the footprint check to report.
+  if (body.pins >= 20 && rows === Math.round(body.width / pitch) && rows * cols < body.pins && Math.abs(at - pitch) <= 0.1) return { ...body, length: r2(cols * pitch), width: r2(rows * pitch), pins: rows * cols };
+  if (rows * cols !== body.pins || Math.round(body.width / pitch) === rows) return body;
   return { ...body, length: r2(cols * pitch), width: r2(rows * pitch) };
 }
 
@@ -298,6 +302,21 @@ export const fitToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> |
 export const pinsToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(body, copper), copper);
 
 /**
+ * Package names as people type them, written the way the part rules read them: "SOT 23" is SOT-23, "TO 92" TO-92,
+ * "DO 41" DO-41, and "S014" (a zero for the letter O) is SO14. Only the registered numbers of each family are joined,
+ * so "5 TO 12V" stays as it is.
+ */
+export function packageSpelling(t: string): string {
+  return t
+    .replace(/(?<![A-Z0-9])(SOT|TSOT)\s+(23|25|26|89|143|223|323|353|363|416|523|563|666)(?![0-9])/g, "$1-$2")
+    .replace(/(?<![A-Z0-9])SOD\s+(80C?|123F?|323|523|128|110)(?![0-9])/g, "SOD-$1")
+    .replace(/(?<![A-Z0-9])TO\s+(92|126|220|247|252|263|264|3P)(?![0-9])/g, "TO-$1")
+    .replace(/(?<![A-Z0-9])DO\s+(35|41|15|201|213|214)(?![0-9])/g, "DO-$1")
+    .replace(/(?<![A-Z0-9])SC\s+(59|70|74|76|79|88|89)(?![0-9])/g, "SC-$1")
+    .replace(/(?<![A-Z0-9])S0(8|14|16|20|24|28)(?![0-9])/g, "SO$1");
+}
+
+/**
  * The body a BoM line's own words describe: an aluminium can, a finned heatsink, a Mini-Fit header, a 144-pin LQFP.
  * Read with the recognisers of src/knowledge/part-bodies.ts — the part number first, then the description, then the
  * footprint name, because that is how far each can be trusted. Null when nothing in the line says what the part
@@ -306,8 +325,8 @@ export const pinsToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> 
 export function bodyForLine(line: { mpn?: string | null; description?: string | null; pkg?: string | null; refDes?: string | null }): BodySpec | null {
   const clean = (v: string | null | undefined) => (v ?? "").toUpperCase().replace(/\s+/g, " ").trim();
   const mpn = clean(line.mpn);
-  const description = clean(line.description);
-  const pkg = clean(line.pkg);
+  const description = packageSpelling(clean(line.description));
+  const pkg = packageSpelling(clean(line.pkg));
   const l: BodyLine = { mpn, description, pkg, refDes: clean(line.refDes), text: [mpn, description, pkg].filter(Boolean).join(" ") };
   for (const field of ["mpn", "description", "pkg"] as const) {
     if (!l[field]) continue;

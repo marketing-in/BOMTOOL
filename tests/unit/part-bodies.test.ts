@@ -296,8 +296,8 @@ describe("parts a board reader has to know by name", () => {
   });
 
   it("sizes an axial power resistor by its rating", () => {
-    expect(line("HOUSE-0120", "Wirewound Resistors - Through Hole 5W 1 ohm 1%", "Axial", "R8")).toMatchObject({ shape: "axial", length: 16.5, pitch: 25.4, pins: 2 });
-    expect(line("HOUSE-0121", "RES CEMENT 10W 0.47 OHM AXIAL", "", "R9")).toMatchObject({ shape: "axial", length: 44.5 });
+    expect(line("HOUSE-0120", "Wirewound Resistors - Through Hole 5W 1 ohm 1%", "Axial", "R8")).toMatchObject({ shape: "axial", length: 24.5, pitch: 25.4, pins: 2 });
+    expect(line("HOUSE-0121", "RES CEMENT 10W 0.47 OHM AXIAL", "", "R9")).toMatchObject({ shape: "axial", length: 45.24 });
     expect(line("HOUSE-0122", "RES 10K OHM 1% 1/8W 0805")?.shape).toBeUndefined();
     // "Axial" alone on a diode is not a resistor.
     expect(line("HOUSE-0123", "DIODE GEN PURP 1KV 1A", "AXIAL", "D4")?.shape).not.toBe("axial");
@@ -360,10 +360,10 @@ describe("an axial resistor by its rating", () => {
 
   it("sizes the body by it: a quarter-watt part is not a four-watt one", () => {
     expect(read(line("HOUSE-1", "RES 2.2K OHM 1% 1/4W AXIAL"))).toEqual(["axial", 6.3, 2.4, 2.4]);
-    expect(read(line("HOUSE-2", "RES 6.8 OHM 0.6W 1% AXIAL"))).toEqual(["axial", 9, 3.2, 3.2]);
-    expect(read(line("HOUSE-3", "RES 33 OHM 5% 2W AXIAL"))).toEqual(["axial", 15, 5, 5]);
+    expect(read(line("HOUSE-2", "RES 6.8 OHM 0.6W 1% AXIAL"))).toEqual(["axial", 9, 3.3, 3.3]);
+    expect(read(line("HOUSE-3", "RES 33 OHM 5% 2W AXIAL"))).toEqual(["axial", 15.5, 5, 5]);
     expect(read(line("HOUSE-4", "RES 10K OHM AXIAL"))).toEqual(["axial", 6.3, 2.4, 2.4]);
-    expect(read(line("HOUSE-5", "RES 0.1 OHM WIREWOUND"))).toEqual(["axial", 11, 4.5, 4.5]);
+    expect(read(line("HOUSE-5", "RES 0.1 OHM WIREWOUND"))).toEqual(["axial", 11.5, 4.5, 4.5]);
   });
 });
 

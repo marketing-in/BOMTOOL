@@ -7,6 +7,7 @@
  * are symmetric about, inside the land pattern its body calls for. Pure; everything in Gerber millimetres, Y up.
  */
 import type { CopperPad, CopperPads } from "./copper-pads";
+import type { Footprint } from "./footprints";
 
 export type SnapBody = { kind: string; length: number; width: number; pins: number; pitch?: number | null; /** The land pattern's own extent, along the length and across it, when the footprint is known. */ land?: [number, number] | null };
 
@@ -21,6 +22,10 @@ export type SnapIn = {
   tht?: boolean;
   /** Not fitted: where two footprints are drawn over each other, the fitted part has the pads. */
   dnp?: boolean;
+  /** The body's pin count is the placement file's own (its "Pins" column): the land has exactly that many pads. */
+  exactPins?: boolean;
+  /** On no BoM line (an alternate footprint drawn over a fitted one): the BoM's own parts take their pads first. */
+  unlisted?: boolean;
 };
 
 /** What the copper under a part is: pad count, extent and what land pattern that reads as. */
@@ -382,8 +387,11 @@ function bestFit(p: SnapIn, pads: Index, prior: PinSide, taken?: Set<CopperPad>)
         score -= 1.5 * (Math.min(1, Math.abs(su - eu) / eu) + Math.min(1, Math.abs(sv - ev) / ev));
       }
     }
-    // The pin count the part has, give or take an exposed pad or mounting tabs; a chip has two pads, no more.
-    if (want) score -= 0.25 * Math.max(0, Math.abs(n - want) - 2);
+    // The pin count the part has, give or take an exposed pad or mounting tabs; a chip has two pads, no more. When the
+    // placement file gives the count, it is the footprint's own: exactly that many.
+    // More pads than that are another part's (an alternate footprint drawn beside it): dearer than one too few.
+    if (want && p.exactPins) score -= n > want ? 3 * (n - want) : 1.5 * (want - n);
+    else if (want) score -= 0.25 * Math.max(0, Math.abs(n - want) - 2);
     if (chip) score -= Math.max(0, n - 2);
     // Which side of pin 1 the centre lies, as this board's clear cases show.
     if (anchor && prior && chip && direction(anchor, c, p.rotation, prior.mirrored) === prior.dir) score += 0.8;
@@ -424,6 +432,35 @@ function widePair(p: SnapIn, pads: Index, taken: Set<CopperPad>): Candidate | nu
   if (alike[1] && far(alike[1]) < far(partner) * 2.2) return null;
   const axis = Math.atan2(partner.y - anchor.y, partner.x - anchor.x) - (p.rotation * Math.PI) / 180;
   return { c: { x: (anchor.x + partner.x) / 2, y: (anchor.y + partner.y) / 2 }, turn: Math.abs(Math.cos(axis)) >= 0.7 ? 0 : 90, matched: [anchor, partner], score: 0, anchor };
+}
+
+/**
+ * A through-hole part whose pin count the placement file gives, its point the middle of its pads (a relay, a disc
+ * capacitor, a part nobody sized): the pads that stand in pairs symmetric about the point, nearest pairs first, as many
+ * as it has pins — and, for an odd count, the pad under the point. Null unless exactly that many are found that way.
+ */
+function aboutPoint(p: SnapIn, pads: Index, taken: Set<CopperPad>): Candidate | null {
+  const n = p.body?.pins ?? 0;
+  if (!p.exactPins || !p.tht || n < 2 || n > 40) return null;
+  const around = pads
+    .near(p.x, p.y, 32)
+    .filter((q) => !taken.has(q))
+    .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+  const picked: CopperPad[] = [];
+  if (n % 2 === 1) {
+    const mid = padUnder(around, p.x, p.y);
+    if (!mid) return null;
+    picked.push(mid);
+  }
+  for (const q of around) {
+    if (picked.length >= n) break;
+    if (picked.includes(q)) continue;
+    const [mx, my] = [2 * p.x - q.x, 2 * p.y - q.y];
+    const tol = 0.1 + 0.2 * Math.min(q.w, q.h);
+    const m = around.find((r) => r !== q && !picked.includes(r) && Math.hypot(r.x - mx, r.y - my) <= tol && samePad(r, q));
+    if (m) picked.push(q, m);
+  }
+  return picked.length === n ? { c: bboxCentre(picked), turn: 0, matched: picked, score: 0, anchor: null } : null;
 }
 
 // ───────────────────────────── Reading the copper ─────────────────────────────
@@ -678,7 +715,8 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
   const keep = (p: SnapIn, how: Snapped["how"]): Snapped => ({ refDes: p.refDes, x: r3(p.x), y: r3(p.y), rotation: norm(p.rotation), how, moved: 0, turned: false, copper: null });
   const area = (p: SnapIn) => {
     const [a, b] = landOf(p.body);
-    return (p.dnp ? 1e6 : 0) + a * b;
+    // A one-pin part (a test point) only takes the pad it stands on: its turn does not matter.
+    return (p.dnp ? 2e6 : p.unlisted && (p.body?.pins ?? 2) > 1 ? 1e6 : 0) + a * b;
   };
   const order = shifted.map((p, i) => ({ p, i })).sort((a, b) => area(a.p) - area(b.p));
   const out: Snapped[] = new Array(shifted.length);
@@ -686,7 +724,13 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
     const own = sidePads(ix, p);
     const reach = Math.max(0.5, Math.hypot(...landOf(p.body)) / 2);
     if (!own.near(p.x, p.y, Math.max(1.5, reach + 0.6)).length) {
-      out[i] = keep(p, "off-copper");
+      const sym = aboutPoint(p, own, taken);
+      if (!sym) {
+        out[i] = keep(p, "off-copper");
+        continue;
+      }
+      for (const q of sym.matched) taken.add(q);
+      out[i] = { refDes: p.refDes, x: r3(sym.c.x), y: r3(sym.c.y), rotation: norm(p.rotation), how: "pads", moved: r3(Math.hypot(sym.c.x - p.x, sym.c.y - p.y)), turned: false, copper: readCopper(sym.matched, (p.rotation * Math.PI) / 180) };
       continue;
     }
     // A one-pin part (test point, battery contact, solder ring) is its pad: the one under the point or right by it.
@@ -702,7 +746,7 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
       out[i] = { refDes: p.refDes, x: r3(q.x), y: r3(q.y), rotation: norm(p.rotation), how: "pads", moved: r3(Math.hypot(q.x - p.x, q.y - p.y)), turned: false, copper: readCopper([q]) };
       continue;
     }
-    const fit = bestFit(p, own, prior[p.side], taken) ?? widePair(p, own, taken);
+    const fit = bestFit(p, own, prior[p.side], taken) ?? widePair(p, own, taken) ?? aboutPoint(p, own, taken);
     if (!fit) {
       out[i] = keep(p, "kept");
       continue;
@@ -721,4 +765,66 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
     };
   }
   return { registration, prior, parts: out };
+}
+
+/**
+ * A part the file gives the pin count of (a PADS or Allegro report's "Pins"), still on no land or on fewer pads than
+ * it has (a five-pin SIP on two of its pins, a DIP-4 opto on one row): the one land of exactly that many pads —
+ * drilled when the file says through-hole — that the file's point stands on or right by. The file says where and
+ * how many, the copper which pads. A land another part already stands on is not taken, and two lands that answer
+ * alike leave the part as it was: no guess.
+ */
+export function onLandOfItsPins(
+  parts: Snapped[],
+  placements: { refDes: string; x: number; y: number; cadX: number | null; cadY: number | null; side: string; pins: number | null; mount: string | null }[],
+  lands: Footprint[],
+  registration: { dx: number; dy: number },
+): Snapped[] {
+  // The same land from both groupings once.
+  const same = (f: Footprint, g: Footprint) => g.pads.length === f.pads.length && g.pads.every((q) => f.pads.some((r) => Math.abs(r.x - q.x) < 0.01 && Math.abs(r.y - q.y) < 0.01));
+  lands = lands.filter((f, i, all) => all.findIndex((g) => same(f, g)) === i);
+  const file = new Map(placements.map((p) => [p.refDes, p]));
+  const standing = parts.filter((s) => s.how === "pads").map((s) => ({ ...s, side: file.get(s.refDes)?.side === "BOTTOM" ? "BOTTOM" : "TOP", tht: file.get(s.refDes)?.mount === "THT" || !!s.copper?.tht }));
+  const inBox = (f: Footprint, x: number, y: number, pad = 0.2) => x >= f.box.x0 - pad && x <= f.box.x1 + pad && y >= f.box.y0 - pad && y <= f.box.y1 + pad;
+  return parts.map((s) => {
+    const p = file.get(s.refDes);
+    const n = p?.pins ?? 0;
+    if (!p || n < 2 || (s.how === "pads" && (s.copper?.pads ?? 0) >= n)) return s;
+    const [x, y] = [(p.cadX ?? p.x) + registration.dx, (p.cadY ?? p.y) + registration.dy];
+    const tht = p.mount === "THT" ? true : p.mount === "SMD" ? false : null;
+    const side = p.side === "BOTTOM" ? "BOTTOM" : "TOP";
+    const near = lands
+      .filter((f) => f.pads.length === n && (tht === null || f.tht === tht) && (f.tht || f.side === side))
+      // Not a land another part stands on: a part on the same side, or a through-hole part (its body is on top, its
+      // leads through the board). A chip on the far side under a DIP is no obstacle.
+      .filter((f) => !standing.some((o) => o.refDes !== s.refDes && (o.tht || o.side === side) && inBox(f, o.x, o.y)))
+      .map((f) => {
+        const d = Math.hypot(Math.max(f.box.x0 - x, 0, x - f.box.x1), Math.max(f.box.y0 - y, 0, y - f.box.y1));
+        return { f, d, reach: Math.max(3, 0.3 * Math.max(f.box.x1 - f.box.x0, f.box.y1 - f.box.y0)) };
+      })
+      .filter((c) => c.d <= c.reach)
+      .sort((a, b) => a.d - b.d);
+    const at = (c: { x: number; y: number }, copper: CopperRead) => ({ ...s, x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000, how: "pads" as const, moved: Math.round(Math.hypot(c.x - x, c.y - y) * 1000) / 1000, copper });
+    if (near.length && !(near[1] && near[1].d - near[0].d < 2)) return at(near[0].f, near[0].f.read);
+    if (near.length || tht !== true) return s;
+    // A single-row part with pins left out (a SIP DC/DC converter: two pins, a gap, three more) is read as two lands
+    // in one line. The land the point stands on, and the one land in line with it that brings the count to the file's.
+    const free = (f: Footprint) => f.tht && !standing.some((o) => o.refDes !== s.refDes && inBox(f, o.x, o.y));
+    const own = lands.filter((f) => free(f) && f.pads.length < n && inBox(f, x, y, 0.5));
+    for (const a of own) {
+      const inLine = (f: Footprint) => {
+        const all = [...a.pads, ...f.pads];
+        const flat = (k: "x" | "y") => Math.max(...all.map((q) => q[k])) - Math.min(...all.map((q) => q[k])) <= 0.4;
+        const gap = Math.hypot(Math.max(f.box.x0 - a.box.x1, a.box.x0 - f.box.x1, 0), Math.max(f.box.y0 - a.box.y1, a.box.y0 - f.box.y1, 0));
+        return (flat("x") || flat("y")) && gap <= 12;
+      };
+      const partners = lands.filter((f) => f !== a && free(f) && f.pads.length === n - a.pads.length && inLine(f) && !f.pads.some((q) => a.pads.some((r) => Math.hypot(r.x - q.x, r.y - q.y) < 0.01)));
+      if (partners.length !== 1) continue;
+      const pads = [...a.pads, ...partners[0].pads];
+      const box = { x: (Math.min(...pads.map((q) => q.x - q.w / 2)) + Math.max(...pads.map((q) => q.x + q.w / 2))) / 2, y: (Math.min(...pads.map((q) => q.y - q.h / 2)) + Math.max(...pads.map((q) => q.y + q.h / 2))) / 2 };
+      const along = Math.max(...pads.map((q) => q.x)) - Math.min(...pads.map((q) => q.x)) >= Math.max(...pads.map((q) => q.y)) - Math.min(...pads.map((q) => q.y));
+      return at(box, readCopper(pads, along ? 0 : Math.PI / 2) ?? a.read);
+    }
+    return s;
+  });
 }

@@ -132,7 +132,21 @@ export type MatchLineIn = {
  * of its own, and its copper is what the board says. fits: what that placing found when it laid the part the line
  * describes on the land — true it fits, false it cannot be that part, null the line said nothing to check it by.
  */
-export type MatchPlacementIn = { refDes: string; footprint: string | null; x: number; y: number; side: string; value?: string | null; copper?: string | null; onPads?: boolean; fits?: boolean | null; /** Marked on the board by hand (a power module, a screw): a person put it there, there is no land to compare. */ manual?: boolean };
+export type MatchPlacementIn = {
+  refDes: string;
+  footprint: string | null;
+  x: number;
+  y: number;
+  side: string;
+  value?: string | null;
+  copper?: string | null;
+  onPads?: boolean;
+  fits?: boolean | null;
+  /** Marked on the board by hand (a power module, a screw): a person put it there, there is no land to compare. */
+  manual?: boolean;
+  /** The placement file's own pin count for the part (PADS / Allegro "Pins"), when it gives one. */
+  pins?: number | null;
+};
 
 /**
  * One thing found about a designator. level "mismatch" is a stop (red); "check" is for a person to confirm (amber).
@@ -406,8 +420,26 @@ function padsAgree(l: MatchLineIn, copper: string | null | undefined): string | 
 /** The length of a chip size's body, mm: what a land read as that size is drawn for. */
 const CHIP_LAND: Record<string, number> = { "0201": 0.6, "0402": 1, "0603": 1.6, "0805": 2, "1206": 3.2, "1210": 3.2, "1812": 4.5, "2010": 5, "2512": 6.35 };
 
+/**
+ * The placement file's pin count against the part the line describes (Phase 78). The file's count is the footprint's
+ * own pads, so a line describing another count is a line that does not fit the board: a header of three ways on a
+ * four-hole land, or a description that slipped a row (an 8-pin chip's words on a 160-pin part). Only bodies whose
+ * pin count the part rules know for sure are compared, and an exposed pad or a power tab may add one.
+ */
+export function pinsCheck(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description">, pins: number | null | undefined): RefNote | null {
+  if (!pins || pins < 1) return null;
+  const body = bodyForLine({ mpn: l.rawMpn ?? l.mpn, description: l.description });
+  if (!body || !(body.pins >= 1) || body.kind === "generic" || body.kind === "module") return null;
+  // A strip sold long to be cut to the board ("1 X 40 BERG STICK") has as many posts as the board wants.
+  if (body.shape === "header" && body.pins >= 20 && pins < body.pins) return null;
+  const extra = body.kind === "leadless" || body.shape === "dpak" || body.shape === "sot223" || body.kind === "quad" ? 1 : 0;
+  if (pins >= body.pins && pins <= body.pins + extra) return null;
+  const said = `${body.pins}-pin`;
+  return { on: "package", level: "mismatch", text: `the placement file gives ${pins} pins; the line describes a ${said} part`, detail: `placement file ${pins} pins · BoM ${said}` };
+}
+
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
-export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
+export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
   // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
   if (p.manual) return { status: "match", why: "marked on the board by hand", notes: [], valueCompared: false, values: null };
   // A part placed from the silkscreen and the pads has no CAD footprint name to compare: its pads speak for the
@@ -434,6 +466,8 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   if (v.note) notes.push(v.note);
   const k = kindCheck(ref, p.footprint);
   if (k) notes.push(k);
+  const pc = pinsCheck(l, p.pins);
+  if (pc) notes.push(pc);
   notes.sort(byWeight);
   const status = notes.some((n) => n.level === "mismatch") ? "mismatch" : notes.length ? "check" : "match";
   return { status, why: notes.length ? notes.map((n) => n.text).join(" · ") : c.why, notes, valueCompared: v.compared, values: v.pair };

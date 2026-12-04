@@ -40,7 +40,8 @@ export type ScrubbedLine = {
 
 const EMPTY_MPN = /^(n\/?a|none|tbd|tba|-+|\?+|x+|0|null|generic|any)$/i;
 const DNP_VALUE = /^(dnp|dnf|dni|nf|nc|no|n|false|0|not fitted|not placed|do not (place|populate|fit|install)|no ?pop|no ?stuff)$/i;
-const DNP_TEXT = /\b(DNP|DNF|DNI|NOT ?FITTED|NO ?POP(ULATE)?|DO NOT (PLACE|POPULATE|FIT))\b/i;
+// "NOT INSTALLED COMPONENTS", "OPEN JUMPER": nothing is fitted at those designators.
+const DNP_TEXT = /\b(DNP|DNF|DNI|NOT ?FITTED|NOT ?INSTALLED|NOT ?MOUNTED|NOT ?LOADED|NOT ?POPULATED|UNPOPULATED|NO ?POP(ULATE)?|DO NOT (PLACE|POPULATE|FIT|INSTALL|MOUNT|LOAD)|OPEN JUMPERS?)\b/i;
 
 export function cleanMpn(raw: string | null | undefined): string | null {
   if (!raw) return null;

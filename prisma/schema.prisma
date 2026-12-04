@@ -992,6 +992,10 @@ model Placement {
   padCount    Int?
   padLength   Float?
   padWidth    Float?
+  /// What the placement file says of the part when it names no footprint (Phase 78): its pin count and whether it is
+  /// surface-mount or through-hole ("SMD" | "THT") — PADS and Allegro reports give both.
+  pins        Int?
+  mount       String?
 
   @@unique([revisionId, refDes])
   @@index([bomLineId])

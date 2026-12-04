@@ -106,6 +106,25 @@ what is systematically wrong. Fix the kind, never the board:
 
 A board is done when this list is empty or every line left is one of the last two rows.
 
+### A placement file that gives each part's pin count (Phase 78)
+
+PADS and Allegro reports ("RefDes, Pins, Layer, Orient., X, Y, SMD", in mils, no footprint column) say how many pads
+each part has and whether it is through-hole. `src/lib/board/centroid.ts` reads both (`pins`, `mount`; Placement
+columns of the same names) and the aligner (`src/server/placement-align.ts`, `ALIGNER` 6) uses them:
+
+| The part | What puts it right | Where |
+| --- | --- | --- |
+| On fewer pads than it has (a DIP-4 on one row, a 4-pin header on 2) | the file's count is the footprint's: a fit is scored on exactly that many pads, extra ones dearer than missing | `placement-snap.ts` `bestFit` (`exactPins`) |
+| Off copper, its point the middle of its pads (a disc, a relay with pins 50 mm apart) | the pads that stand in pairs symmetric about the point, as many as it has pins | `aboutPoint` |
+| Still on no land | the one land of exactly its pin count its point stands on or right by; a land another part on the same side (or a through-hole part) stands on is not taken | `onLandOfItsPins` |
+| A SIP with pins left out (2, a gap, 3) | two drilled lands in one line whose pads add up to its count | the same |
+| A footprint in the file and not in the BoM (an alternate drawn over a fitted part) | snapped after the BoM's own parts, so it cannot take their pads | `snapPlacements` order (`unlisted`) |
+
+The footprint check compares the file's pin count with the part the line describes (`footprint-match.ts`
+`pinsCheck`): a three-way header on a four-hole land, and a whole block of slipped descriptions (an 8-pin chip's words
+on a 160-pin part), come out as mismatches with no help. A strip sold long ("1 X 40 BERG STICK") is cut to its land
+(`headerOnCopper`) and never flagged.
+
 ## 4. Know every part by what it is
 
 A line the app cannot picture ("no body") is placed by its letters alone and comes out "check by eye: the pads
@@ -138,7 +157,19 @@ recogniser with its source and a test — never a figure that is not in the data
 | Wire-to-board header | JST VH 3.96 mm, XH 2.5 mm, Molex KK; "2 Positions Header 0.156\" (3.96mm)" | `kk-header`, pins and pitch from the line |
 | Molex Milli-Grid | 55959-, 87831-, 87832-, 87833-xx… (circuits = first two digits) | `box-header`, two rows at 2.00 mm |
 | Diode package with a space | "SOD -123", "SOD 323" | read as SOD-123 / SOD-323 |
-| Power transistor | its own number: IRFR… DPAK, IRFS… and …S D2PAK, STD / STB / STP, MJD / MJB, NTD / NTB, FQD / FQB, SUD / SUM, AOD / AOB | the package the number names, whatever the package column says |
+| Power transistor | its own number: IRFR… DPAK, IRFS… and …S D2PAK, STD / STB / STP, MJD / MJB, NTD / NTB, FQD / FQB, SUD / SUM, AOD / AOB, IXYS IX_H TO-247 / IX_P TO-220 / IX_A TO-263 | the package the number names, whatever the package column says |
+| Package words typed apart | "SOT 23", "TO 92", "DO 41", "SC 70", and "S014" with a zero for the O | `bodies.ts` `packageSpelling` joins only the registered numbers ("5 TO 12V" stays) |
+| A pin count beside a package word | "SOP14", "8-SOIC", "18-Pin PDIP", "SOIC 16 PIN", "160 PIN … LQFP" | `pinsBeside`: joined first; a number a space away only when nothing joined says it — never "00" of "74 HC 00", "232" of "MAX 232", "150 mil", or the end of a part number |
+| A chip size after a word and a dot | "ML CAP.0805" | `CHIP_SIZE` (a dot after a letter is no decimal point) |
+| Small diodes by their number | BAS32L, BAS85, LL4148, BZV55 MiniMELF; RGL1x, GL41 MELF; BAV99, BAT54, BZX84 SOT-23 (a W after the number is SOT-323 / SOD-123); S1x, SS12–16 SMA; SM6T SMB, SM15T SMC; "LLDS", "SMCJ" as words | `DIODE_BY_NUMBER`, `DIODE_PACKAGES` |
+| Walsin chips | 0805B104K500CT (MLCC), WR08X1002FTL (WR04 / 06 / 08 / 12 / 25) | `walsin-chip` |
+| PLCC | "PLCC68", "68 PIN PLCC" (JEDEC MO-047); a PLCC socket 30.8 square, 8.28 tall | `plcc`, `plcc-socket` |
+| Not a part | TEST POINT(S), SOLDERING PAD, SMD SHORT JUMPER(S) with no part number: tin on the pad; CUT LEAD JUMPER: a 0.6 mm wire across its holes; NOT INSTALLED / OPEN JUMPER: not fitted (`scrub.ts` `DNP_TEXT`) | `part-bodies-through-hole.ts` `bare-pad`, `wire-link` |
+| Sizes the line writes | "14.7MM X 4.3MM (L X D)", "(OD)7 x (H)10mm … Pitch: 3mm" (standing), "(OD)4 x (L)6" (lying), "FERRITE BEAD 6 X 4mm" | `written-length-by-diameter`, `written-outer-diameter`, `written-bead` |
+| Through-hole parts of an older industrial board | DIP opto-couplers (K1010, SFH618, PC817), "Relimate" / RMC headers (Protectron P9052 = JST XH type, P9044 = JST VH type — not Molex KK), Bourns / Vishay trimmers by series and style, Bourns 4600 SIP networks, Ohmite Slim-Mox, leaded resistors by series (MCMF, ROX, CW, LOB, FW: the part number's size, not the description's watts), HV discs (Vishay 564R / S series, TDK CK45), Panasonic JW and HV reed relays (Meder HM, Cynergy3 DBT), TDK EC90X gas tube, Keystone quick-fit tabs, SIP DC/DC (Mornsun K78, Recom R-78, Minmax MAU), 2CL HV diodes, Andhra crystal holder codes (49S2 HC-49/S, 49U2, 3X82) | `src/knowledge/part-bodies-through-hole.ts`, each with its datasheet URL |
+
+A custom part (a transformer, an inductor "custom made") has no datasheet: its body stays the family's usual one. The
+silkscreen outline round it is not its size — on the board this was tried on it framed two parts, or only the base.
 
 Lead-formed parts (axial resistors, diodes, inductors) have **no pitch of their own**: never rank or seat them by
 the family's usual spacing. The board's holes say it (`leadsOnCopper`), and a body that cannot lie between two holes
@@ -227,6 +258,14 @@ When the reader got better, raise `SILK_READER` in `src/server/placement-silk.ts
 are then read once more the next time they are opened, so a saved BoM is corrected without being uploaded again.
 
 ## 8. In the app
+
+The upload form takes the BoM's name and revision from its title block (`src/lib/bom/details.ts`): a labelled
+"Board name:" is the BoM's name and a bare heading every BoM of the product carries ("PRODUCT -BILL OF MATERIAL") the
+project, so two boards of one product are two BoMs; "Rev. No:13 Date: 17.07.2025" in one cell is two details
+(`pairsInCell`). A BoM uploaded again under the same name and revision keeps its revision; Gerbers sent with it
+replace the board on file when they are another board (another size), with the positions read for it
+(`sameBoardSize`). An XY workbook in a Gerber quick look is read with the app's own placement reader
+(`placementText`), never decoded as text.
 
 Upload the BoM with its Gerbers (/boms/new): it goes straight to the footprint match, and its Validation page
 (/boms/<id>/validation) shows the same findings as flags a reviewer accepts (false call, with a reason) or prohibits.

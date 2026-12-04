@@ -51,6 +51,11 @@ import type { PanelFacts } from "./panel";
 
 /** Uploads are capped before and after unzipping (a small zip can expand enormously). */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+/** Two readings of one board come out the same size; another board's Gerbers do not (a tenth of a millimetre apart at most). */
+export function sameBoardSize(a: { widthMm: number; heightMm: number }, b: { width: number; height: number }): boolean {
+  return Math.abs(a.widthMm - b.width) <= 0.1 && Math.abs(a.heightMm - b.height) <= 0.1;
+}
 const MAX_EXPANDED_BYTES = 80 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 25 * 1024 * 1024;
 

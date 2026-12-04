@@ -13,6 +13,7 @@
  * that says "typical" or "estimate" is a family value, not one maker's drawing.
  */
 import { ELECTROMECH_BODIES } from "./part-bodies-electromech";
+import { THROUGH_HOLE_BODIES } from "./part-bodies-through-hole";
 import { PASSIVE_BODIES } from "./part-bodies-passive";
 import { PROTECTION_BODIES } from "./part-bodies-protection";
 import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
@@ -22,7 +23,7 @@ import { RESISTOR_BODY } from "./resistor-colours";
 import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 8;
+export const PART_BODIES_VERSION = 9;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -117,12 +118,22 @@ function headerGrid(l: BodyLine): { rows: number; cols: number } | null {
   return dual && n % 2 === 0 ? { rows: 2, cols: n / 2 } : { rows: 1, cols: n };
 }
 
-/** Pin count written beside a package word: "144LQFP", "LQFP-144", "8-SOIC", "SO8", "SO-N8". */
+/**
+ * Pin count written beside a package word: "144LQFP", "LQFP-144", "8-SOIC", "SO8", "SO-N8", "SOIC 16 PIN". A number
+ * joined to the word says it surest ("SOP14", "8-SOIC"); one a space away only when nothing joined says otherwise —
+ * after the word only when it ends there or "PIN" follows ("SOIC 16 PIN", not "SOIC 150 MIL", not "SOIC 2 CHANNEL"),
+ * before it only as the last resort ("IC 74 HC 00 SOP14" is a 14-pin part, not a 0-pin one).
+ */
 function pinsBeside(t: string, word: string): number | null {
-  const before = t.match(new RegExp(`(?:^|[^0-9.])(\\d{1,3})[-\\s]?(?:PINS?[-\\s]?|LD[-\\s]?|L[-\\s]?)?(?:${word})(?![A-Z])`));
-  if (before) return Number(before[1]);
-  const after = t.match(new RegExp(`(?:^|[^A-Z])(?:${word})[-_\\s]?[GNW]?[-_\\s]?(\\d{1,3})(?![0-9.]|X)`));
-  return after ? Number(after[1]) : null;
+  const joinedAfter = t.match(new RegExp(`(?:^|[^A-Z])(?:${word})[-_]?[GNW]?[-_]?(\\d{1,3})(?![0-9.]|X|\\s?MIL)`));
+  if (joinedAfter) return Number(joinedAfter[1]);
+  // A number that is a word of its own: "123" at the end of a part number is no pin count.
+  const joinedBefore = t.match(new RegExp(`(?:^|[^0-9A-Z.])(\\d{1,3})(?:[-\\s]?PINS?[-\\s]?|-|\\s?LD[-\\s]?|L[-\\s]?)?(?:${word})(?![A-Z])`));
+  if (joinedBefore && Number(joinedBefore[1]) > 0) return Number(joinedBefore[1]);
+  const spacedAfter = t.match(new RegExp(`(?:^|[^A-Z])(?:${word})\\s[GNW]?\\s?(\\d{1,3})(?=\\s?(?:PINS?|LEADS?|LD|L)\\b|\\s?[,;)]|\\s*$)`));
+  if (spacedAfter) return Number(spacedAfter[1]);
+  const spacedBefore = t.match(new RegExp(`(?:^|[^0-9A-Z.])(\\d{1,3})\\s(?:${word})(?![A-Z])`));
+  return spacedBefore && Number(spacedBefore[1]) > 0 ? Number(spacedBefore[1]) : null;
 }
 
 /** A body outline written in the line: "(5X5)", "7 X 7 MM". */
@@ -228,7 +239,8 @@ const eia = (code: string): string | null => (CHIP[code] ? code : (METRIC_CHIP[c
  * with a unit after them are a value ("2220PF", "1206 OHM"), and of several sizes the last is the case — the value
  * comes first in a description.
  */
-const CHIP_SIZE = new RegExp(`(?:^|[^0-9.])(${CHIP_CODES})(?![0-9]|(?:[PNUM\u00B5][FH]|[KM]?HZ|MM|PPM)\\b|\\s?[KMR]?\\s?OHMS?\\b)`, "g");
+// A dot after a word is no decimal point: "ML CAP.0805" is an 0805, "1.0805" is not.
+const CHIP_SIZE = new RegExp(`(?:^|[^0-9.]|(?<=[A-Z]\\.))(${CHIP_CODES})(?![0-9]|(?:[PNUM\u00B5][FH]|[KM]?HZ|MM|PPM)\\b|\\s?[KMR]?\\s?OHMS?\\b)`, "g");
 const chipCode = (t: string): string | null => [...t.matchAll(CHIP_SIZE)].pop()?.[1] ?? null;
 
 type ChipClass = "capacitor" | "resistor" | "inductor" | "led" | "other";
@@ -259,6 +271,7 @@ const MURATA_SIZE: Record<string, string> = { "03": "0201", "15": "0402", "18": 
 const SAMSUNG_SIZE: Record<string, string> = { "03": "0201", "05": "0402", "10": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220" };
 const TAIYO_SIZE: Record<string, string> = { "063": "0201", "105": "0402", "107": "0603", "212": "0805", "316": "1206", "325": "1210", "432": "1812" };
 const PANASONIC_RES: Record<string, string> = { "1G": "0201", "2R": "0402", "2G": "0402", "3G": "0603", "3E": "0603", "6G": "0805", "6E": "0805", "8G": "1206", "8E": "1206", "14": "1210", "12": "2010", "1T": "2512" };
+const WALSIN_RES: Record<string, string> = { "02": "0201", "04": "0402", "06": "0603", "08": "0805", "10": "1210", "12": "1206", "20": "2010", "25": "2512" };
 const ROHM_RES: Record<string, string> = { "006": "0201", "01": "0402", "03": "0603", "10": "0805", "18": "1206", "25": "1210", "50": "2010", "100": "2512" };
 
 // --- Tantalum ---------------------------------------------------------------------------------------------------
@@ -319,6 +332,7 @@ const QFP_BODY: Record<number, [number, number, number]> = {
   120: [16, 16, 0.5],
   128: [14, 14, 0.4],
   144: [20, 20, 0.5],
+  160: [24, 24, 0.5],
   176: [24, 24, 0.5],
   208: [28, 28, 0.5],
   216: [24, 24, 0.4],
@@ -361,6 +375,9 @@ function soic(pins: number, l: BodyLine): BodySpec {
   const length = (wide ? SOIC_WIDE[pins] : SOIC_NARROW[pins]) ?? round((pins / 2) * 1.27 + 0.2);
   return spec("gullwing", null, length, wide ? 7.5 : 3.9, wide ? 2.35 : 1.5, BLACK, pins, 1.27);
 }
+
+/** PLCC bodies by pin count (JEDEC MO-047): length, width. */
+const PLCC_BODY: Record<number, [number, number]> = { 20: [8.97, 8.97], 28: [11.51, 11.51], 32: [13.97, 11.43], 44: [16.59, 16.59], 52: [19.13, 19.13], 68: [24.21, 24.21], 84: [29.29, 29.29] };
 
 /** STM32 part numbers name their own package: the pin-count letter, then the package letter. */
 const STM32_PINS: Record<string, number> = { F: 20, G: 28, K: 32, T: 36, S: 44, C: 48, R: 64, M: 80, V: 100, Q: 132, Z: 144, I: 176, B: 208 };
@@ -460,16 +477,17 @@ const gullDip = (pins: number, color = BLACK) => spec("gullwing", null, (pins / 
  * Axial resistors by their rating: body length, diameter and the usual lead spacing, mm. The spacing is only the
  * usual one — the leads are bent to the board's holes, and the land's own spacing replaces it (`leadsOnCopper`).
  */
+// Yageo MFR / RSF (https://www.pdp8online.com/mfm/board/datasheets/Yageo_MFR.pdf): 1/4 W 6.3 × 2.4, 1/2 W 9.0 × 3.3,
+// 1 W 11.5 × 4.5, 2 W 15.5 × 5.0, 3 W 17.5 × 6.5, 5 W 24.5 × 8.5; 10 W Vishay CW010 45.24 × 9.52.
 const AXIAL_POWER: [number, [number, number, number]][] = [
   [0.125, [3.2, 1.8, 7.62]],
   [0.25, [6.3, 2.4, 10.16]],
-  [0.5, [9, 3.2, 12.7]],
-  [1, [11, 4.5, 15.2]],
-  [2, [15, 5, 20.3]],
-  [3, [14.5, 5.8, 22.9]],
-  [5, [16.5, 7, 25.4]],
-  [7, [24, 8.5, 33]],
-  [10, [44.5, 9.5, 53.3]],
+  [0.5, [9, 3.3, 12.7]],
+  [1, [11.5, 4.5, 15.2]],
+  [2, [15.5, 5, 20.3]],
+  [3, [17.5, 6.5, 22.9]],
+  [5, [24.5, 8.5, 25.4]],
+  [10, [45.24, 9.52, 53.3]],
 ];
 
 /** The rating a line states, W: "1/4W", "0.25W", "0.6 W", "2W", "5 WATT". Null when it states none. */
@@ -587,6 +605,10 @@ const POWER_BY_NUMBER: [RegExp, "D2PAK" | "DPAK" | "TO-220" | "TO-247" | "SOT-22
   [/^(?:SUD|AOD)\d/, "DPAK"],
   [/^(?:SUM|SUB|AOB)\d/, "D2PAK"],
   [/^(?:SUP|AOT)\d/, "TO-220"],
+  // IXYS: the fourth letter is the case — H TO-247, P TO-220, A TO-263 (IXGH25N250, IXFP…, IXTA…).
+  [/^IX[A-Z][A-Z]?H\d/, "TO-247"],
+  [/^IX[A-Z][A-Z]?P\d/, "TO-220"],
+  [/^IX[A-Z][A-Z]?A\d/, "D2PAK"],
 ];
 
 const POWER_BODY: Record<(typeof POWER_BY_NUMBER)[number][1], () => BodySpec> = {
@@ -606,17 +628,47 @@ export function powerPackageOf(mpn: string | null | undefined): (typeof POWER_BY
 // --- The list ---------------------------------------------------------------------------------------------------
 
 const DIODE_PACKAGES: [RegExp, [number, number, number]][] = [
-  [/\bSMA\b|DO-?214-?AC/, [4.3, 2.6, 2.2]],
-  [/\bSMB\b|DO-?214-?AA/, [4.3, 3.6, 2.3]],
-  [/\bSMC\b|DO-?214-?AB/, [6.9, 5.9, 2.3]],
+  // "Package: SMCJ": a TVS series named for its case.
+  [/\bSMAJ?\b|DO-?214-?AC/, [4.3, 2.6, 2.2]],
+  [/\bSMBJ?\b|DO-?214-?AA/, [4.3, 3.6, 2.3]],
+  [/\bSMCJ?\b|DO-?214-?AB/, [6.9, 5.9, 2.3]],
   [/SOD\s?-?\s?123(?:F|FL|W)?/, [2.7, 1.6, 1.1]],
   [/SOD\s?-?\s?323|SC-?76/, [1.7, 1.3, 0.95]],
   [/SOD\s?-?\s?523|SC-?79/, [1.2, 0.8, 0.6]],
   [/SOD\s?-?\s?128/, [3.8, 2.5, 1.0]],
-  [/SOD\s?-?\s?80|MINI-?MELF/, [3.5, 1.5, 1.5]],
+  // MiniMELF is NXP's SOD80C, sold as "LLDS" (leadless diode, surface) and LL-34; MELF is DO-213AB / LL-41.
+  [/SOD\s?-?\s?80|MINI-?MELF|\bLLDS\b|\bLL-?34\b|DO-?213-?AA/, [3.5, 1.5, 1.5]],
+  [/MICRO-?MELF/, [2.0, 1.25, 1.25]],
+  [/(?<![A-Z-])MELF\b|DO-?213-?AB|\bLL-?41\b/, [5.0, 2.5, 2.5]],
 ];
 // The hyphen is often typed as a space ("SOD -123").
-const DIODE_WORDS = /\bSM[ABC]\b|DO-?214-?A[ABC]|SOD\s?-?\s?(?:123|323|523|128|80)|SC-?7[69]|MINI-?MELF/;
+const DIODE_WORDS = /\bSM[ABC]J?\b|DO-?214-?A[ABC]|SOD\s?-?\s?(?:123|323|523|128|80)|SC-?7[69]|(?:MINI-?|MICRO-?|(?<![A-Z-]))MELF\b|\bLLDS\b|\bLL-?(?:34|41)\b|DO-?213-?A[AB]/;
+
+/**
+ * Small-signal and rectifier diodes whose part number fixes the case, sold under the same number by several makers:
+ * Philips/NXP and Vishay data sheets. A line's own package words win; these are read only when it says none.
+ */
+const DIODE_BY_NUMBER: [RegExp, string][] = [
+  // MiniMELF (SOD-80): BAS32L, BAS85, LL4148, LL103, BZV55, ZMM, TZM, BAV100–103.
+  [/^(?:BAS32L|BAS8[1-6]|LL4148|LL4448|LL10[1-3]|BZV55|ZMM\d|TZM[BC]?\d|BAV10[0-3])/, "SOD-80"],
+  // MELF (DO-213AB): RGL1x, GL41, SM4001 … SM4007, BYM10, DL4001.
+  [/^(?:RGL[1-4]|E?GL41|SM400[1-7]|BYM1[0-3]|DL400[1-7])/, "MELF"],
+  // SOT-23: BAV99, BAV70, BAT54 (A / C / S), BAS16 / 21 / 40 / 70, BZX84, MMBD, MMBZ, BAW56. A "W" after the number is
+  // the smaller SOT-323 or SOD-123 version.
+  [/^(?:BAV(?:99|70|74)|BAT54(?:[ACS](?!W)|(?![ACSW0-9]))|BAS(?:16|21|40|70|116)|BZX84|MMBD\d+|MMBZ\d+|BAW56)(?![0-9W])/, "SOT-23"],
+  // SOD-123: 1N4148W (1N4148WS is SOD-323), MBR0520, B0530W.
+  [/^(?:1N4148W(?!S)|MBR05[2-4]0|B05[2-4]0W)/, "SOD-123"],
+  // SMA (DO-214AC): S1A–S1M, ES1, US1, RS1, SS12–SS16.
+  [/^(?:SS1[2-6]|ES1[A-J]|US1[A-M]|RS1[A-M]|S1[A-M])(?![0-9])/, "SMA"],
+  // ST's Transil families by case: SM6T DO-214AA, SM15T DO-214AB.
+  [/^SM6T\d/, "SMB"],
+  [/^SM15T\d/, "SMC"],
+];
+/** The case a diode's own part number fixes, or null. */
+export function diodeCaseOf(mpn: string | null | undefined): string | null {
+  const n = (mpn ?? "").toUpperCase().replace(/\s+/g, "");
+  return n ? (DIODE_BY_NUMBER.find(([re]) => re.test(n))?.[1] ?? null) : null;
+}
 
 const SMALL_OUTLINE: [RegExp, [number, number, number, number, number]][] = [
   // [pattern, [length, width, height, pins, pitch]]
@@ -727,6 +779,7 @@ export const PART_BODIES: BodyRecogniser[] = [
 
   // ---- Aluminium and tantalum capacitors ----
   // ---- Phase 74: protection, passive and electromechanical parts by part number, from the makers' datasheets ----
+  ...THROUGH_HOLE_BODIES,
   ...PROTECTION_BODIES,
   ...PASSIVE_BODIES,
   ...ELECTROMECH_BODIES,
@@ -896,8 +949,8 @@ export const PART_BODIES: BodyRecogniser[] = [
   {
     id: "molex-kk-396",
     mpn: /^(?:00)?26-?(?:60|48|61|04|03)-?\d(\d\d)\d$/,
-    body: (_l, m) => lockHeader(Number(m[1]), 3.96, Number(m[1]) * 3.96, 8.0, 13.5, NYLON),
-    source: "Molex KK 396 (26-60-40xx) header: 3.96 mm × circuits long; depth and height approximate",
+    body: (_l, m) => lockHeader(Number(m[1]), 3.96, Number(m[1]) * 3.96 - 0.15, 10.01, 14.73, NYLON),
+    source: "Molex KK 396 (26-60-40xx) header (https://web.archive.org/web/2020id_/https://www.molex.com/pdm_docs/sd/026604020_sd.pdf): circuits × 3.96 − 0.15 long, 10.01 deep, pin tips 14.73 above the board",
   },
   {
     id: "molex-sl",
@@ -1041,12 +1094,17 @@ export const PART_BODIES: BodyRecogniser[] = [
   // ---- Chip capacitors and resistors by part number ----
   {
     id: "axial-power-resistor",
-    description: /WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE|\bAXIAL\b/,
+    // Film resistors are named by their film ("MFR" metal film, "CFR" carbon film, "MOR" metal oxide) or by their leads
+    // ("TH", "THROUGH HOLE"); a rating of a watt or more on a line with no chip size is a leaded part too.
+    mpn: /^(?:MCMF0?\d?W|ROX\d|CW0\d\d|LOB-?\d|FW\d\d[A-Z]|MFR-?\d|CFR-?\d|MOR-?\d)/,
+    description: /WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE|\bAXIAL\b|\b(?:MFR|CFR|MOR|MOF)\b|(?:METAL|CARBON)\s?FILM|\bTH\b|THROUGH\s?HOLE|(?:^|[^0-9.\/])(?:[1-9]\d?(?:\.\d+)?)\s?W(?:ATTS?)?\b.*\bRES(?:ISTORS?)?\b|\bRES(?:ISTORS?)?\b.*(?:^|[^0-9.\/])[1-9]\d?(?:\.\d+)?\s?W(?:ATTS?)?\b/,
     pkg: /^AXIAL\b/,
     body: (l) => {
       // Only resistors: an axial diode or inductor has its own look.
       if (!/\bRES(?:ISTORS?)?\b|WIRE\s?-?WOUND|OHM/.test(l.text) && !/^R\d/.test(l.refDes)) return null;
       if (/\bSMD\b|\bSMT\b|SURFACE\s+MOUNT|\bCHIP\b/.test(l.text) && !/THROUGH\s+HOLE/.test(l.text)) return null;
+      // A chip size in the words is a chip resistor's ("1/4W 1206"), a network or a radial (standing) resistor is not axial.
+      if (chipCode(l.description + " " + l.pkg) || /NETWORK|\bARRAY\b|\bSIP\b|\bRES\s?PACK|RADIAL|TRIM|\bPOT\b|POTENTIOMETER/.test(l.text)) return null;
       // No rating said: the common quarter-watt part unless the words name a power resistor.
       const w = wattsOf(l.text) ?? (/WIRE\s?-?WOUND|\bCEMENT\b|METAL\s+OXIDE/.test(l.text) ? 1 : 0.25);
       const [len, dia, pitch] = ([...AXIAL_POWER].reverse().find(([rating]) => w >= rating - 1e-9) ?? AXIAL_POWER[0])[1];
@@ -1058,7 +1116,7 @@ export const PART_BODIES: BodyRecogniser[] = [
       const bands = coated ? null : resistorBands(said.resistance, said.tolerance);
       return { ...spec("can", "axial", len, dia, dia, coated ? RESISTOR_BODY.power : RESISTOR_BODY.film, 2, pitch), ...(bands ? { bands: bandHexes(bands) } : {}) };
     },
-    source: "typical axial resistors by rating: 1/4 W 6.3 × 2.4 mm, 1/2 W 9 × 3.2, 2 W 15 × 5, 5 W ≈ 16.5 × 7 mm (family values); the lead spacing is the land's",
+    source: "axial resistors by rating (Yageo MFR / RSF): 1/4 W 6.3 × 2.4 mm, 1/2 W 9.0 × 3.3, 1 W 11.5 × 4.5, 2 W 15.5 × 5.0, 3 W 17.5 × 6.5, 5 W 24.5 × 8.5; the lead spacing is the land's",
   },
   {
     id: "axial-diode-by-part-number",
@@ -1098,6 +1156,12 @@ export const PART_BODIES: BodyRecogniser[] = [
     source: "MLCC part numbers carry the case: TDK C2012 (metric, thickness code 085 = 0.85 mm), Murata GRM21B (0805, 1.25 mm), Kemet C0805C, Samsung CL21, Yageo CC0805, AVX 0805, Taiyo Yuden 212",
   },
   {
+    id: "walsin-chip",
+    mpn: /^(0201|0402|0603|0805|1206|1210|1812|2220)[BNXFYS]\d{3}[A-Z]\d{3}[A-Z]{1,2}$|^WR(02|04|06|08|10|12|20|25)[A-Z]/,
+    body: (_l, m) => (m[1] ? chip(m[1], "capacitor") : WALSIN_RES[m[2]] ? chip(WALSIN_RES[m[2]], "resistor") : null),
+    source: "Walsin part numbers carry the case: MLCC 0805B104K500CT (size, dielectric, value, tolerance, voltage), WR chip resistors WR04 / WR06 / WR08 / WR12 / WR25 = 0402 / 0603 / 0805 / 1206 / 2512",
+  },
+  {
     id: "chip-resistor-by-part-number",
     mpn: /^(?:CRCW|RMCF|RNCP|CRG|CRGCQ|CRM|CRL|ERA|RCS|RCA|WSL|LVK|CSR|RL|TNPW|RT|AC|RC|CR[A-Z]?)-?(0201|0402|0603|0805|1206|1210|1812|2010|2512|1005|1608|2012|3216|3225|5025|6332)|^ERJ-?[A-Z]?(1G|2R|2G|3G|3E|6G|6E|8G|8E|14|12|1T)|^MCR(006|01|03|10|18|25|50|100)[A-Z]/,
     body: (_l, m) => {
@@ -1110,12 +1174,12 @@ export const PART_BODIES: BodyRecogniser[] = [
   // ---- Power and small-signal semiconductor packages ----
   {
     id: "power-transistor-by-part-number",
-    mpn: /^(?:IR[FL]|ST[DBPWN]\d|MJ[DB]\d|N[TV][DBP]\d|F[QD][DBP]\d|SU[DMBP]\d|AO[DBT]\d)/,
+    mpn: /^(?:IR[FL]|ST[DBPWN]\d|MJ[DB]\d|N[TV][DBP]\d|F[QD][DBP]\d|SU[DMBP]\d|AO[DBT]\d|IX[A-Z][A-Z]?[HPA]\d)/,
     body: (l) => {
       const pkg = powerPackageOf(l.mpn);
       return pkg ? POWER_BODY[pkg]() : null;
     },
-    source: "makers' part-number schemes: Infineon / IR (IRFR DPAK, IRFS and …S D2PAK, IRFB TO-220, IRFP TO-247), ST (STD / STB / STP / STW / STN), onsemi (MJD / MJB, NTD / NTB, FQD / FQB), Vishay (SUD / SUM), AOS (AOD / AOB)",
+    source: "makers' part-number schemes: IXYS (IXGH / IXFH TO-247, …P TO-220, …A TO-263), Infineon / IR (IRFR DPAK, IRFS and …S D2PAK, IRFB TO-220, IRFP TO-247), ST (STD / STB / STP / STW / STN), onsemi (MJD / MJB, NTD / NTB, FQD / FQB), Vishay (SUD / SUM), AOS (AOD / AOB)",
   },
   {
     id: "sot-223",
@@ -1166,6 +1230,19 @@ export const PART_BODIES: BodyRecogniser[] = [
     source: "JEDEC TO-92: 4.6 × 3.6 mm, 4.6 mm body standing on 2 mm of lead",
   },
   {
+    id: "diode-by-part-number",
+    mpn: new RegExp(DIODE_BY_NUMBER.map(([re]) => re.source).join("|")),
+    body: (l) => {
+      const c = diodeCaseOf(l.mpn);
+      // The line's own package words win: they are read by the rules after this one.
+      if (!c || DIODE_WORDS.test(l.description + " " + l.pkg) || SMALL_OUTLINE_WORDS.test(l.description + " " + l.pkg) || AXIAL_DIODE_WORDS.test(l.description + " " + l.pkg)) return null;
+      if (c === "SOT-23") return spec("gullwing", null, 2.9, 1.3, 1.0, BLACK, 3, 0.95);
+      const size = DIODE_PACKAGES.find(([re]) => re.test(c))?.[1];
+      return size ? spec("molded", null, size[0], size[1], size[2], BLACK, 2, round(size[0] * 0.85)) : null;
+    },
+    source: "Part numbers that fix the case across makers (NXP / Vishay / onsemi data sheets): BAS32L, BAS85, LL4148, BZV55 MiniMELF SOD-80; RGL1, GL41, SM4007 MELF DO-213AB; BAV99, BAT54, BZX84 SOT-23; S1x, ES1x, SS12–16 SMA; ST SM6T SMB, SM15T SMC",
+  },
+  {
     id: "diode-smd",
     description: DIODE_WORDS,
     pkg: DIODE_WORDS,
@@ -1205,7 +1282,8 @@ export const PART_BODIES: BodyRecogniser[] = [
     pkg: /[ELTHVPM]*QFP/,
     body: (l, m) => {
       const t = l.description.includes(m[0]) ? l.description : l.pkg;
-      const pins = pinsBeside(t, "[ELTHVPM]*QFP") ?? pinsBeside(l.text, "[ELTHVPM]*QFP");
+      // "IC 160 PIN … LQFP": the count stands apart from the package word.
+      const pins = pinsBeside(t, "[ELTHVPM]*QFP") ?? pinsBeside(l.text, "[ELTHVPM]*QFP") ?? positions(l.description);
       return pins ? qfp(pins, t) : null;
     },
     source: "JEDEC MS-026 LQFP / TQFP: 48 = 7 × 7, 64 = 10 × 10, 100 = 14 × 14, 144 = 20 × 20, 176 = 24 × 24 mm at 0.5 mm; LQFP 1.4 mm, TQFP 1.0 mm tall",
@@ -1258,7 +1336,7 @@ export const PART_BODIES: BodyRecogniser[] = [
     pkg: /(?:^|[^A-Z])(?:SOIC|SOP|SO)(?![A-FH-MO-VX-Z])/,
     body: (l, m) => {
       const t = l.description.includes(m[0].trim()) ? l.description : l.pkg;
-      const pins = pinsBeside(t, "SOIC|SOP|SO") ?? pinsBeside(l.text, "SOIC|SOP|SO");
+      const pins = pinsBeside(t, "SOIC|SOP|SO") ?? pinsBeside(l.text, "SOIC|SOP|SO") ?? positions(l.description);
       return pins && pins >= 4 && pins <= 32 && pins % 2 === 0 ? soic(pins, l) : null;
     },
     source: "JEDEC MS-012 narrow SOIC (3.9 mm wide: 8 = 4.9, 14 = 8.65, 16 = 9.9 mm long, 1.5 mm tall) and MS-013 wide (7.5 mm, 18 pins and up)",
@@ -1284,10 +1362,22 @@ export const PART_BODIES: BodyRecogniser[] = [
     description: /(?:^|[^A-Z])P?DIP(?![A-Z])/,
     pkg: /(?:^|[^A-Z])P?DIP(?![A-Z])/,
     body: (l) => {
-      const pins = pinsBeside(l.text, "P?DIP");
+      const pins = pinsBeside(l.text, "P?DIP") ?? positions(l.description);
       return pins && pins % 2 === 0 ? spec("gullwing", "dip", (pins / 2) * 2.54, pins >= 24 && !/\.300|300\s?MIL|SKINNY|NARROW/.test(l.text) ? 13.7 : 6.4, 3.6, BLACK, pins, 2.54) : null;
     },
     source: "JEDEC MS-001 / MS-011 plastic DIP: 2.54 mm pitch, 6.4 mm wide body (13.7 mm from 24 pins), 3.6 mm tall",
+  },
+  {
+    id: "plcc",
+    description: /PLCC/,
+    pkg: /PLCC/,
+    body: (l) => {
+      // A socket for a PLCC is read as its chip: the line names the chip it carries.
+      const pins = pinsBeside(l.text, "PLCC") ?? positions(l.description);
+      const side = pins ? PLCC_BODY[pins] : null;
+      return side ? spec("quad", null, side[0], side[1], 4.4, BLACK, pins!, 1.27) : null;
+    },
+    source: "JEDEC MO-047 PLCC (J-leads, 1.27 mm): 20 = 9.0, 28 = 11.5, 32 = 11.4 × 14.0, 44 = 16.6, 52 = 19.1, 68 = 24.2, 84 = 29.3 mm square, about 4.4 mm tall",
   },
   {
     id: "bga",
@@ -1307,8 +1397,8 @@ export const PART_BODIES: BodyRecogniser[] = [
   // ---- Chip parts by the size code in the description or footprint name ----
   {
     id: "chip-by-size",
-    description: new RegExp(`(?:^|[^0-9.])(${CHIP_CODES})(?![0-9])`),
-    pkg: new RegExp(`(?:^|[^0-9.])(${CHIP_CODES})(?![0-9])`),
+    description: new RegExp(`(?:^|[^0-9.]|(?<=[A-Z]\\.))(${CHIP_CODES})(?![0-9])`),
+    pkg: new RegExp(`(?:^|[^0-9.]|(?<=[A-Z]\\.))(${CHIP_CODES})(?![0-9])`),
     body: (l) => {
       const code = chipCode(l.description) ?? chipCode(l.pkg);
       const cls = chipClass(l);

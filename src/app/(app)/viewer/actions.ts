@@ -8,6 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { MAX_UPLOAD_BYTES, sortBoardFiles } from "@/lib/board/upload";
 import { openArchives } from "@/lib/board/archive";
 import { saveBoardPreview } from "@/server/board";
+import { placementText } from "@/lib/board/centroid";
 
 const optionsSchema = z.object({
   name: z.string().trim().min(1, "Give the board a name.").max(120),
@@ -45,7 +46,7 @@ export async function uploadQuickLook(form: FormData): Promise<{ error?: string 
       createdById: user.id,
       files: gerbers,
       // A pick-and-place file among the files gives the components their designators and values.
-      centroid: centroid ? { name: centroid.name, text: new TextDecoder().decode(centroid.bytes) } : null,
+      centroid: centroid ? placementText(centroid.name, centroid.bytes) : null,
       maskColor: opts.data.mask,
       finish: opts.data.finish,
       thicknessMm: opts.data.thickness,

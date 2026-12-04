@@ -52,6 +52,8 @@ export const DETAIL_LABEL: Record<DetailKey, string> = {
 
 /** Where a value was read, strongest first: a sheet of details, a title block, the bare board's line, a design-file path, the file name. */
 export type DetailVia = "sheet" | "title" | "board-line" | "path" | "file-name";
+/** The label a one-cell title line is kept under. */
+const BARE_TITLE = "Title";
 const VIA_RANK: Record<DetailVia, number> = { sheet: 0, title: 1, "board-line": 2, path: 3, "file-name": 4 };
 
 export type FileDetail = { key: DetailKey | null; label: string; value: string; from: string; via: DetailVia };
@@ -150,7 +152,10 @@ export function sameRevision(a: string, b: string): boolean {
 /** "TYPE7 V1 SS BOARD REV 3.0" → name and revision; "ASUS PRIME H310M-A R2.0 · PCB rev. 1.01A" → also the PCB's revision. */
 export function parseTitle(text: string): { name?: string; revision?: string; pcbRevision?: string } {
   const out: { name?: string; revision?: string; pcbRevision?: string } = {};
-  for (const seg of text.split(/\s+[·|–—]\s+|\s+-\s+|\s*,\s*/).map((s) => s.trim()).filter(Boolean)) {
+  // "ASSY REV - 3.1" is one revision, not a name and a number; "DEVICE 400 -BILL OF MATERIAL" is a name and the
+  // document's kind (a dash with a space on either side parts them; "H310M-A" stays one word).
+  const joined = text.replace(/\b(rev(?:ision)?|ver(?:sion)?)\.?\s*[-–]\s*(?=[A-Z]?\d)/gi, "$1 ");
+  for (const seg of joined.split(/\s+[·|–—]\s+|\s+-\s*(?=\S)|(?<=\S)\s*-\s+|\s*,\s*/).map((s) => s.trim()).filter(Boolean)) {
     const pcb = seg.match(/^(?:bare\s*)?(?:pcb|pwb|board|fab)\s+(?:rev(?:ision)?|ver(?:sion)?)\.?\s*[:#]?\s*([A-Z0-9][\w.]*)$/i);
     if (pcb) {
       out.pcbRevision ??= pcb[1];
@@ -225,6 +230,21 @@ export function addPair(into: PackDetails, label: string, value: string, from: s
 }
 
 /**
+ * One cell that holds several details in a row — "Rev. No:13 Date: 17.07.2025" — as its pairs: a value ends where the
+ * next known label begins. A label this reader does not know is left in the value ("Note: see sheet 2" stays whole).
+ */
+export function pairsInCell(label: string, value: string): [string, string][] {
+  const next = /\s+([A-Za-z][A-Za-z .]{1,30}?)\s*[:=]\s*(?=\S)/g;
+  for (let m = next.exec(value); m; m = next.exec(value)) {
+    if (!labelKey(m[1])) continue;
+    const head = value.slice(0, m.index).trim();
+    const rest = value.slice(m.index + m[0].length).trim();
+    if (head && rest) return [[label, head], ...pairsInCell(m[1], rest)];
+  }
+  return [[label, value]];
+}
+
+/**
  * Lines of text: the rows above a table, a CAD report's header, a sheet of notes. A one-cell title names the board and
  * its revision (only above the BoM, `names`); "Label: value" gives a detail; a design-file path, a date and the tool
  * that wrote the file are kept; prose becomes a note.
@@ -242,7 +262,7 @@ export function readLines(into: PackDetails, rows: string[][], upTo: number, pos
       const from = cellAt(pos, i, j);
       const kv = text.match(/^([A-Za-z][A-Za-z0-9 .()/#&-]{1,40}?)\s*[:=]\s+(.+)$/) ?? text.match(/^([A-Za-z][A-Za-z .()/#&-]{1,40}?)\s*[:=]\s*(\S.*)$/);
       if (kv && !/^[A-Za-z]$/.test(kv[1]) && !/^https?$/i.test(kv[1])) {
-        addPair(into, kv[1], kv[2], from, "title", pos.name, opts.scopeSheet);
+        for (const [label, value] of pairsInCell(kv[1], kv[2])) addPair(into, label, value, from, "title", pos.name, opts.scopeSheet);
         continue;
       }
       if (PATH.test(text) || DESIGN_FILE.test(text)) {
@@ -284,7 +304,7 @@ export function readLines(into: PackDetails, rows: string[][], upTo: number, pos
       }
       const t = parseTitle(text);
       if (!named && t.name) {
-        add(into, { key: "name", label: "Title", value: t.name, from, via: "title" });
+        add(into, { key: "name", label: BARE_TITLE, value: t.name, from, via: "title" });
         named = true;
       }
       if (t.revision) add(into, { key: "revision", label: "Revision", value: t.revision, from, via: "title" });
@@ -372,8 +392,18 @@ export function readBoardLine(into: PackDetails, text: string, from: string) {
 
 /** The strongest value for a detail. */
 export function pickDetail(details: PackDetails | null | undefined, key: DetailKey): FileDetail | null {
-  const all = (details?.items ?? []).filter((d) => d.key === key);
-  return all.sort((a, b) => VIA_RANK[a.via] - VIA_RANK[b.via])[0] ?? null;
+  const ranked = (k: DetailKey) => (details?.items ?? []).filter((d) => d.key === k).sort((a, b) => VIA_RANK[a.via] - VIA_RANK[b.via]);
+  const all = ranked(key);
+  // A name the file gives under a label of its own ("Board name: …") is the board's. A bare title line above it — the
+  // heading every BoM of that product carries — then names the product, not this board.
+  if (key === "name" && all.length) return all.find((d) => d.label !== BARE_TITLE && VIA_RANK[d.via] <= VIA_RANK[all[0].via]) ?? all[0];
+  if (key === "product" && !all.length) {
+    const names = ranked("name");
+    const title = names.find((d) => d.label === BARE_TITLE && d.via === "title");
+    const own = names.find((d) => d.label !== BARE_TITLE && VIA_RANK[d.via] <= VIA_RANK.title);
+    return title && own && title.value !== own.value ? title : null;
+  }
+  return all[0] ?? null;
 }
 
 /** Sizes such as "60 × 59" or "17 x 15 mm", as numbers. */

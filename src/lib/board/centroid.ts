@@ -1,9 +1,21 @@
 import { normaliseHeader } from "@/lib/bom/columns";
 import { decodeText, readSheets, utf16Of } from "@/lib/bom/parse";
 
-export type PlacementRow = { refDes: string; x: number; y: number; rotation: number; side: "TOP" | "BOTTOM"; footprint: string | null; value: string | null };
+export type PlacementRow = {
+  refDes: string;
+  x: number;
+  y: number;
+  rotation: number;
+  side: "TOP" | "BOTTOM";
+  footprint: string | null;
+  value: string | null;
+  /** The part's pin (pad) count, when the file gives it (PADS and Allegro reports: "Pins"). */
+  pins?: number | null;
+  /** Surface-mount or through-hole, when the file says ("SMD: Yes / No", "Mount: THT"). */
+  mount?: "SMD" | "THT" | null;
+};
 
-export type CentroidField = "ref" | "x" | "y" | "rot" | "side" | "footprint" | "value" | "partNumber" | "description" | "board";
+export type CentroidField = "ref" | "x" | "y" | "rot" | "side" | "footprint" | "value" | "partNumber" | "description" | "board" | "pins" | "mount";
 type Field = CentroidField;
 /**
  * Header names of placement files, normalised (lower case, letters and digits only, a trailing unit removed):
@@ -23,7 +35,26 @@ const SYN: Record<Field, string[]> = {
   partNumber: ["itemnumber", "partnumber", "partno", "pn", "mpn", "mfrpn", "mfrpartnumber", "manufacturerpartnumber", "itemcode"],
   description: ["itemdescription", "description", "desc", "partdescription"],
   board: ["board", "boardname", "pcb", "pcbname", "mountedon", "onboard", "subassembly"],
+  pins: ["pins", "pincount", "noofpins", "numberofpins", "pinsno", "pincnt", "leads", "leadcount", "padcount", "nopins", "nofpins"],
+  mount: ["smd", "smt", "smdtht", "smttht", "smtth", "tht", "pth", "mount", "mounttype", "mountingtype", "mounting", "technology", "assemblytype", "placementtype"],
 };
+
+/**
+ * Surface-mount or through-hole, from a placement file's column: a word ("SMD", "THT", "Through Hole"), or yes / no
+ * under a column named for one of them ("SMD: No" is through-hole).
+ */
+export function mountOf(header: string, value: string): "SMD" | "THT" | null {
+  const t = value.trim().toLowerCase();
+  if (!t) return null;
+  if (/^(?:smd|smt|surface|surface[\s-]*mount(?:ed)?|s)$/.test(t)) return "SMD";
+  if (/^(?:tht|th|pth|thru|through[\s-]*hole|t|leaded)$/.test(t)) return "THT";
+  const yes = /^(?:yes|y|true|1|x)$/.test(t);
+  const no = /^(?:no|n|false|0|-)$/.test(t);
+  if (!yes && !no) return null;
+  if (/^(?:smd|smt)$/.test(header)) return yes ? "SMD" : "THT";
+  if (/^(?:tht|pth)$/.test(header)) return yes ? "THT" : "SMD";
+  return null;
+}
 
 /** "Center-X(mm)" and "Mid X (mil)" name the same column as "Center-X" and "Mid X". */
 const stripUnit = (n: string) => (n.length >= 3 ? n.replace(/(mm|mils?|inch(es)?|thou)$/, "") : n);
@@ -68,6 +99,7 @@ export function parseCentroid(rows: string[][]): { placements: PlacementRow[]; u
   if (headerIdx < 0) throw new Error("No header with designator and X/Y columns found.");
   const cols = mapCentroidHeader(rows[headerIdx]);
   const headerText = rows[headerIdx].join(" ").toLowerCase();
+  const mountHeader = cols.mount !== undefined ? stripUnit(normaliseHeader(String(rows[headerIdx][cols.mount] ?? ""))) : "";
   const fileText = rows.slice(0, headerIdx).flat().join(" ").toLowerCase();
   // A layout tool that lists everything it drew (Fritzing: "Via37", "Copper Fill78", a "+") lists more than parts.
   const data = rows.slice(headerIdx + 1).filter((r) => r[cols.ref!]?.trim() && !NOT_A_PART.test(r[cols.ref!].trim()));
@@ -91,6 +123,8 @@ export function parseCentroid(rows: string[][]): { placements: PlacementRow[]; u
     const sideText = cols.side !== undefined ? (r[cols.side] ?? "").toLowerCase() : "top";
     const side = /^(b|bot|bottom|bottomlayer|back|yes|mirror)/.test(sideText.replace(/\s/g, "")) ? "BOTTOM" : "TOP";
     const rotRaw = cols.rot !== undefined ? Number((r[cols.rot] ?? "0").replace(/[^\d.-]/g, "")) : 0;
+    const pins = cols.pins !== undefined ? Number((r[cols.pins] ?? "").trim()) : NaN;
+    const mount = cols.mount !== undefined ? mountOf(mountHeader, r[cols.mount] ?? "") : null;
     placements.push({
       refDes: r[cols.ref!].trim().toUpperCase(),
       x: Math.round(x * 1000) / 1000,
@@ -99,6 +133,8 @@ export function parseCentroid(rows: string[][]): { placements: PlacementRow[]; u
       side,
       footprint: cols.footprint !== undefined ? r[cols.footprint]?.trim() || null : null,
       value: cols.value !== undefined ? r[cols.value]?.trim() || null : null,
+      ...(Number.isInteger(pins) && pins >= 1 && pins <= 4000 ? { pins } : {}),
+      ...(mount ? { mount } : {}),
     });
   }
   return { placements, unit, skipped };
@@ -211,11 +247,25 @@ export function readPlacementFile(bytes: Uint8Array, name: string): { placements
   return best;
 }
 
+/**
+ * A placement file as the plain text the Gerber part finder reads (src/lib/board/find-parts.ts): a text file as it
+ * is; a workbook, UTF-16 text or a format of its own as one table in millimetres. An Excel file decoded as text is
+ * noise, and the finder then read the board as if it had no placement file.
+ */
+export function placementText(name: string, bytes: Uint8Array): { name: string; text: string } {
+  if (plainPlacementFile(bytes, name) && !/\.(xlsx|xlsm|xls)$/i.test(name)) return { name, text: new TextDecoder().decode(bytes) };
+  try {
+    return { name: `${name.replace(/\.[a-z0-9]{2,5}$/i, "")}.csv`, text: placementsCsv(readPlacementFile(bytes, name).placements) };
+  } catch {
+    return { name, text: new TextDecoder().decode(bytes) };
+  }
+}
+
 /** Whether the old plain reading (UTF-8 text or a workbook, one table) would take the file as it is. */
 export const plainPlacementFile = (bytes: Uint8Array, name: string) => !utf16Of(bytes) && /\.(xlsx|xlsm|xls|csv|tsv|pos)$/i.test(name);
 
 /** Placements as one plain table in millimetres: what several files (one a side), or a file in a format of its own, are brought to. */
 export function placementsCsv(rows: PlacementRow[]): string {
   const cell = (v: string | number | null) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return ["Designator,Mid X (mm),Mid Y (mm),Rotation,Layer,Footprint,Comment", ...rows.map((p) => [p.refDes, p.x, p.y, p.rotation, p.side === "BOTTOM" ? "Bottom" : "Top", p.footprint, p.value].map(cell).join(","))].join("\n") + "\n";
+  return ["Designator,Mid X (mm),Mid Y (mm),Rotation,Layer,Footprint,Comment,Pins,Mount", ...rows.map((p) => [p.refDes, p.x, p.y, p.rotation, p.side === "BOTTOM" ? "Bottom" : "Top", p.footprint, p.value, p.pins ?? null, p.mount ?? null].map(cell).join(","))].join("\n") + "\n";
 }
