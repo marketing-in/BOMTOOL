@@ -13,7 +13,8 @@ export function expandRefDes(input: string | null | undefined): string[] {
   const list = input.replace(/\([^)]*\)?|\[[^\]]*\]?/g, " ");
   for (const raw of list.split(/[,;&\s]+/)) {
     const token = raw.trim();
-    if (!token || /^and$/i.test(token)) continue;
+    // A lone dash sets a remark off ("Q1 - Additional"); "to" joins two names as "and" does ("J8 to J10": a cable's ends).
+    if (!token || /^(?:and|to)$/i.test(token) || !/[A-Za-z0-9]/.test(token)) continue;
     const range = token.match(/^([A-Za-z_]+)(\d+)\s*[-–:]\s*(?:([A-Za-z_]+))?(\d+)$/);
     if (range) {
       const [, prefix, startStr, endPrefix, endStr] = range;
@@ -38,11 +39,17 @@ export function countRefDes(input: string | null | undefined): number {
  * is a few letters ("BT", "LED"); a plain word of five letters or more ("WASHERS", "STANDOFF", "LABEL") is the
  * name of hardware somebody wrote where designators go — it is fitted by hand and printed nowhere on the board.
  */
-export const isDesignator = (token: string): boolean => /\d/.test(token) || token.replace(/[^A-Za-z]/g, "").length < 5;
+export const isDesignator = (token: string): boolean => (/\d/.test(token) ? /^[A-Za-z]/.test(token) : token.replace(/[^A-Za-z]/g, "").length < 5);
 
-/** The designators of a cell that the board can carry: `expandRefDes` without the names of hardware. */
+/**
+ * The designators of a cell that the board can carry: `expandRefDes` without the names of hardware. A designator
+ * starts with a letter ("10MM" is a length). In a cell that carries a plain word of five letters or more — a remark
+ * ("Q1 - Additional", "Refer Work Instruction") — the other words without a number belong to the remark too.
+ */
 export function boardRefs(input: string | null | undefined): string[] {
-  return expandRefDes(input).filter(isDesignator);
+  const tokens = expandRefDes(input);
+  const remark = tokens.some((t) => !/\d/.test(t) && t.replace(/[^A-Za-z]/g, "").length >= 5);
+  return tokens.filter((t) => isDesignator(t) && (!remark || /\d/.test(t)));
 }
 
 

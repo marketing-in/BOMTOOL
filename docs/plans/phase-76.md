@@ -36,3 +36,15 @@ column and the XY file no footprints, so nothing was compared by name, and 310 o
 ## Tests (made-up boards and lines)
 
 `tests/unit/drill-fit.test.ts`, and additions to `bom.test.ts`, `footprints.test.ts`, `place-from-silk.test.ts`.
+
+## Phase 77 — Both given sets placed and cross-checked (4 Dec 2026)
+
+Asked: "check the given files, there are two; make the placement, check it, report".
+
+- More remarks in designator cells: a lone dash sets a remark off ("Q1 - Additional"), a designator starts with a
+  letter ("20mm" is a length), a cell with a plain word of five letters or more is a remark, "to" joins a cable's ends.
+- A position file that gives pin 1, not the middle, for through-hole parts: where the file's point stands on a pin of
+  the land the silkscreen prints that designator at, the part is centred on that land (ALIGNER 5).
+- The two sources of a placement — the position file and the silkscreen reading — are compared land by land
+  (a throwaway script): 95.2 % agree on the mother board, 90.4 % on the HV board. Where they differ on chips the file
+  is right (the silkscreen reading swaps neighbours in dense blocks); the app uses the file there.

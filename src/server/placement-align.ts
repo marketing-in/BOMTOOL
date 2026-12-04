@@ -24,9 +24,10 @@ type Layer = { type: string; side: string; svg: string };
  * wide two-pad parts placed on pin 1 are centred. 3: a footprint KiCad's library knows is placed by its own land
  * pattern (Phase 50). 4: a part with no package name takes its body from the part rules (its part number and
  * description); a part still not on a land takes the land the silkscreen prints its designator at, when that is where
- * the file puts it (Phase 76).
+ * the file puts it (Phase 76). 5: a part whose file point stands on a pin of the land the silkscreen names for it
+ * (a file that gives pin 1) is centred on that land (Phase 77).
  */
-export const ALIGNER = 4;
+export const ALIGNER = 5;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -116,14 +117,26 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
   // A part the file places but no land was found for: the silkscreen prints its designator at a land. Where that land
   // is where the file puts the part (within the land's own size), the part stands on it — the file says where, the
   // board says on which pads. The file's rotation is kept: it knows which way round.
-  if (res.parts.some((s) => s.how !== "pads") && all.some((l) => l.type === "silkscreen")) {
+  if (all.some((l) => l.type === "silkscreen")) {
     try {
       const silk = readBoardOnSilk(all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill"), placeLines);
       const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), p]));
+      const lands = new Map(silk.footprints.map((f) => [f.id, f]));
+      const given = new Map(input.map((p) => [p.refDes, p]));
       res.parts = res.parts.map((s) => {
-        const at = s.how === "pads" ? undefined : printed.get(s.refDes.toUpperCase());
-        if (!at || Math.hypot(at.x - s.x, at.y - s.y) > Math.max(2, 0.6 * Math.max(at.length, at.width))) return s;
-        return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: Math.hypot(at.x - s.x, at.y - s.y), copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
+        const at = printed.get(s.refDes.toUpperCase());
+        if (!at) return s;
+        const apart = Math.hypot(at.x - s.x, at.y - s.y);
+        const reach = Math.max(2, 0.6 * Math.max(at.length, at.width));
+        // Not on a land yet, and the silkscreen's land is where the file puts it.
+        const beside = s.how !== "pads" && apart <= reach;
+        // Or the file gives a pin, not the middle: its own point stands on a pin of the land the silkscreen names
+        // (through-hole parts in many position files are given by pin 1). Two witnesses for one land.
+        const file = given.get(s.refDes);
+        const pins = lands.get(at.footprintId)?.pads ?? [];
+        const onPin = !!file && apart > 0.5 && at.pads >= 2 && pins.some((q) => Math.hypot(q.x - (file.x + res.registration.dx), q.y - (file.y + res.registration.dy)) <= 0.4);
+        if (!beside && !onPin) return s;
+        return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
       });
     } catch (e) {
       console.error(`[align] reading the silkscreen of ${revisionId} failed`, e);

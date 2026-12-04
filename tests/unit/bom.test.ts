@@ -462,3 +462,16 @@ describe("designator cells with remarks, and the sign-off row (Phase 76)", () =>
     expect(isSignOffRow(["3", "Approved by purchasing", "CAP 100N", "C1", "1"])).toBe(false);
   });
 });
+
+describe("more remarks in designator cells (Phase 77)", () => {
+  it("a dash sets a remark off, a length is no designator, a phrase holds none, 'to' joins a cable's ends", async () => {
+    const { boardRefs } = await import("@/lib/refdes");
+    expect(boardRefs("Q1 - Additional")).toEqual(["Q1"]);
+    expect(boardRefs("D101,D102,D124 - Additional")).toEqual(["D101", "D102", "D124"]);
+    expect(boardRefs("20mm(Refer work instruction) - Additional")).toEqual([]);
+    expect(boardRefs("Refer Work Instruction")).toEqual([]);
+    expect(boardRefs("J8 to J10")).toEqual(["J8", "J10"]);
+    // Short names with no number are still places on a board when no remark stands with them.
+    expect(boardRefs("BT, LED")).toEqual(["BT", "LED"]);
+  });
+});
