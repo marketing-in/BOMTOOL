@@ -28,11 +28,25 @@ export function pictureHtml(a: { layers: Layer[]; box: BoardBox; footprints: Foo
     const p = layerPlace(svg, { width: box.w, height: box.h, origin: { x: box.x, y: box.y } });
     return svg.replace(/<svg\b([^>]*)>/, (_m, attrs: string) => `<svg${attrs.replace(/\s(width|height|x|y)="[^"]*"/g, "")} x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" preserveAspectRatio="none" style="color:${color};opacity:${opacity}">`);
   };
+  const joinedBoxes: { p: (typeof res.placements)[number]; box: { x0: number; y0: number; x1: number; y1: number }; tht: boolean }[] = [];
   const placedBy = new Map(res.placements.map((p) => [p.footprintId, p]));
+  // A land the placer joined from several pin groups (a connector, a tactile switch): "id+id+id". Its members are
+  // drawn as one box, the part's.
+  for (const p of res.placements) {
+    const ids = p.footprintId.split("+");
+    if (ids.length < 2) continue;
+    const members = footprints.filter((f) => ids.includes(f.id));
+    if (!members.length) continue;
+    const box = { x0: Math.min(...members.map((f) => f.box.x0)), y0: Math.min(...members.map((f) => f.box.y0)), x1: Math.max(...members.map((f) => f.box.x1)), y1: Math.max(...members.map((f) => f.box.y1)) };
+    for (const f of members) placedBy.set(f.id, { ...p, footprintId: "" });
+    joinedBoxes.push({ p, box, tht: members.every((f) => f.tht) });
+  }
   const placedRefs = new Set(res.placements.map((p) => p.refDes.toUpperCase()));
   const marks: string[] = [];
-  for (const f of footprints) {
+  for (const f of [...footprints, ...joinedBoxes.map(({ p, box, tht }) => ({ id: p.footprintId, side: p.side, tht, box }))]) {
     const p = placedBy.get(f.id);
+    // A member of a joined land is drawn with the whole.
+    if (p && p.footprintId === "") continue;
     // Through-hole footprints are found once, as "TOP": drawn on both sides.
     if (!f.tht && f.side !== boardSide) continue;
     if (p && p.side !== boardSide && !f.tht) continue;
