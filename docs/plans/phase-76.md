@@ -1,0 +1,25 @@
+# Phase 76 — An old PADS set that would not read: the drill file by its fit, and a BoM the board contradicts
+
+Asked on 4 Dec 2026: "Old DG400 MB Gerber is not working in the tool … make it by its own knowledge and rules, not AI;
+then I check the second one myself."
+
+## What was wrong (the customer's files were read locally; nothing of theirs is kept)
+
+| Seen | Cause | General rule now |
+| --- | --- | --- |
+| Board 659 × 504 mm for a 305 × 175 mm board; 1674 "footprints"; no hole under any pad | The NC drill file has no header: inches in 3.3 digits with trailing zeros left out, plotted from another origin than the artwork. Read by the usual 2.4 default its holes were a tenth as far apart, off the board | `drill-fit.ts`: a drill file whose holes do not stand on the copper's pads is read in each format such files come in; the one reading and shift that puts nearly every hole on a pad centre is the file's. The set is rewritten with a note |
+| Radial cans and other two-lead parts not placed | Pin 1 square, pin 2 round: the round rings were dropped as open vias | A ring one lead pitch from a square pad of its own hole and size is a pin |
+| ICs and resistors "missing" beside their own free lands | The BoM's descriptions are a row out of step with its part numbers over a block of lines | `wordsOfAnother`: a line whose description names a neighbouring line's part (or stands in a run of such lines, or is a passive described as a power part) is tied by its part number and letters, and reported as "the description is another line's". A looser rule (any line the land contradicts) was tried and withdrawn: it put 8 names on wrong lands across the corpus |
+| "(", "IS", "BY", "&", ":(PSP)" as designators | Remarks in the designator cell; the sign-off row | Brackets are remarks, "&" joins; the sign-off row is no line |
+
+## Result on that board
+
+- Board 305.2 × 180.0 mm (the set's own note says 304.9 × 175.4); 906 footprints.
+- 670 of 695 designators placed from the silkscreen (584 of 702 before, with seven of the 702 not designators at all).
+- 38 placements reported where the BoM's line and the board disagree (the slipped block of ICs, resistors, transistors).
+- Still not placed (25): three surge arresters whose six two-pin lands read as one 2 × 3 grid, and parts whose own
+  land is not the usual one for their letter or was taken by a neighbour.
+
+## Tests (made-up boards and lines)
+
+`tests/unit/drill-fit.test.ts`, and additions to `bom.test.ts`, `footprints.test.ts`, `place-from-silk.test.ts`.

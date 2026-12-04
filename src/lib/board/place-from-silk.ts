@@ -1037,6 +1037,89 @@ function groupWords(run: Footprint[]): string {
   return [...count].map(([w, n]) => (n > 1 ? `${n} × ${w}` : w)).join(" + ");
 }
 
+/** A part-number-like word in a description: letters and at least two digits, five characters or more ("ICL7660", "74HC00"). */
+const PART_WORD = /\b(?=[A-Z0-9-]*[A-Z])(?=(?:[A-Z-]*\d){2})[A-Z0-9][A-Z0-9-]{4,}\b/g;
+const plain = (t: string | null | undefined) => (t ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/**
+ * Whether a description and another line's part number share a part's own name: six characters or more in a row, with
+ * a letter and two digits among them ("74HC00", "ICL7660"), that this line's own part number does not have.
+ */
+function sharedPartWord(text: string, other: string, own: string): boolean {
+  if (other.length < 6 || other === own) return false;
+  for (let i = 0; i + 6 <= other.length; i++)
+    for (let n = other.length - i; n >= 6; n--) {
+      const w = other.slice(i, i + n);
+      if (!text.includes(w)) continue;
+      if (/[A-Z]/.test(w) && (w.match(/\d/g) ?? []).length >= 2 && !own.includes(w)) return true;
+      break;
+    }
+  // Five characters with three digits is a part's name too ("LM339").
+  for (let i = 0; i + 5 <= other.length; i++) {
+    const w = other.slice(i, i + 5);
+    if (/[A-Z]/.test(w) && (w.match(/\d/g) ?? []).length >= 3 && text.includes(w) && !own.includes(w)) return true;
+  }
+  return false;
+}
+
+/**
+ * BoM lines whose description is not their own. A BoM typed or pasted by hand can have its descriptions a row out of
+ * step with its part numbers over a block of lines; each such description then tells of the next line's part. Two
+ * signs, both from the BoM alone:
+ *   - the description names a part number that is another line's and not this line's ("ICL7660 VOLTAGE CONVERTER"
+ *     beside the part number MC56F8367, on a BoM where another line's part number is ICL7660CSA+);
+ *   - a passive's designators (R, C, L) on a line whose words describe a part of three or more leads (a "TO-220").
+ */
+export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
+  const out = new Set<PlaceLine>();
+  /** How many lines away the line is whose part a slipped description tells of. */
+  const step = new Map<PlaceLine, number>();
+  const numbers = lines.map((l) => plain(l.mpn)).filter((m) => m.length >= 5);
+  for (const line of lines) {
+    const description = (line.description ?? "").toUpperCase();
+    if (!description) continue;
+    const own = plain(line.mpn);
+    const names = (description.match(PART_WORD) ?? []).map(plain).filter((w) => w.length >= 5 && !/^\d+(?:MM|PIN|V|W|A|R|K|E|UF|NF|PF|MHZ|KHZ)$/.test(w));
+    const named = own ? names.find((w) => !own.includes(w) && !w.includes(own) && numbers.some((m) => m !== own && m.startsWith(w))) : undefined;
+    if (named) {
+      out.add(line);
+      // Its step, when the line it tells of is a neighbour: what a run of slipped rows is known by.
+      const here = lines.indexOf(line);
+      const of = lines.findIndex((o, k) => o !== line && Math.abs(k - here) <= 2 && plain(o.mpn).startsWith(named));
+      if (of >= 0) step.set(line, of - here);
+      continue;
+    }
+    // The same with the part written apart ("IC 74 HC 00 SOP14" beside a neighbour's SN74HC00DRG4): rows slip against
+    // their neighbours, so only the lines just before and after are looked at.
+    const at = lines.indexOf(line);
+    const text = plain(description);
+    const from = own ? lines.slice(Math.max(0, at - 2), at + 3).find((o) => o !== line && sharedPartWord(text, plain(o.mpn), own)) : undefined;
+    if (from) {
+      out.add(line);
+      step.set(line, lines.indexOf(from) - at);
+      continue;
+    }
+    const refs = boardRefs(line.refDes);
+    if (refs.length && refs.every((r) => /^[RCL]\d/.test(r))) {
+      const body = bodyForLine({ description: line.description, refDes: refs[0] });
+      if (body && body.pins >= 3 && (body.kind === "power" || body.kind === "gullwing" || body.kind === "quad" || body.kind === "leadless" || body.kind === "array")) out.add(line);
+    }
+  }
+  // Rows slip in runs: a line between two slipped lines of one run (the same step, no more than three lines either
+  // way), whose description does not name its own part, has slipped with them ("CD 4051, SO16" beside TL034CDR, in a
+  // block where every description around it tells of the line before).
+  lines.forEach((line, at) => {
+    if (out.has(line) || !line.description || !plain(line.mpn)) return;
+    const near = (range: PlaceLine[]) => range.map((o) => step.get(o)).filter((v): v is number => v !== undefined);
+    const [before, after] = [near(lines.slice(Math.max(0, at - 3), at)), near(lines.slice(at + 1, at + 4))];
+    const run = before.find((v) => after.includes(v));
+    if (run === undefined) return;
+    const own = plain(line.mpn);
+    if (!sharedPartWord(plain(line.description.toUpperCase()), own, "")) out.add(line);
+  });
+  return out;
+}
+
 /**
  * A connector whose power and signal pins stand at different spacings (an automotive header: a column of big pins
  * either side of a grid of small ones) is read off the copper as several pin groups side by side. Where a BoM line
@@ -1126,11 +1209,23 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   const lineOf = new Map<string, PlaceLine>();
   for (const l of input.lines ?? []) for (const ref of boardRefs(l.refDes)) if (!lineOf.has(ref)) lineOf.set(ref, l);
   const withBom = lineOf.size > 0;
+  // Lines whose words are not their own (`wordsOfAnother`): tied by their part number, package column and letters, as
+  // if the description were blank, and reported — the board is what is built, the BoM is what needs correcting.
+  const offBom = new Set<string>();
+  const notOwn = wordsOfAnother(input.lines ?? []);
   const wants = new Map<PlaceLine, Want | null>();
+  const said = new Map<PlaceLine, string>();
   const wantFor = (ref: string) => {
     const line = lineOf.get(ref);
     if (!line) return null;
-    if (!wants.has(line)) wants.set(line, wantOf(line, ref));
+    if (!wants.has(line)) {
+      const own = wantOf(line, ref);
+      if (notOwn.has(line)) {
+        if (own) said.set(line, own.says);
+        wants.set(line, wantOf({ ...line, description: null }, ref));
+      } else wants.set(line, own);
+    }
+    if (notOwn.has(line)) offBom.add(ref);
     return wants.get(line) ?? null;
   };
   // The BoM's own way of naming parts: the letters its designators start with, and whether a letter follows the
@@ -1314,7 +1409,9 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
     for (const p of placements) {
       const want = wantFor(p.refDes);
       const f = byId.get(p.footprintId)!;
-      if (!want) report.unchecked.push(p.refDes);
+      const line = lineOf.get(p.refDes);
+      if (offBom.has(p.refDes) && line && said.has(line)) report.mismatches.push({ refDes: p.refDes, bom: `${said.get(line)} (the description is another line's)`, copper: p.copper });
+      else if (!want) report.unchecked.push(p.refDes);
       else if (disagrees(want, f)) report.mismatches.push({ refDes: p.refDes, bom: want.says, copper: p.copper });
     }
     report.mismatches.sort((a, b) => natural(a.refDes, b.refDes));

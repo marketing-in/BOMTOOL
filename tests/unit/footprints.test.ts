@@ -541,3 +541,15 @@ describe("copper carried through the board (Phase 74)", () => {
     expect(fps.some((f) => f.side === "TOP" && f.pads.length === 2 && f.read.length > 12)).toBe(false);
   });
 });
+
+describe("pin 1 square, the other pin round (Phase 76)", () => {
+  it("a round ring one lead pitch from a square pad of its own size is the part's other pin, not an open via", () => {
+    // Eight radial capacitors scattered over a board, each a square pad and a round one 2.54 mm apart; their round
+    // pads alone stand at no regular distance from each other.
+    const at: [number, number][] = [[10, 10], [31, 14], [18, 37], [52, 22], [44, 51], [73, 9], [66, 40], [85, 58]];
+    const top = at.flatMap(([x, y]) => [ring(x, y, 1.52, 0.81, "rect"), ring(x + 2.54, y, 1.52, 0.81)]);
+    const fps = findFootprints({ top, bottom: [] } as CopperPads);
+    expect(fps.filter((f) => f.pads.length === 2 && f.tht)).toHaveLength(8);
+    expect(fps.filter((f) => f.pads.length === 1)).toHaveLength(0);
+  });
+});

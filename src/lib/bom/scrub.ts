@@ -155,7 +155,17 @@ function pick(row: string[], mapping: ColumnMapping, field: BomField): string | 
  * ("Power", "MCU section") are section titles; rows with nothing are spacers.
  */
 function isContentRow(row: string[], mapping: ColumnMapping): boolean {
-  return (["mpn", "qty", "refDes"] as BomField[]).some((f) => pick(row, mapping, f));
+  return (["mpn", "qty", "refDes"] as BomField[]).some((f) => pick(row, mapping, f)) && !isSignOffRow(row);
+}
+
+/**
+ * The sign-off row under a BoM ("Prepared By :(PRE)   Approved By :(MANAGER)   Released By :(PSP)"): who made and
+ * passed the document, in whatever columns the cells fell into — not a line of parts.
+ */
+export function isSignOffRow(row: string[]): boolean {
+  const cells = row.map((c) => String(c ?? "").trim()).filter(Boolean);
+  const signed = cells.filter((c) => /^(?:prepared|approved|released|checked|verified|reviewed|authori[sz]ed|issued)\s+by\b/i.test(c));
+  return signed.length >= 1 && signed.length >= cells.length - 1;
 }
 
 /**

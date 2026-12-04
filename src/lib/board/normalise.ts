@@ -9,6 +9,7 @@
 import { parseExcellon, parseGerber, type CfShape } from "@/vendor/circuitflow/gerber-entry";
 import { classifyLayer, fileFunctionFor, looksExcellon, looksGerber, type LayerInfo } from "./layers";
 import { writeExcellon, writeGerber, type Hole, type Slot } from "./gerber-write";
+import { fitDrillToCopper, readingWords, shareOnPads } from "./drill-fit";
 import { boxOf, cutHoles, cutShapes, findGrid, panelFacts, rectangleOutline, sameInEvery, type Box, type PanelFacts } from "./panel";
 
 export type BoardFile = { name: string; text: string };
@@ -34,6 +35,20 @@ function drillOf(f: BoardFile): { holes: Hole[]; slots: Slot[]; plated: boolean;
   if (!looksExcellon(f.text) && !/^\s*T\d+/m.test(f.text)) return null;
   const d = parseExcellon(f.text, f.name);
   return { holes: d.hits.map((h) => ({ x: h.x, y: h.y, d: h.d })), slots: d.slots.map((s) => ({ x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, d: s.d })), plated: d.plated, wasGerber: false };
+}
+
+/** The centres of the pads flashed on a copper layer: round flashes, and small filled shapes by their middle. */
+function padCentres(shapes: CfShape[]): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (const s of shapes) {
+    if (s.pol === "C") continue;
+    if (s.k === "circle" || s.k === "ring") out.push({ x: s.x, y: s.y });
+    else if (s.k === "poly" && !s.region && s.pts.length <= 12) {
+      const xs = s.pts.map((p) => p[0]), ys = s.pts.map((p) => p[1]);
+      out.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 });
+    }
+  }
+  return out;
 }
 
 const hasFileFunction = (text: string) => /TF\.FileFunction,/.test(text.slice(0, 4000));
@@ -62,6 +77,27 @@ export function normaliseBoardSet(files: BoardFile[]): NormalisedSet {
       // unreadable: left as it came
     }
   });
+
+  // A drill file whose holes do not stand on the copper's pads — no format header, another origin than the artwork's —
+  // is read in the format and at the place where they do (src/lib/board/drill-fit.ts), and rewritten plainly.
+  try {
+    const plain = [...drills].filter(([, d]) => !d.wasGerber && d.holes.length >= 8);
+    if (plain.length) {
+      const pads = infos.flatMap((info, i) => (info.type === "copper" && info.side !== "inner" && looksGerber(files[i].text) ? padCentres(shapesOf(files[i])) : []));
+      for (const [i, d] of plain) {
+        if (pads.length < 8 || shareOnPads(d.holes, pads) >= 0.6) continue;
+        const fit = fitDrillToCopper(files[i].text, pads);
+        if (!fit) continue;
+        drills.set(i, { ...d, holes: fit.holes, slots: [] });
+        out[i] = { name: files[i].name, text: writeExcellon(fit.holes, [], { plated: d.plated, comments: ["Read in the format and at the origin where its holes stand on the copper's pads"] }) };
+        files = files.map((f, k) => (k === i ? out[i] : f));
+        const moved = Math.hypot(fit.dx, fit.dy) > 0.1 ? ` and moved ${Math.round(fit.dx * 10) / 10}, ${Math.round(fit.dy * 10) / 10} mm onto the artwork's origin` : "";
+        notes.push(`${files[i].name}: the drill file says nothing of its number format; read as ${readingWords(fit.reading)}${moved} — ${Math.round(fit.share * 100)} % of its ${fit.holes.length} holes then stand on a copper pad.`);
+      }
+    }
+  } catch {
+    // Unreadable copper or drill: the drill goes through as it came.
+  }
 
   try {
     const outlineAt = infos.findIndex((i) => i.type === "outline");

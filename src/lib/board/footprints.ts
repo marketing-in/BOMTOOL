@@ -197,6 +197,8 @@ const sameLead = (a: CopperPad, b: CopperPad) => Math.abs(a.hole - b.hole) <= 0.
 
 /** Lead pitches parts are made in, mm. */
 const LEAD_PITCH = [1.27, 2, 2.5, 2.54, 3.5, 3.81, 3.96, 5, 5.08];
+/** Lead spacings of two-pin parts, mm: the row pitches and the wider ones cans, discs and boxes stand on. */
+const PAIR_PITCH = [...LEAD_PITCH, 7.5, 7.62, 10, 10.16];
 /** Row spacings of DIP packages, mm. */
 const DIP_ROWS = [7.62, 10.16, 15.24, 22.86];
 
@@ -208,6 +210,7 @@ const DIP_ROWS = [7.62, 10.16, 15.24, 22.86];
  */
 function openVias(tht: CopperPad[]): Set<CopperPad> {
   const vias = new Set<CopperPad>();
+  const squareAt = indexOf(tht.filter((p) => p.shape !== "round"), 8);
   const classes = new Map<string, CopperPad[]>();
   for (const p of tht) {
     if (p.shape !== "round" || p.hole > 1 || Math.max(p.w, p.h) > 1.6) continue;
@@ -236,6 +239,10 @@ function openVias(tht: CopperPad[]): Set<CopperPad> {
     for (const axis of ["x", "y"] as const)
       for (const r of rowsAlong(cls, axis, () => 5.5, () => true))
         if (r.pads.length >= 4 || (r.pads.length === 3 && LEAD_PITCH.some((v) => Math.abs(v - r.pitch) <= 0.05))) for (const p of r.pads) regular.add(p);
+    // Pin 1 square, the rest round: a ring one lead pitch from a square pad of its own hole and size is that part's
+    // other pin (a radial capacitor, a two-pin header), wherever the rest of its kind sit.
+    for (const p of cls)
+      if (!regular.has(p) && squareAt(p.x - 10.3, p.y - 10.3, p.x + 10.3, p.y + 10.3).some((q) => sameLead(p, q) && PAIR_PITCH.some((v) => Math.abs(Math.hypot(p.x - q.x, p.y - q.y) - v) <= 0.06))) regular.add(p);
     for (const p of cls) if (!regular.has(p)) vias.add(p);
   }
   return vias;

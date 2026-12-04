@@ -445,3 +445,20 @@ describe("designators known by what the column holds", () => {
     expect(mapping.includes("refDes")).toBe(false);
   });
 });
+
+describe("designator cells with remarks, and the sign-off row (Phase 76)", () => {
+  it("a remark in brackets and an ampersand are not designators", async () => {
+    const { expandRefDes } = await import("@/lib/refdes");
+    expect(expandRefDes("J7,J26( J26 IS REVERSE MOUNTED )")).toEqual(["J7", "J26"]);
+    expect(expandRefDes("J18 ( REVERSE MOUNTED )")).toEqual(["J18"]);
+    expect(expandRefDes("JP14, JP15 & JP16")).toEqual(["JP14", "JP15", "JP16"]);
+    expect(expandRefDes("R1 and R2")).toEqual(["R1", "R2"]);
+  });
+
+  it("the row that says who prepared and approved the document is no line of parts", async () => {
+    const { isSignOffRow } = await import("@/lib/bom/scrub");
+    expect(isSignOffRow(["Prepared By :(PRE)", "", "Approved By :(MANAGER)", "Released By :(PSP)"])).toBe(true);
+    expect(isSignOffRow(["12", "HOUSE-1", "RES 10K 0805", "R1,R2", "2"])).toBe(false);
+    expect(isSignOffRow(["3", "Approved by purchasing", "CAP 100N", "C1", "1"])).toBe(false);
+  });
+});

@@ -8,9 +8,12 @@
 export function expandRefDes(input: string | null | undefined): string[] {
   if (!input) return [];
   const out: string[] = [];
-  for (const raw of input.split(/[,;\s]+/)) {
+  // A remark in brackets is about the designators, not one of them ("J7, J26 ( J26 IS REVERSE MOUNTED )"); "&" and
+  // "and" join the last two of a list ("JP14, JP15 & JP16").
+  const list = input.replace(/\([^)]*\)?|\[[^\]]*\]?/g, " ");
+  for (const raw of list.split(/[,;&\s]+/)) {
     const token = raw.trim();
-    if (!token) continue;
+    if (!token || /^and$/i.test(token)) continue;
     const range = token.match(/^([A-Za-z_]+)(\d+)\s*[-–:]\s*(?:([A-Za-z_]+))?(\d+)$/);
     if (range) {
       const [, prefix, startStr, endPrefix, endStr] = range;

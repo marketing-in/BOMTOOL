@@ -136,8 +136,15 @@ export async function viewerDataWithAnalysis(
   // heatsink, a Mini-Fit header — src/knowledge/part-bodies.ts); else what the copper under it reads as (a known
   // package, or sized from its pads); else the footprint's name. A footprint name we cannot size is a 3 × 3 mm guess
   // the copper beats.
+  const offBom = new Set((silkRunOf(board?.alignment)?.mismatches ?? []).map((m) => m.refDes));
   const bodyOf = (ref: string, pkg: (typeof packages)[number] | null, line: (typeof a.lines)[number] | null, footprint: string | null, copper: CopperFacts | null): BodySpec => {
     const p = line?.part ?? null;
+    // A line the board contradicts (the reading reported it: SilkRun.mismatches — a description that slipped a row, a
+    // package from an older issue): the land is what is built, so the land is drawn, not the line's words.
+    if (offBom.has(ref) && copper) {
+      const onCopper = bodyFromCopper(copper, packages, { category: p?.category.slug ?? null });
+      if (onCopper) return onCopper;
+    }
     // The customer's own words first: what their line names is what goes on the board. A catalogue part we matched
     // to the line may be our guess (matched by value, say), so its package and part number come after.
     const own = line?.rawMpn || line?.rawDescription || line?.rawPackage ? bodyForLine({ mpn: line?.rawMpn, description: line?.rawDescription, pkg: line?.rawPackage ?? footprint, refDes: ref }) : null;

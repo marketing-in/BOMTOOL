@@ -4,7 +4,7 @@ import type { CopperPad, CopperPads } from "@/lib/board/copper-pads";
 import { findFootprints } from "@/lib/board/footprints";
 import type { SilkLabel, SilkOutline } from "@/lib/board/silk-read";
 import { SILK_GLYPHS } from "@/lib/board/silk-font";
-import { bodyOnLand, foundFromSilk, landWords, placeFromLayers, placeFromSilk, silkMarks, terminalLand, type PlaceLine, type SilkMark, seatByPins } from "@/lib/board/place-from-silk";
+import { bodyOnLand, foundFromSilk, landWords, placeFromLayers, placeFromSilk, silkMarks, terminalLand, wordsOfAnother, type PlaceLine, type SilkMark, seatByPins } from "@/lib/board/place-from-silk";
 import { copperCheck, judgeRef } from "@/lib/board/footprint-match";
 import { placeFromSilkscreen } from "@/server/placement-silk";
 
@@ -628,5 +628,35 @@ describe("a connector nothing describes, on its own pin field (Phase 75)", () =>
     // A plain grid is a pin header by its own name; a resistor on odd pads is no connector.
     expect(bodyOnLand("J2", { label: "2×10 through-hole, 2.54 mm", length: 24.6, width: 4.3, pads: 20 })).toBeNull();
     expect(bodyOnLand("R1", { label: "8 through-hole pads", length: 20, width: 8, pads: 8 })).toBeNull();
+  });
+});
+
+describe("a BoM whose descriptions slipped a row against its part numbers (Phase 76)", () => {
+  // Every description tells of the line before: typed or pasted a row out of step.
+  const lines: PlaceLine[] = [
+    { refDes: "U1", mpn: "HEF4013BT", description: "LM 339 SO14 150 QUAD COMPARATOR" },
+    { refDes: "U2", mpn: "MAX3100CEE+", description: "CD4013, SO14 SOIC 14 PIN" },
+    { refDes: "U3", mpn: "HEF4051BT", description: "IC MAX3100CEE+ SPI UART" },
+    { refDes: "U4", mpn: "TL034CDR", description: "CD 4051, SO16, 150mil" },
+    { refDes: "U5", mpn: "MAU404", description: "TL 034, QUAD J-FET OPAMP, 14-PIN SOP" },
+    { refDes: "R1,R2", mpn: "RC0805FR-0710KL", description: "MOSFET IRF9540 TO-220" },
+    { refDes: "C1", mpn: "CL21B104KBCNNNC", description: "CAP CER 100NF 50V X7R 0805" },
+  ];
+
+  it("knows them by the BoM alone: a neighbour's part named, a run of such lines, a passive described as a power part", () => {
+    const off = wordsOfAnother(lines);
+    // (U2's "CD4013" against HEF4013BT shares too little to say, and no slipped line stands before it.)
+    expect(lines.filter((l) => off.has(l)).map((l) => l.refDes)).toEqual(["U3", "U4", "U5", "R1,R2"]);
+    // A sound BoM has none.
+    expect(wordsOfAnother([lines[6], { refDes: "U9", mpn: "LM358DR", description: "LM358 DUAL OPAMP SOIC-8" }, { refDes: "U10", mpn: "LM358PWR", description: "IC OPAMP LM358 TSSOP-8" }]).size).toBe(0);
+  });
+
+  it("such a line is placed by its letters where its name is printed, and reported", () => {
+    // U4's slipped description says SO16; the board prints U4 at a 14-lead land.
+    const soic14: CopperPad[] = [];
+    for (let i = 0; i < 7; i++) soic14.push(pad(20 - 3.81 + i * 1.27, 20 - 2.7, 0.6, 1.5), pad(20 - 3.81 + i * 1.27, 20 + 2.7, 0.6, 1.5));
+    const res = place({ top: soic14, labels: [label("U4", 20, 25.2)], lines });
+    expect(at(res, "U4")).toMatchObject({ x: 20, y: 20 });
+    expect(res.report.mismatches).toEqual([{ refDes: "U4", bom: "SOIC-16 (the description is another line's)", copper: "SOIC-14 1.27 mm" }]);
   });
 });
