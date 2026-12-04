@@ -29,6 +29,7 @@ import { slimArtwork } from "@/server/board-art";
 import { alignedOnce } from "@/server/workflow";
 import { kicadLook } from "@/lib/board/kicad-look";
 import { NOT_MANUAL } from "@/lib/board/manual-snap";
+import { silkRunOf } from "@/server/placement-silk";
 
 type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
 
@@ -38,6 +39,7 @@ const OFF_BOARD = new Set(["enclosure", "fastener", "hookup-wire", "ribbon-cable
 /** Everything the 3D viewer needs for one BoM revision. */
 /** The studio draws a body's width axis the other way up from the board's y (its frame is y-down): −1 turns `front` to it. */
 const HOUSING_FRONT = -1;
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export async function getViewerData(revisionId: string, currency: Currency): Promise<ViewerData | null> {
   return (await viewerDataWithAnalysis(revisionId, currency))?.data ?? null;
@@ -160,6 +162,10 @@ export async function viewerDataWithAnalysis(
 
   // What the process route needs to know about each designator.
   const routeInfo = new Map<string, Omit<RoutePart, "refDes" | "side" | "dnp">>();
+  // Connectors' own pin fields, as the reading of the board kept them (SilkRun.pinFields), board-centred like the parts.
+  const pinFields = new Map<string, [number, number, number][]>(
+    Object.entries(silkRunOf(board?.alignment)?.pinFields ?? {}).map(([ref, pins]) => [ref, pins.map(([px, py, d]) => [px - box.x - box.w / 2, py - box.y - box.h / 2, d] as [number, number, number])]),
+  );
   const toPart = (ref: string, x: number, y: number, rotation: number, side: "TOP" | "BOTTOM", footprint: string | null, lineId: string | null, copper: CopperFacts | null = null): ViewerPart => {
     const line = (lineId && byLine.get(lineId)) || lineByRef.get(ref) || null;
     const p = line?.part ?? null;
@@ -183,7 +189,10 @@ export async function viewerDataWithAnalysis(
     // Which side of the body's own width that is: its +width axis lies along (−sin, cos) of its rotation.
     const rad = (turn * Math.PI) / 180;
     const front = over ? ((dx * -Math.sin(rad) + dy * Math.cos(rad)) * HOUSING_FRONT >= 0 ? 1 : -1) : null;
-    const drawn: BodySpec = front && copper?.length && copper.width ? { ...body, front, land: [copper.length, copper.width] } : body;
+    // Its pins where the copper has them, in the body's own frame: along its length, and across it in the drawing's sense.
+    const field = body.shape === "housing" ? pinFields.get(ref) : undefined;
+    const pinsAt = field?.map(([px, py, d]) => [r2((px - x) * Math.cos(rad) + (py - y) * Math.sin(rad)), r2((-(px - x) * Math.sin(rad) + (py - y) * Math.cos(rad)) * HOUSING_FRONT), d] as [number, number, number]);
+    const drawn: BodySpec = { ...body, ...(front && copper?.length && copper.width ? { front, land: [copper.length, copper.width] as [number, number], over: r2(over) } : {}), ...(pinsAt ? { pinsAt } : {}) };
     return {
       refDes: ref,
       x: x + dx,

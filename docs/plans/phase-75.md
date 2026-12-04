@@ -23,7 +23,22 @@ look accurate".
 - A disc part stands on its two leads.
 - A connector's pin groups are joined by its body's pin count when the body is a housing.
 
+## More of the pins (same day)
+
+Asked: "make this automatic, with no AI; more data and detail on the pins; J1 looks like a box; the next Gerber must be
+understood the same way". All of it is fixed rules on the board's own copper:
+
+- A connector land that is no plain row or grid keeps every pin's place, pad diameter and drill
+  (`SilkPlacement.pins`, kept with the reading as `SilkRun.pinFields`; reader version 10 re-reads saved boards).
+- Its description names the pin groups: "24 through-hole pins in 3 groups: 2 × 1×3 at 4.2 mm (Ø… holes) + 3×6 at
+  3.33 mm (Ø… holes)".
+- The housing is drawn from those pins: an open mating face (a shroud), one contact per real pin — a wider tab for a
+  bigger pad, the rows as the copper has them, the row nearest the board edge lowest — and one solder tail through
+  the board under each real hole. A vertical housing is a shroud open at the top over the same pins.
+
 ## Tests
 
 `tests/unit/part-bodies-families.test.ts` (the SICMA header: a housing, no pins of its own),
 `tests/unit/place-from-silk.test.ts` (a housing over an odd pin field; plain grids and other kinds untouched).
+`tests/unit/part-bodies-families.test.ts` also builds the housing model: one contact and one tail per pin, right-angle and
+vertical; `tests/unit/place-from-silk.test.ts` checks the pin-group words and the kept pins.

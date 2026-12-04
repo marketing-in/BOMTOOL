@@ -76,6 +76,14 @@ export type BodySpec = {
    * narrower block over the pins, the full width from the pins out to the face.
    */
   front?: 1 | -1;
+  /**
+   * A housing's own pins as the board's copper has them, for drawing its contacts and solder tails where they really
+   * are: [along the body's length, across it, pad diameter], mm from the middle of its pin field. `across` is in the
+   * drawing's own sense (the same as `front`). `over`: how far the body's middle lies from its pin field's, towards
+   * the face.
+   */
+  pinsAt?: [number, number, number][];
+  over?: number;
   /** A polarised axial part's band (a diode's cathode), its colour: drawn round the body's pin-1 end (−x). */
   band?: string;
   /**

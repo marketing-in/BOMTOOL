@@ -112,10 +112,14 @@ export function buildBody(THREE,p,s,{mat,partPads}){
   case 'disc':{const r=Math.min(w,h)/2;geo=new THREE.CylinderGeometry(r,r,d,40);geo.rotateX(Math.PI/2);geo.translate(0,h/2-r,0);material=mat(tone(0x2f4f8f),.05,.55);break}
   case 'terminal':{geo=new THREE.BoxGeometry(w,h,d);material=mat(tone(0x2f8a43),.05,.55);break}
   // A connector housing over the board's own pins (a sealed automotive header): the moulded block, no posts.
-  case 'housing':{// A right-angle header (p.front, p.land): a block over its pin field at the rear, the full width from the
-   // pins out to the mating face. Any other housing is the plain moulded block.
-   if(p.front&&p.land){const rw=Math.min(w,(p.land[0]+2.5)*s),rd=Math.min(d,(p.land[1]+2.5)*s),fd=d-rd,f=p.front;
-    geo=boxes(THREE,[[rw,h,rd,0,0,-f*(d/2-rd/2)],[w,h,fd,0,0,f*(d/2-fd/2)]])}
+  case 'housing':{// A connector housing over the board's own pins, drawn from what the board says of it.
+   // A right-angle header (p.front, p.land): a block over its pin field at the rear, then the full width from the pins
+   // out to the mating face, which is an open shroud. Any other housing with its pins known (p.pinsAt) is a shroud open
+   // at the top; with nothing known, the plain moulded block.
+   const t=Math.max(1.2*s,Math.min(w,h)*.05);
+   if(p.front&&p.land){const rw=Math.min(w,(p.land[0]+2.5)*s),rd=Math.min(d,(p.land[1]+2.5)*s),fd=d-rd,f=p.front,cd=Math.min(fd*.55,16*s),solid=fd-cd,zc=f*(d/2-cd/2);
+    geo=boxes(THREE,[[rw,h,rd,0,0,-f*(d/2-rd/2)],[w,h,solid,0,0,f*(d/2-fd+solid/2)],[w,t,cd,0,h/2-t/2,zc],[w,t,cd,0,-h/2+t/2,zc],[t,h,cd,-w/2+t/2,0,zc],[t,h,cd,w/2-t/2,0,zc]])}
+   else if(p.pinsAt&&p.pinsAt.length){const fl=h*.25;geo=boxes(THREE,[[w,fl,d,0,-h/2+fl/2,0],[w,h,t,0,0,d/2-t/2],[w,h,t,0,0,-d/2+t/2],[t,h,d,-w/2+t/2,0,0],[t,h,d,w/2-t/2,0,0]])}
    else geo=new THREE.BoxGeometry(w,h,d);
    material=mat(tone(0x1c1c1f),.05,.62);break}
   case 'electrolytic':{const r=Math.min(w,d)/2;if(!p.body&&!p.model)h=Math.max(h,r*2*1.5);geo=new THREE.CylinderGeometry(r,r,h,32);material=mat(p.body==='snap-in'?0x18191b:0x26272a,.2,.45);break}
@@ -213,6 +217,22 @@ export function buildBody(THREE,p,s,{mat,partPads}){
     add(mesh,new THREE.CylinderGeometry(r,r,h*.05,20),metal,x,h/2+h*.025,-d*.14);
     add(mesh,new THREE.BoxGeometry(r*1.6,h*.02,r*.26),mat(0x3d4043,.6,.45),x,h/2+h*.055,-d*.14);
     add(mesh,new THREE.BoxGeometry(step*.52,h*.36,d*.04),mat(0x101112,.2,.75),x,-h*.14,d/2+d*.005)}
+   break}
+  case 'housing':{// One contact per real pin, where the copper has it, and its solder tail through the board.
+   if(!p.pinsAt||!p.pinsAt.length)break;
+   const tin=mat(0xc9cdd1,.85,.3),t=Math.max(1.2*s,Math.min(w,h)*.05),f=p.front||0,over=(p.over||0)*s;
+   // A tab as wide as its pad says: a power pin's is wider than a signal pin's.
+   const tab=q=>Math.max(.6,Math.min(2.8,q[2]*.38))*s;
+   if(f&&p.land){const rd=Math.min(d,(p.land[1]+2.5)*s),fd=d-rd,cd=Math.min(fd*.55,16*s),len=cd*.7,vs=p.pinsAt.map(q=>q[1]*f),lo=Math.min(...vs),hi=Math.max(...vs);
+    for(const q of p.pinsAt){const bw=tab(q),x=Math.max(-w/2+t+bw,Math.min(w/2-t-bw,q[0]*s)),v=q[1]*f;
+     // The row nearest the board's edge is the lowest in the face: its pin has the shortest way down.
+     const y=hi>lo?(h/2-t-bw*1.4)-(v-lo)/(hi-lo)*(h-2*t-bw*2.8):0;
+     add(mesh,new THREE.BoxGeometry(bw,bw*.3,len),tin,x,y,f*(d/2-cd+len/2));
+     add(mesh,new THREE.CylinderGeometry(bw*.28,bw*.28,3*s,8),tin,q[0]*s,-h/2-1.5*s,q[1]*s-f*over)}}
+   else{const fl=h*.25,len=h*.6;
+    for(const q of p.pinsAt){const bw=tab(q);
+     add(mesh,new THREE.BoxGeometry(bw*.3,len,bw),tin,q[0]*s,-h/2+fl+len/2,q[1]*s);
+     add(mesh,new THREE.CylinderGeometry(bw*.28,bw*.28,3*s,8),tin,q[0]*s,-h/2-1.5*s,q[1]*s)}}
    break}
   case 'disc':{// Its two leads, from the board up into the disc: a radial part stands on them, it does not float.
    const r=Math.min(w,h)/2,lead=Math.max(.0004,.3*s),len=Math.max(.001,h-r),half=Math.min(pitch/2,r*.8);

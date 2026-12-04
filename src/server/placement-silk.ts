@@ -19,7 +19,7 @@ type Layer = { type: string; side: string; svg: string };
  * pins. Raise either and a board read before is read once more the next time it is looked at, so a saved BoM gets
  * the better placing without being uploaded again.
  */
-const READER = 9;
+const READER = 10;
 export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */
@@ -44,6 +44,8 @@ export type SilkRun = {
   axisOnly: string[];
   /** BoM designators the board prints with a look-alike character (DO1 printed D01): placed, and worth saying. */
   respelt?: PlaceReport["respelt"];
+  /** Connectors whose land is no plain row or grid: every pin's place, pad diameter and drill (SilkPlacement.pins). */
+  pinFields?: Record<string, [number, number, number, number][]>;
   /** Why the board could not be read, when the reading failed: kept so a board that fails is not read on every view. */
   error?: string;
   at: string;
@@ -139,6 +141,7 @@ export async function placeFromSilkscreen(db: Db, revisionId: string, opts: { on
     unchecked: res.report.unchecked,
     axisOnly: res.placements.filter((p) => !p.turn).map((p) => p.refDes),
     ...(res.report.respelt?.length ? { respelt: res.report.respelt } : {}),
+    ...(res.placements.some((p) => p.pins) ? { pinFields: Object.fromEntries(res.placements.filter((p) => p.pins).map((p) => [p.refDes, p.pins!])) } : {}),
     at: new Date().toISOString(),
   };
   await db.$transaction([

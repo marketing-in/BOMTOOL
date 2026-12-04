@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { bodyForLine } from "@/lib/board/bodies";
 import { pinsOf } from "@/lib/board/lands";
+import * as THREE from "three";
+import { buildBody } from "@/vendor/circuitflow/partModels.js";
 
 // One part number from each family the Phase 74 rules read, with what the maker's datasheet says its body is.
 const b = (mpn: string, description = "", pkg = "") => bodyForLine({ mpn, description, pkg, refDes: "X1" });
@@ -99,5 +101,25 @@ describe("electromechanical parts by part number", () => {
     expect(pinsOf(sicma)).toEqual([]);
     expect(b("HOUSE-AUTO-1", "Automotive Connectors 24 WAY PIN HEADER", "HOUSE_24W")).toBeNull();
     expect(b("HOUSE-HDR-1", "PIN HEADER 1X24 2.54MM", "")).toMatchObject({ shape: "header", pins: 24 });
+  });
+});
+
+describe("a connector housing drawn from the board's own pins", () => {
+  const mat = (color: number) => new THREE.MeshStandardMaterial({ color });
+  const build = (extra: Record<string, unknown>) => buildBody(THREE, { ref: "J1", value: "", mpn: "", package: "", type: "other", w: 46.2, d: 40.2, h: 27.3, model: "housing", pins: 6, pitch: 2.54, ...extra }, 0.1, { mat, partPads: () => [] });
+  const pins: [number, number, number][] = [[-5, -3, 2.2], [0, -3, 2], [5, -3, 2.2], [-5, 3, 2.2], [0, 3, 2], [5, 3, 2.2]];
+
+  it("a right-angle header: one contact in the open face and one solder tail per real pin", () => {
+    const { mesh } = build({ front: 1, land: [12.2, 8.2], over: 16, pinsAt: pins });
+    expect(mesh.children).toHaveLength(12);
+    // The tails go down through the board, under the pins' own places.
+    const tails = mesh.children.filter((c: THREE.Object3D) => c.position.y < -1.3);
+    expect(tails).toHaveLength(6);
+    expect(tails.map((c: THREE.Object3D) => Math.round(c.position.x * 10))).toEqual(expect.arrayContaining([-5, 0, 5]));
+  });
+
+  it("a vertical one: a shroud open at the top over the same pins; with no pins known, the plain block", () => {
+    expect(build({ pinsAt: pins }).mesh.children).toHaveLength(12);
+    expect(build({}).mesh.children).toHaveLength(0);
   });
 });

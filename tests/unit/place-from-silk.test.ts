@@ -615,6 +615,10 @@ describe("big through-hole parts named by their CAD footprint (Phase 74)", () =>
     const j1 = at(res, "J1");
     expect(j1?.pads).toBe(12);
     expect(j1?.x).toBeCloseTo(20.05, 1);
+    // Its pin groups in words, and every pin kept with its pad and drill for the housing's contacts and tails.
+    expect(j1?.copper).toBe("12 through-hole pins in 3 groups: 2 × 1×2 at 4.2 mm (Ø1.5 holes) + 2×4 at 3.3 mm (Ø1.2 holes)");
+    expect(j1?.pins).toHaveLength(12);
+    expect(j1?.pins).toContainEqual([10, 10, 2.2, 1.5]);
   });
 });
 

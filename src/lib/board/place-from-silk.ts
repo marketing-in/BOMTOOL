@@ -82,6 +82,11 @@ export type SilkPlacement = {
   confidence: number;
   dnp: boolean;
   footprintId: string;
+  /**
+   * A connector's pin field that is no plain row or grid (pin groups of different pitch, an odd pattern): every pin's
+   * place, pad diameter and drill, mm on the board — what its housing's contacts and solder tails are drawn from.
+   */
+  pins?: [number, number, number, number][];
 };
 
 export type PlaceReport = {
@@ -1018,6 +1023,21 @@ function runningPrefix(f: Footprint, round = false): string {
  * keeps its letters and the rest are numbered by kind.
  */
 /**
+ * The pin groups of a joined land in words: "2 × 1×3 at 4.2 mm (Ø1.5 holes) + 3×6 at 3.33 mm (Ø1.1 holes)". Each group
+ * by what its own copper reads as (rows × columns, pitch) and its drill, alike groups counted once.
+ */
+function groupWords(run: Footprint[]): string {
+  const words = run.map((g) => {
+    const grid = g.read.label.match(/^(\d+×\d+) through-hole, (\d+(?:\.\d+)?) mm$/);
+    const drill = drillOf(g);
+    return `${grid ? `${grid[1]} at ${grid[2]} mm` : `${g.pads.length} pins`}${drill ? ` (Ø${drill} holes)` : ""}`;
+  });
+  const count = new Map<string, number>();
+  for (const w of words) count.set(w, (count.get(w) ?? 0) + 1);
+  return [...count].map(([w, n]) => (n > 1 ? `${n} × ${w}` : w)).join(" + ");
+}
+
+/**
  * A connector whose power and signal pins stand at different spacings (an automotive header: a column of big pins
  * either side of a grid of small ones) is read off the copper as several pin groups side by side. Where a BoM line
  * names a connector of N pins, no one land beside its label has N pins, and pin groups next to each other in one
@@ -1085,7 +1105,7 @@ function joinPinGroups(footprints: Footprint[], labels: SilkLabel[], lines: Plac
       y: r3((b.y0 + b.y1) / 2),
       rotation: along ? 0 : 90,
       pads,
-      read: { pads: pads.length, length: r3(along ? b.x1 - b.x0 : b.y1 - b.y0), width: r3(along ? b.y1 - b.y0 : b.x1 - b.x0), pitch: null, ep: false, tht: true, label: `${pads.length} through-hole pins in ${best.run.length} groups` },
+      read: { pads: pads.length, length: r3(along ? b.x1 - b.x0 : b.y1 - b.y0), width: r3(along ? b.y1 - b.y0 : b.x1 - b.x0), pitch: null, ep: false, tht: true, label: `${pads.length} through-hole pins in ${best.run.length} groups: ${groupWords(best.run)}` },
       kind: "tht-grid",
       tht: true,
       box: b,
@@ -1234,6 +1254,8 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       dnp: lineOf.get(ref)?.dnp ?? false,
       footprintId: f.id,
     };
+    if (f.tht && f.pads.length >= 6 && HOUSING_LAND.test(f.read.label) && kindFor(ref) === "connector")
+      p.pins = f.pads.map((q) => [r3(q.x), r3(q.y), r3(Math.max(q.w, q.h)), r3(q.hole)]);
     // A two-lead part on holes set at an angle (a fuse or a varistor turned to fit) lies along them, not along an axis.
     const slant = slantOf(f);
     if (slant !== null) {
@@ -1451,9 +1473,12 @@ export function bodyOnLand(refDes: string, copper: { label: string; length: numb
  * such connectors usually are. The maker's own body comes first wherever it is known; this is what the copper alone
  * can say, and it says so in the 3D view by its plain shape.
  */
+/** A drilled land that is no plain row or grid: pin groups joined into one, or a pattern nothing names. */
+const HOUSING_LAND = /^\d+ through-hole (?:pins in \d+ groups\b.*|pads)$/;
+
 function housingOnPins(copper: { label: string; length: number | null; width: number | null; pads: number | null }): BodySpec | null {
   const [l, w, pads] = [copper.length ?? 0, copper.width ?? 0, copper.pads ?? 0];
-  if (pads < 6 || !(l > 0) || !(w > 0) || !/^\d+ through-hole (?:pins in \d+ groups|pads)$/.test(copper.label)) return null;
+  if (pads < 6 || !(l > 0) || !(w > 0) || !HOUSING_LAND.test(copper.label)) return null;
   const [long, short] = [Math.max(l, w) + 2.5, Math.min(l, w) + 2.5];
   return { kind: "connector", shape: "housing", length: Math.round(long * 100) / 100, width: Math.round(short * 100) / 100, height: Math.round(Math.max(4, Math.min(13, short * 0.6)) * 100) / 100, color: "#1c1c1f", pins: pads, pitch: 2.54 };
 }

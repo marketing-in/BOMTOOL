@@ -112,7 +112,7 @@ export function toCircuitflowBoard(data: ViewerData, { dnp = false }: { dnp?: bo
       // The studio second-guesses capacitors from their value (a 10 µF chip becomes a can): a body we know wins.
       const model = studioModel(p.body) ?? (p.body.kind === "chip" && "body" in part ? "passive" : null);
       const named = model
-        ? { model, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, ...(p.body.band ? { band: p.body.band } : {}), ...(p.body.bands ? { bands: p.body.bands } : {}), ...(p.body.hardware ? { hardware: p.body.hardware } : {}), ...(p.body.outline ? { outline: p.body.outline } : {}), ...(p.body.front && p.body.land ? { front: p.body.front, land: p.body.land } : {}), shape: round ? "cyl" : "box", ...(p.body.height > 0 ? { h: p.body.height } : {}), ...(model === "heatsink" ? sinks.get(p.refDes) : {}) }
+        ? { model, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, ...(p.body.band ? { band: p.body.band } : {}), ...(p.body.bands ? { bands: p.body.bands } : {}), ...(p.body.hardware ? { hardware: p.body.hardware } : {}), ...(p.body.outline ? { outline: p.body.outline } : {}), ...(p.body.front && p.body.land ? { front: p.body.front, land: p.body.land, over: p.body.over ?? 0 } : {}), ...(p.body.pinsAt ? { pinsAt: p.body.pinsAt } : {}), shape: round ? "cyl" : "box", ...(p.body.height > 0 ? { h: p.body.height } : {}), ...(model === "heatsink" ? sinks.get(p.refDes) : {}) }
         : round
           ? { shape: "cyl" }
           : {};
