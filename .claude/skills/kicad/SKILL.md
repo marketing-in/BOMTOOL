@@ -25,7 +25,9 @@ curl -sS -L -A "docs-reader" "https://raw.githubusercontent.com/KiCad/kicad-sour
   -o ".tools/kicad-source/<path>"
 ```
 
-`pcbnew/exporters/place_file_exporter.cpp` and `gerber_placefile_writer.cpp` are already there (master of 7 Dec 2026).
+Already there (master of 7 Dec 2026): `pcbnew/exporters/place_file_exporter.cpp`, `gerber_placefile_writer.cpp`,
+`gendrill_excellon_writer.cpp`, `gerber_jobfile_writer.cpp`, `pcbnew/pcbplot.cpp`, `common/gbr_metadata.cpp` and
+`gerbview/X2_gerber_attributes.cpp`. Only the first two have been read for the facts below.
 
 | File KiCad writes or reads | Source file |
 | --- | --- |
