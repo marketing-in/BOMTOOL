@@ -393,7 +393,7 @@ const byWeight = (a: RefNote, b: RefNote) => (a.level === b.level ? NOTE_ORDER.i
  * sold long to be cut to the board ("1 X 40 BERG STICK") has as many posts as the board wants; an exposed pad or a
  * power tab may add one, and so may a crystal's can (a pad its case is soldered or strapped to).
  */
-function pinsFit(body: Pick<BodySpec, "kind" | "shape" | "pins">, pins: number): boolean {
+export function pinsFit(body: Pick<BodySpec, "kind" | "shape" | "pins">, pins: number): boolean {
   if (body.shape === "header" && body.pins >= 20 && pins < body.pins) return true;
   const extra = body.kind === "leadless" || body.shape === "dpak" || body.shape === "sot223" || body.shape === "hc49" || body.kind === "quad" ? 1 : 0;
   return pins >= body.pins && pins <= body.pins + extra;

@@ -48,6 +48,8 @@ export function drilledLands(b: BodySpec): Land[] | null {
     case "to220":
       return grid(Math.max(2, b.pins || 3), 1, pitch || 2.54, 0, 1.8);
     case "to92":
+      // The middle lead bent out of the row (a triangle of holes): the outer two a pitch either side of it.
+      if (b.bend && b.pins === 3) return [{ x: -pitch, y: 0, d: 1.2 }, { x: 0, y: b.bend, d: 1.2 }, { x: pitch, y: 0, d: 1.2 }];
       return grid(Math.max(2, b.pins || 3), 1, pitch || 1.27, 0, 1.2);
     case "terminal": {
       // One pin a pole, unless the land was drilled for more (two solder pins a pole).
@@ -78,6 +80,8 @@ export function drilledLands(b: BodySpec): Land[] | null {
 
 /** Every pin of a part as a point in its own frame: its drilled lands, else the pads its kind is soldered to. */
 export function pinsOf(b: BodySpec): { x: number; y: number }[] {
+  // Drawn the size of its land because nothing describes it: its pins are the board's own pads.
+  if (b.noPins) return [];
   const lands = drilledLands(b);
   if (lands) return lands.map((q) => ({ x: q.x, y: q.y }));
   return padsFor(b).map((q) => ({ x: q.x, y: q.y }));

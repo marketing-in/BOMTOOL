@@ -23,7 +23,7 @@ import { RESISTOR_BODY } from "./resistor-colours";
 import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 10;
+export const PART_BODIES_VERSION = 11;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -660,6 +660,11 @@ const DIODE_BY_NUMBER: [RegExp, string][] = [
   [/^(?:1N4148W(?!S)|MBR05[2-4]0|B05[2-4]0W)/, "SOD-123"],
   // SMA (DO-214AC): S1A–S1M, ES1, US1, RS1, SS12–SS16.
   [/^(?:SS1[2-6]|ES1[A-J]|US1[A-M]|RS1[A-M]|S1[A-M])(?![0-9])/, "SMA"],
+  // The same rectifier families one and two cases up, as every maker numbers them (Vishay, Diodes Inc., onsemi):
+  // S2A–S2M, ES2, RS2 are SMB (DO-214AA); S3A–S3M, ES3, RS3 are SMC (DO-214AB). A letter must follow the figure,
+  // and no figure the letter ("RS232", "S3C2440" are no diodes). SS2x / SS3x are left out: makers differ on the case.
+  [/^(?:ES2[A-J]|RS2[A-M]|S2[A-M])(?![0-9])/, "SMB"],
+  [/^(?:ES3[A-J]|RS3[A-M]|S3[A-M])(?![0-9])/, "SMC"],
   // ST's Transil families by case: SM6T DO-214AA, SM15T DO-214AB.
   [/^SM6T\d/, "SMB"],
   [/^SM15T\d/, "SMC"],

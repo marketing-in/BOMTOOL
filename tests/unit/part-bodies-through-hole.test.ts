@@ -49,6 +49,10 @@ describe("package words as people type them", () => {
     // NXP's name for MiniMELF, and a TVS series named for its case.
     expect(size(body("", "DIODE SWITCHING 75V 0.2A LLDS", "D2"))?.[2]).toBe(3.5);
     expect(size(body("", "TVS DIODE, Package: SMCJ,", "D3"))?.[2]).toBe(6.9);
+    // Rectifier families by case (Phase 80): S1 SMA, S2 SMB, S3 SMC — a letter after the figure, no figure after it.
+    expect([diodeCaseOf("S2G"), diodeCaseOf("ES2D-13"), diodeCaseOf("RS3M"), diodeCaseOf("S3B")]).toEqual(["SMB", "SMB", "SMC", "SMC"]);
+    expect([diodeCaseOf("RS232XYZ"), diodeCaseOf("S3C2440"), diodeCaseOf("S2")]).toEqual([null, null, null]);
+    expect(size(body("S2G", "1.5A SURFACE MOUNT RECTIFIER", "D4"))).toEqual(["molded", null, 4.3, 3.6, 2.3, 2]);
   });
 
   it("reads a PLCC by its pins and an IXYS power part by the letter for its case", () => {

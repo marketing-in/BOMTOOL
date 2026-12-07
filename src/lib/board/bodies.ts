@@ -100,6 +100,17 @@ export type BodySpec = {
   hardware?: { d: number; length: number; stud: number; form: string };
   /** A power module's outline (src/knowledge/mechanical.ts POWER_MODULES), for its terminals, holes and pins. */
   outline?: ModuleOutline;
+  /**
+   * A three-lead part whose middle lead is bent out of the row (a TO-92 on a triangle of holes): how far, mm, towards
+   * the body's +width. The outer leads stand `pitch` either side of the middle (`leadsOnCopper`).
+   */
+  bend?: number;
+  /**
+   * A part nothing describes — drawn the size of the land it stands on, or as a small block where the file puts it
+   * when it stands on none: it has no pin layout of its own. Its pins are the board's pads, and none are invented
+   * for it (src/lib/board/drawn-body.ts).
+   */
+  noPins?: boolean;
 };
 
 /** Shapes that are mechanical parts: no pads, no leads, not soldered, not compared with a land. */
@@ -240,7 +251,9 @@ export function bodyFromCopper(c: CopperFacts, packages: PkgLike[], opts: { cate
   if (/^(?:QFP)/.test(label)) return { kind: "quad", length: Math.max(1, L - 2.6), width: Math.max(1, W - 2.6), height: 1.4, color: BLACK, pins, pitch };
   if (/^(?:QFN|DFN)/.test(label)) return { kind: "leadless", length: Math.max(1, L - 0.4), width: Math.max(1, W - 0.4), height: 0.85, color: BLACK, pins, pitch };
   if (/^BGA/.test(label)) return { kind: "array", length: L + 0.6, width: W + 0.6, height: 1.2, color: BLACK, pins, pitch };
-  if (/^(?:SOIC|TSSOP)/.test(label)) return { kind: "gullwing", length: long - 0.2, width: Math.max(1, short - 2.4), height: 1.5, color: BLACK, pins, pitch };
+  // Two rows of pads under 3.2 mm across are no gull-wing package (the narrowest stands on over 4 mm): a chip
+  // resistor array or the like, drawn the size of its land by the caller.
+  if (/^(?:SOIC|TSSOP)/.test(label)) return short < 3.2 ? null : { kind: "gullwing", length: long - 0.2, width: Math.max(1, short - 2.4), height: 1.5, color: BLACK, pins, pitch };
   if (/^4-pad/.test(label)) return { kind: "crystal", length: long, width: short, height: Math.max(0.45, short * 0.35), color: "#c9ccd2", pins: 4, pitch: Math.round(long * 60) / 100 };
   if (/through-hole/.test(label)) return null;
   return null;
@@ -268,16 +281,54 @@ export function headerOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"
   return { ...body, length: r2(cols * pitch), width: r2(rows * pitch) };
 }
 
+/** What the copper under a part says, as far as its pins go: the label always, the land's extent where it is kept. */
+type OnCopper = Pick<CopperFacts, "label"> & Partial<CopperFacts>;
+
+/** Radial parts standing on two leads: a can, a disc, a leaded LED, a buzzer, a crystal can. */
+const RADIAL_LEADS: ReadonlySet<BodyShape> = new Set<BodyShape>(["electrolytic", "disc", "led", "buzzer", "hc49"]);
+
+/**
+ * A TO-92 on the holes drilled for it. Its three leads leave the body 1.27 mm apart and are formed to the board: in
+ * a row at 1.27 or 2.54 mm, or — on most hand-soldered and older boards — the outer two 5.08 mm apart with the
+ * middle one bent 2.54 mm out of the row (a triangle of holes, room for a track between them). The land says which:
+ * a row reads "1×3 through-hole, 2.54 mm"; a triangle, read along its outer two, "3 through-hole pads, 5.08 mm" with
+ * an extent across that is the bend plus one pad.
+ */
+function bentOnCopper(body: BodySpec, copper: OnCopper | null | undefined): BodySpec {
+  if (body.pins !== 3 || !copper) return body;
+  const row = copper.label.match(/^1×3 through-hole, (\d+(?:\.\d+)?) mm/);
+  if (row) return Number(row[1]) >= 1.2 && Number(row[1]) <= 2.6 ? { ...body, pitch: Number(row[1]) } : body;
+  const outer = copper.label.match(/^3 through-hole pads, (\d+(?:\.\d+)?) mm/);
+  if (!outer || !copper.length || !copper.width) return body;
+  const span = Number(outer[1]);
+  const pad = copper.length - span;
+  const bend = Math.round((copper.width - pad) * 100) / 100;
+  if (!(span >= 2.4 && span <= 5.2) || !(pad > 0.5) || !(bend >= 1 && bend <= 3)) return body;
+  return { ...body, pitch: span / 2, bend };
+}
+
 /**
  * An axial part on the holes drilled for it. Its leads are bent to the board, so the spacing of its pins is the
  * land's and never the part's own: a quarter-watt resistor sits on 7.5, 10 or 15 mm as the designer chose. The body
  * keeps its size, shortened only when the holes leave less room than the family's usual body needs (a small-size
  * 2 W resistor on 15 mm). Only on a two-hole land; any other body, and any other copper, comes back as it is.
  */
-export function leadsOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec {
-  if (body.shape !== "axial") return body;
+export function leadsOnCopper(body: BodySpec, copper: OnCopper | null | undefined): BodySpec {
+  if (body.shape === "to92") return bentOnCopper(body, copper);
   const m = copper?.label.match(/^1×2 through-hole, (\d+(?:\.\d+)?) mm/);
   const pitch = m ? Number(m[1]) : 0;
+  // A TO-220 on two holes 5.08 mm apart is the two-lead kind (a diode, a power resistor): its outer leads, no middle one.
+  if (body.shape === "to220") {
+    if (body.pins === 3 && Math.abs(pitch - 5.08) <= 0.3) return { ...body, pins: 2, pitch };
+    // Three leads in a row 5.45 mm apart are the larger case (TO-247 / TO-3P): 15.9 × 5 mm, standing 24.5 mm.
+    const wide = copper?.label.match(/^1×3 through-hole, (\d+(?:\.\d+)?) mm/);
+    if (body.pins === 3 && wide && Math.abs(Number(wide[1]) - 5.45) <= 0.25 && Math.abs(body.pitch - 5.45) > 0.25) return { ...body, pitch: 5.45, length: 15.9, width: 5, height: 24.5 };
+    return body;
+  }
+  // A radial part's two leads are wires too: formed out to holes a little wider than the part, never further than
+  // they can reach (a 5 mm can on 5 mm holes; not on 10 mm ones — that land is another part's, and stays a fault).
+  if (body.shape && RADIAL_LEADS.has(body.shape) && body.pins <= 2) return pitch >= 1.5 && pitch <= Math.max(body.length, body.width) + 2.5 && Math.abs(pitch - body.pitch) > 0.05 ? { ...body, pitch } : body;
+  if (body.shape !== "axial") return body;
   if (!(pitch >= 2)) return body;
   // Room for the bend at each end: a lead leaves the body straight for about a millimetre before it turns down.
   const room = pitch - 2.4;
@@ -298,10 +349,10 @@ export function terminalOnCopper(body: BodySpec, copper: Pick<CopperFacts, "labe
 }
 
 /** A body corrected by the copper it sits on, where the copper knows better: a header's rows, an axial part's lead spacing, a terminal block's solder pins. */
-export const fitToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(headerOnCopper(body, copper), copper), copper);
+export const fitToCopper = (body: BodySpec, copper: OnCopper | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(headerOnCopper(body, copper), copper), copper);
 
 /** The same without touching a header's rows: where the pins stand on this land. */
-export const pinsToCopper = (body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(body, copper), copper);
+export const pinsToCopper = (body: BodySpec, copper: OnCopper | null | undefined): BodySpec => terminalOnCopper(leadsOnCopper(body, copper), copper);
 
 /**
  * Package names as people type them, written the way the part rules read them: "SOT 23" is SOT-23, "TO 92" TO-92,

@@ -1,6 +1,6 @@
 ---
 name: bom-verification
-description: Verify a customer's BoM and its Gerbers the way this EMS platform does — columns read (MPN, maker, CAD footprint, designators, quantity, distributor part numbers such as Digi-Key / Mouser / LCSC), every line checked (part number against description and package, package conflicts, makers, distributor PNs, custom parts), the board's silkscreen placements and copper checked against the BoM — and turn whatever the app does not know yet into knowledge entries with tests. Use whenever the user gives a BoM (xlsx / csv) with or without a Gerber zip / rar and asks to verify, validate, check, read or "make it refined", says "every BoM I give is like this file", or uploads a BoM whose lines come out unmatched, mis-read or flagged wrongly. Also use when a board's parts come out placed wrongly from its Gerbers (a name on the wrong land, connectors or pin parts not found, transistors or opto-couplers split, a buzzer or other part 'could not be compared'), or when the user asks to make the reader or this skill better: it draws a placement picture to see every fault, fixes the reader with a made-up board as test, and checks no other board got worse.
+description: Verify a customer's BoM and its Gerbers the way this EMS platform does — columns read (MPN, maker, CAD footprint, designators, quantity, distributor part numbers such as Digi-Key / Mouser / LCSC), every line checked (part number against description and package, package conflicts, makers, distributor PNs, custom parts), the board's silkscreen placements and copper checked against the BoM — and turn whatever the app does not know yet into knowledge entries with tests. Use whenever the user gives a BoM (xlsx / csv) with or without a Gerber zip / rar and asks to verify, validate, check, read or "make it refined", says "every BoM I give is like this file", or uploads a BoM whose lines come out unmatched, mis-read or flagged wrongly. Also use when a board's parts come out placed wrongly from its Gerbers (a name on the wrong land, connectors or pin parts not found, transistors or opto-couplers split, a buzzer or other part 'could not be compared'; parts on the right land but turned or shifted so their pins miss the pads, in the 3D view of a board placed from a position / XY file), or when the user asks to make the reader or this skill better: it draws a placement picture to see every fault, fixes the reader with a made-up board as test, and checks no other board got worse.
 ---
 
 # BoM + Gerber verification
@@ -110,7 +110,7 @@ A board is done when this list is empty or every line left is one of the last tw
 
 PADS and Allegro reports ("RefDes, Pins, Layer, Orient., X, Y, SMD", in mils, no footprint column) say how many pads
 each part has and whether it is through-hole. `src/lib/board/centroid.ts` reads both (`pins`, `mount`; Placement
-columns of the same names) and the aligner (`src/server/placement-align.ts`, `ALIGNER` 6) uses them:
+columns of the same names) and the aligner (`src/server/placement-align.ts`) uses them:
 
 | The part | What puts it right | Where |
 | --- | --- | --- |
@@ -148,6 +148,43 @@ scored 0 of 998. What both sides do say is now compared (`footprint-match.ts`):
 
 Left to check by eye on purpose: custom parts (a transformer, "INDUCTOR … (custom)"), cable assemblies, open and
 shorted jumpers with no body, and lines whose words are another line's (a slipped BoM).
+
+### On the right land but drawn wrongly: pins off the pads (Phase 80)
+
+A board placed from a position file can match its BoM and still look wrong: ICs across their pads, cans beside their
+holes. The footprint check does not see it — only this step does. The rule of the house: **the land is what is
+built**. A file's rotation is in its CAD library's frame (which way an SOIC's rows or a can's leads lie at 0° is the
+library's choice; PADS, Allegro, Altium and KiCad differ), so it is never believed against the pads.
+
+Order of work, every time:
+
+1. `scripts/pins-on-pads.ts --all` before touching anything; keep the output. Boards read from their silkscreen
+   should show 0 — a fault only on position-file boards is in `src/server/placement-align.ts`.
+2. Read the summary **by kind of body**, not the parts. One kind mostly "turned 90°" is one rule, not fifty parts.
+3. For the parts left, dump what the app knows — the file's pins and mount, `snap`, the copper label and extent,
+   the body drawn — and sort them into causes. Fix a cause where the table says.
+4. Re-align (`alignPlacements`), run the check again, and the footprint check's counts: they must not drop.
+5. Run the aligner twice on one board: the counts must be the same both times.
+
+| The check says | Cause | Rule, and where |
+| --- | --- | --- |
+| A whole kind "turned 90°" (gullwing, electrolytic, to220, dip, axial) | The file's zero is not ours; a near-square land does not show which way the part lies | `placement-snap.ts` `turnToPins`, the aligner's last stage (`ALIGNER` 8): every quarter turn tried with the body the viewer draws, the most pins on copper wins |
+| Two turns seat alike | Nothing on the pads says which | In order: the one square pad among round ones is pin 1; the silkscreen reading's turn (`hints`); the turn the same body on that side was given by those signs; the file's angle; a quarter turn anticlockwise. Never a guess per board |
+| A two-lead part "off its land", its copper "2 through-hole pads" with no pitch | Two holes set at an angle | `turnToPins` lays it along them (45°, or 4° off an axis); read along them the land is "1×2 through-hole, N mm" |
+| A part drawn as what its line says on a land that cannot be it (a resistor as a TO-220) | The BoM's words slipped a row, and with a position file no silkscreen reading reports it | `drawn-body.ts` `contradicts`: the file's pin count or SMD / THT against the described part → the land is drawn. A connector may have four mounting pads more; a module or a guess contradicts nothing |
+| A 3 × 3 mm block with two pins on a land of four holes | The last-resort guess | `drawnBody`: a part nothing describes is the size of its land, with no pins invented (`BodySpec.noPins`) |
+| Fiducials, holes, solder links, test points as parts | In the file, on no BoM line | `board-view.ts` `bomNamesTheFile`: not fitted (dashed) when the BoM names most of the file's designators |
+| All `to92` "pitch or pin count differs" | Middle lead bent out: a triangle of holes | `bodies.ts` `bentOnCopper`, `lands.ts` (`bend`) |
+| `to220` on two holes, or on three 5.45 mm apart | A two-lead TO-220; a TO-247 | `bodies.ts` `leadsOnCopper` |
+| Cans, discs, LEDs a little beside their holes | Radial leads are formed to the holes too | `leadsOnCopper` (`RADIAL_LEADS`), no further than the part's size + 2.5 mm — beyond that the land is another part's and stays a fault |
+| An eight-pad resistor array drawn as a TSSOP | Two rows under 3.2 mm across are no gull-wing | `bodyFromCopper` gives nothing; the land's size is drawn |
+| Counts that differ from run to run | Input order from the database | `placement-align.ts`: `orderBy` on placements and lines. Any new query the aligner makes needs one |
+
+The body the aligner turns must be the body the viewer draws: both call `drawnBody` (src/lib/board/drawn-body.ts).
+A new way to choose a body goes there, never in one of the two.
+
+Stays off its pads on purpose, and is said so in the report: relays, transformers and modules (no standard pin
+layout), a part on no land ("kept", "off-copper"), a part whose leads cannot reach its holes.
 
 ## 4. Know every part by what it is
 

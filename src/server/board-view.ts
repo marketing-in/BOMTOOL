@@ -3,11 +3,12 @@ import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
-import { MECHANICAL_SHAPES, bodyFor, bodyForLine, bodyFromCopper, fitToCopper, pinsToCopper, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
+import { MECHANICAL_SHAPES, bodyFor, bodyForLine, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
 import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
-import { bodyOnLand, landWords } from "@/lib/board/place-from-silk";
+import { landWords } from "@/lib/board/place-from-silk";
+import { drawnBody, type FiledPart } from "@/lib/board/drawn-body";
 import { resolveMount } from "@/lib/board/mount";
-import { bodyFromFootprint, kindForLine, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
+import { bodyFromFootprint, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
 import { analyseBox, type KitLine } from "@/lib/board/box";
 import { EDGE_KEEPOUT, resistorCode } from "@/lib/board/artwork";
@@ -28,7 +29,7 @@ import type { ViewerData, ViewerPart, ViewerRouteStep } from "@/components/viewe
 import { slimArtwork } from "@/server/board-art";
 import { alignedOnce } from "@/server/workflow";
 import { kicadLook } from "@/lib/board/kicad-look";
-import { NOT_MANUAL } from "@/lib/board/manual-snap";
+import { MANUAL, NOT_MANUAL } from "@/lib/board/manual-snap";
 import { silkRunOf } from "@/server/placement-silk";
 
 type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
@@ -132,40 +133,10 @@ export async function viewerDataWithAnalysis(
     return out;
   };
 
-  // The 3D body: the part's package; else what the BoM line's own words describe (an aluminium can, a finned
-  // heatsink, a Mini-Fit header — src/knowledge/part-bodies.ts); else what the copper under it reads as (a known
-  // package, or sized from its pads); else the footprint's name. A footprint name we cannot size is a 3 × 3 mm guess
-  // the copper beats.
+  // The 3D body (src/lib/board/drawn-body.ts): the same one the aligner turned the part to its pads by.
   const offBom = new Set((silkRunOf(board?.alignment)?.mismatches ?? []).map((m) => m.refDes));
-  const bodyOf = (ref: string, pkg: (typeof packages)[number] | null, line: (typeof a.lines)[number] | null, footprint: string | null, copper: CopperFacts | null): BodySpec => {
-    const p = line?.part ?? null;
-    // A line the board contradicts (the reading reported it: SilkRun.mismatches — a description that slipped a row, a
-    // package from an older issue): the land is what is built, so the land is drawn, not the line's words.
-    if (offBom.has(ref) && copper) {
-      const onCopper = bodyFromCopper(copper, packages, { category: p?.category.slug ?? null });
-      if (onCopper) return onCopper;
-    }
-    // The customer's own words first: what their line names is what goes on the board. A catalogue part we matched
-    // to the line may be our guess (matched by value, say), so its package and part number come after.
-    const own = line?.rawMpn || line?.rawDescription || line?.rawPackage ? bodyForLine({ mpn: line?.rawMpn, description: line?.rawDescription, pkg: line?.rawPackage ?? footprint, refDes: ref }) : null;
-    if (own) return fitToCopper(own, copper);
-    // A catalogue axial package knows its body, not how far apart this board's holes are.
-    if (pkg) return pinsToCopper(bodyFor(pkg, { category: p?.category.slug ?? null, mpn: p?.mpn }), copper);
-    const said = bodyForLine({ mpn: p?.mpn ?? line?.rawMpn, description: p?.description ?? line?.rawDescription, pkg: line?.rawPackage ?? footprint, refDes: ref });
-    // A header's line seldom says one row or two; its drilled pads do.
-    if (said) return fitToCopper(said, copper);
-    // No words that describe the part (a BoM made from a quick look): its designator and its land say between them
-    // what it is, as the quick look drew it.
-    const onLand = copper ? bodyOnLand(ref, copper) : null;
-    if (onLand) return onLand;
-    const fromName = footprint ? bodyFromFootprint(footprint, footprintKind(ref, footprint)) : null;
-    if (fromName && !(fromName.kind === "generic" && fromName.length === 3 && fromName.width === 3)) return fromName;
-    const fromCopper = copper ? bodyFromCopper(copper, packages, { category: p?.category.slug ?? null }) : null;
-    if (fromCopper) return fromCopper;
-    // A catalogue part with no package: its category says what it looks like (a connector, a relay, a can).
-    if (p) return bodyFor(null, { category: p.category.slug, mpn: p.mpn });
-    return fromName ?? bodyFor(null);
-  };
+  const bodyOf = (ref: string, pkg: (typeof packages)[number] | null, line: (typeof a.lines)[number] | null, footprint: string | null, copper: CopperFacts | null, file: FiledPart | null): BodySpec =>
+    drawnBody({ ref, pkg, line, footprint, copper, packages, offBom: offBom.has(ref), file });
 
   // What the process route needs to know about each designator.
   const routeInfo = new Map<string, Omit<RoutePart, "refDes" | "side" | "dnp">>();
@@ -173,7 +144,12 @@ export async function viewerDataWithAnalysis(
   const pinFields = new Map<string, [number, number, number][]>(
     Object.entries(silkRunOf(board?.alignment)?.pinFields ?? {}).map(([ref, pins]) => [ref, pins.map(([px, py, d]) => [px - box.x - box.w / 2, py - box.y - box.h / 2, d] as [number, number, number])]),
   );
-  const toPart = (ref: string, x: number, y: number, rotation: number, side: "TOP" | "BOTTOM", footprint: string | null, lineId: string | null, copper: CopperFacts | null = null): ViewerPart => {
+  // The BoM names the designators the placement file places (most of them): then one it leaves out is left out on
+  // purpose. A BoM with no designator column, or one lettered another way, says nothing of what is fitted.
+  const filed = placements.filter((pl) => pl.snap !== "silk" && pl.snap !== MANUAL);
+  const bomNamesTheFile = filed.length > 0 && filed.filter((pl) => (pl.bomLineId && byLine.has(pl.bomLineId)) || lineByRef.has(pl.refDes)).length >= 0.5 * filed.length;
+  // `fromFile`: a placement file gave the part (not the silkscreen reading, not a mark made by hand).
+  const toPart = (ref: string, x: number, y: number, rotation: number, side: "TOP" | "BOTTOM", footprint: string | null, lineId: string | null, copper: CopperFacts | null = null, fromFile = false, file: FiledPart | null = null): ViewerPart => {
     const line = (lineId && byLine.get(lineId)) || lineByRef.get(ref) || null;
     const p = line?.part ?? null;
     const extra = line && p ? enrich(line) : { kind: null, supply: null, risk: null };
@@ -182,7 +158,7 @@ export async function viewerDataWithAnalysis(
     // Neither says: a part placed on its pads is through-hole when its pads are drilled.
     const onPads = copper?.label ? (/through-hole|^DIP-/.test(copper.label) ? "THT" : "SMD") : null;
     const scores = line?.scores ?? null;
-    const body = bodyOf(ref, pkg, line, footprint, copper);
+    const body = bodyOf(ref, pkg, line, footprint, copper, file);
     // The catalogue marks every part SMD until someone says otherwise: the line's own words, the drilled pads and
     // the body decide before it does (src/lib/board/mount.ts).
     // A screw, standoff or the module the board sits on is fitted by hand at assembly, not placed on a line.
@@ -231,7 +207,9 @@ export async function viewerDataWithAnalysis(
       shortfall: line?.shortfall ?? 0,
       bestUnit: line?.bestAuthorised?.unit ?? null,
       landedUnit: line?.bestAuthorised?.landedUnit ?? null,
-      dnp: line?.dnp ?? false,
+      // A designator the placement file lists and no BoM line names (a fiducial, a hole, a solder link, an alternate
+      // footprint) is not a part to fit: the BoM says what is built. Drawn dashed, as the not-fitted lines are.
+      dnp: line ? line.dnp : fromFile && bomNamesTheFile && !body.hardware,
       alternates: p ? alternates.filter((x) => x.partId === p.id).slice(0, 4).map((x) => ({ partId: x.altPartId, mpn: x.altPart.mpn, type: x.type })) : [],
       imageUrl: webUrl(p?.imageUrl),
       datasheetUrl: webUrl(p?.datasheetUrl),
@@ -244,7 +222,7 @@ export async function viewerDataWithAnalysis(
   let routeSource: ViewerPart[];
   let approximateLayout = false;
   if (placements.length) {
-    parts = placements.map((pl) => toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, pl.side === "BOTTOM" ? "BOTTOM" : "TOP", pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null));
+    parts = placements.map((pl) => toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, pl.side === "BOTTOM" ? "BOTTOM" : "TOP", pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null, pl.snap !== "silk" && pl.snap !== MANUAL, { pins: pl.pins, mount: pl.mount }));
     routeSource = parts;
   } else {
     // No centroid: shelf-pack every placed RefDes, biggest first, inside the board outline.
@@ -333,12 +311,6 @@ export async function viewerDataWithAnalysis(
 /** Puts names on a route step's machine and article for display. */
 function nameStep(s: ReturnType<typeof buildRoute>[number]): ViewerRouteStep {
   return { ...s, machineName: s.machine ? dictEntry(s.machine)?.name ?? null : null, articleTitle: s.article ? ARTICLES.find((a) => a.slug === s.article)?.title ?? null : null };
-}
-
-/** What a designator says a footprint holds (K relay, J connector …), for a line that has no part yet. */
-function footprintKind(ref: string, footprint: string) {
-  const k = kindForLine(ref, footprint, null, null);
-  return k && k !== "passive" ? k : undefined;
 }
 
 /**

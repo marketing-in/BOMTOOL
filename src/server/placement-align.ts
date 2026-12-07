@@ -6,7 +6,7 @@
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
-import { onLandOfItsPins, onPrintedLand, snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
+import { onLandOfItsPins, onPrintedLand, snapPlacements, turnToPins, type PinsAt, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
 import { findFootprints } from "@/lib/board/footprints";
 import { bodyFor, bodyForLine, packageFromFootprint } from "@/lib/board/bodies";
 import { readBoardOnSilk, wordsOfAnother } from "@/lib/board/place-from-silk";
@@ -14,6 +14,9 @@ import { kicadBody } from "@/lib/board/kicad-body";
 import { bodyFromFootprint, kindForLine, mountFromFootprint } from "@/lib/board/find-parts";
 import { expandRefDes } from "@/lib/refdes";
 import { FROM_FILES } from "@/lib/board/manual-snap";
+import { drawnBody } from "@/lib/board/drawn-body";
+import { pinsOf } from "@/lib/board/lands";
+import { silkRunOf } from "@/server/placement-silk";
 
 type Db = PrismaClient;
 type Layer = { type: string; side: string; svg: string };
@@ -30,9 +33,10 @@ type Layer = { type: string; side: string; svg: string };
  * read; a part still on no land, or on fewer pads than it has, takes the one land of exactly its pin count that its
  * point stands on or right by (Phase 78). 7: a part the file says is SMD takes no drilled pad; the silkscreen's land
  * does not take a part off a land of exactly its pin count, nor stand it on a land another part's point is the middle
- * of (Phase 79).
+ * of (Phase 79). 8: last, a part whose own pins miss its land's pads is turned (any quarter turn) and seated until
+ * they stand on them — the file's rotation is in its CAD library's frame, not ours (Phase 80).
  */
-export const ALIGNER = 7;
+export const ALIGNER = 8;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -70,9 +74,12 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
   if (!board || board.source !== "gerber" || !board.layers.length) return null;
   const [placements, lines, packages] = await Promise.all([
     // Parts placed from the silkscreen and the pads (Phase 45) already sit on their footprint's centre: not touched.
-    db.placement.findMany({ where: { revisionId, ...FROM_FILES } }),
+    // In a set order: where two parts fit a pad alike, the first takes it — the same one on every run, not whichever
+    // row the database happens to return first after the last run rewrote them.
+    db.placement.findMany({ where: { revisionId, ...FROM_FILES }, orderBy: [{ refDes: "asc" }, { id: "asc" }] }),
     db.bomLine.findMany({
       where: { revisionId },
+      orderBy: [{ lineNo: "asc" }, { id: "asc" }],
       select: { id: true, refDes: true, rawPackage: true, rawMpn: true, rawDescription: true, dnp: true, part: { select: { mpn: true, description: true, category: { select: { slug: true } }, package: true } } },
     }),
     db.package.findMany({ select: { name: true, family: true, lengthMm: true, widthMm: true, heightMm: true, pinCount: true, pitchMm: true } }),
@@ -125,20 +132,40 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     };
   });
   const res = snapPlacements(input, pads);
+  // The way round the silkscreen reading set each part it placed, where that is where the part ends up.
+  const hints = new Map<string, number>();
   // A part the file places but no land was found for: the land the silkscreen prints its designator at, where that is
   // where the file puts it (onPrintedLand).
   if (all.some((l) => l.type === "silkscreen")) {
     try {
       const silk = readBoardOnSilk(all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill"), placeLines);
       const lands = new Map(silk.footprints.map((f) => [f.id, f]));
-      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), { x: p.x, y: p.y, length: p.length, width: p.width, pads: p.pads, tht: p.tht, copper: p.copper, pins: lands.get(p.footprintId)?.pads ?? [] }]));
+      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), { x: p.x, y: p.y, length: p.length, width: p.width, pads: p.pads, tht: p.tht, copper: p.copper, pins: lands.get(p.footprintId)?.pads ?? [], rotation: p.rotation }]));
       res.parts = onPrintedLand(res.parts, input, printed, res.registration);
       // The lands as the copper alone groups them as well: an outline drawn round two parts can join their pads.
       res.parts = onLandOfItsPins(res.parts, placements, [...silk.footprints, ...findFootprints(pads)], res.registration);
+      for (const s of res.parts) {
+        const at = printed.get(s.refDes.toUpperCase());
+        if (at && Math.hypot(at.x - s.x, at.y - s.y) <= Math.max(1, 0.25 * Math.max(at.length, at.width))) hints.set(s.refDes, at.rotation);
+      }
     } catch (e) {
       console.error(`[align] reading the silkscreen of ${revisionId} failed`, e);
     }
   }
+  // Last (Phase 80): each part's own pins on its land's pads. The body is the one the 3D view draws
+  // (src/lib/board/drawn-body.ts), so what is turned here is what is seen there.
+  const offBom = new Set((silkRunOf(row?.alignment)?.mismatches ?? []).map((m) => m.refDes));
+  const filed = new Map(placements.map((p) => [p.refDes, p]));
+  const pinsAt: PinsAt = (ref, copper) => {
+    const p = filed.get(ref);
+    if (!p) return null;
+    const line = (p.bomLineId && byId.get(p.bomLineId)) || byRef.get(ref.toUpperCase()) || null;
+    const pkg = line?.part?.package ?? packages.find((k) => k.name === packageFromFootprint(p.footprint, names)) ?? null;
+    const body = drawnBody({ ref, pkg, line, footprint: p.footprint, copper: copper ? { label: copper.label, length: copper.length, width: copper.width, pads: copper.pads } : null, packages, offBom: offBom.has(ref), file: { pins: p.pins, mount: p.mount } });
+    const pins = pinsOf(body);
+    return pins.length ? { pins, key: body.shape ?? body.kind } : null;
+  };
+  res.parts = turnToPins(res.parts, input, pinsAt, hints);
   const byRefOut = new Map(res.parts.map((s) => [s.refDes, s]));
 
   // One statement per few hundred rows: a board of 700 parts is one round trip, not 700.

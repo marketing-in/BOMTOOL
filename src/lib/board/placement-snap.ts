@@ -62,7 +62,12 @@ export type Snapped = {
   /** Turned 90° to lie along its pads. */
   turned: boolean;
   copper: CopperRead | null;
+  /** The pads of the land it stands on (not kept): what its own pins are turned onto (`turnToPins`). */
+  land?: LandPad[];
 };
+
+/** A pad of a land as far as a part's turn goes: where it is; its size, shape and hole when known. */
+export type LandPad = Pick<CopperPad, "x" | "y"> & Partial<CopperPad>;
 
 export type Registration = { dx: number; dy: number; checked: number; before: number; after: number };
 
@@ -740,7 +745,7 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
         continue;
       }
       for (const q of sym.matched) taken.add(q);
-      out[i] = { refDes: p.refDes, x: r3(sym.c.x), y: r3(sym.c.y), rotation: norm(p.rotation), how: "pads", moved: r3(Math.hypot(sym.c.x - p.x, sym.c.y - p.y)), turned: false, copper: readCopper(sym.matched, (p.rotation * Math.PI) / 180) };
+      out[i] = { refDes: p.refDes, x: r3(sym.c.x), y: r3(sym.c.y), rotation: norm(p.rotation), how: "pads", moved: r3(Math.hypot(sym.c.x - p.x, sym.c.y - p.y)), turned: false, copper: readCopper(sym.matched, (p.rotation * Math.PI) / 180), land: sym.matched };
       continue;
     }
     // A one-pin part (test point, battery contact, solder ring) is its pad: the one under the point or right by it.
@@ -772,13 +777,25 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
       moved: r3(Math.hypot(fit.c.x - p.x, fit.c.y - p.y)),
       turned: fit.turn !== 0,
       copper: readCopper(fit.matched, (rotation * Math.PI) / 180),
+      land: fit.matched,
     };
   }
   return { registration, prior, parts: out };
 }
 
 /** A land the silkscreen prints a part's designator at (src/lib/board/place-from-silk.ts), as the aligner uses it. */
-export type PrintedLand = { x: number; y: number; length: number; width: number; pads: number; tht: boolean; copper: string; pins: { x: number; y: number }[] };
+export type PrintedLand = {
+  x: number;
+  y: number;
+  length: number;
+  width: number;
+  pads: number;
+  tht: boolean;
+  copper: string;
+  pins: LandPad[];
+  /** The way round the silkscreen reading set the part (its marks, its pads), in the 3D view's frame. */
+  rotation?: number;
+};
 
 /**
  * A part the file places but no land was found for: the silkscreen prints its designator at a land. Where that land
@@ -812,7 +829,7 @@ export function onPrintedLand(parts: Snapped[], input: SnapIn[], printed: Map<st
     // A chip on the far side under a through-hole part's middle is no claim on its land.
     const others = fitted.some((o) => o.refDes !== s.refDes && (o.side === (file?.side ?? "TOP") || (at.tht && !!o.tht)) && Math.hypot(o.x + registration.dx - at.x, o.y + registration.dy - at.y) <= tol);
     if (others) return s;
-    return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
+    return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) }, land: at.pins };
   });
 }
 
@@ -853,8 +870,8 @@ export function onLandOfItsPins(
       })
       .filter((c) => c.d <= c.reach)
       .sort((a, b) => a.d - b.d);
-    const at = (c: { x: number; y: number }, copper: CopperRead) => ({ ...s, x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000, how: "pads" as const, moved: Math.round(Math.hypot(c.x - x, c.y - y) * 1000) / 1000, copper });
-    if (near.length && !(near[1] && near[1].d - near[0].d < 2)) return at(near[0].f, near[0].f.read);
+    const at = (c: { x: number; y: number }, copper: CopperRead, land: CopperPad[]) => ({ ...s, x: Math.round(c.x * 1000) / 1000, y: Math.round(c.y * 1000) / 1000, how: "pads" as const, moved: Math.round(Math.hypot(c.x - x, c.y - y) * 1000) / 1000, copper, land });
+    if (near.length && !(near[1] && near[1].d - near[0].d < 2)) return at(near[0].f, near[0].f.read, near[0].f.pads);
     if (near.length || tht !== true) return s;
     // A single-row part with pins left out (a SIP DC/DC converter: two pins, a gap, three more) is read as two lands
     // in one line. The land the point stands on, and the one land in line with it that brings the count to the file's.
@@ -872,8 +889,153 @@ export function onLandOfItsPins(
       const pads = [...a.pads, ...partners[0].pads];
       const box = { x: (Math.min(...pads.map((q) => q.x - q.w / 2)) + Math.max(...pads.map((q) => q.x + q.w / 2))) / 2, y: (Math.min(...pads.map((q) => q.y - q.h / 2)) + Math.max(...pads.map((q) => q.y + q.h / 2))) / 2 };
       const along = Math.max(...pads.map((q) => q.x)) - Math.min(...pads.map((q) => q.x)) >= Math.max(...pads.map((q) => q.y)) - Math.min(...pads.map((q) => q.y));
-      return at(box, readCopper(pads, along ? 0 : Math.PI / 2) ?? a.read);
+      return at(box, readCopper(pads, along ? 0 : Math.PI / 2) ?? a.read, pads);
     }
     return s;
+  });
+}
+
+// ───────────────────────────── Its own pins on its pads ─────────────────────────────
+
+/** A pin stands on a pad when it is inside it, or no further outside than this, mm (as scripts/pins-on-pads.ts). */
+const ON_PAD = 0.35;
+
+/**
+ * The pins of the body the 3D view will draw for a part (src/lib/board/drawn-body.ts, src/lib/board/lands.ts
+ * `pinsOf`), in its own frame, given what its copper reads as at that turn; `key` names the body's shape, so parts
+ * drawn alike are turned alike. Null: nothing known well enough to turn it by.
+ */
+export type PinsAt = (refDes: string, copper: CopperRead | null) => { pins: { x: number; y: number }[]; key: string } | null;
+
+/**
+ * A part on its land whose own pins miss the pads (Phase 80). A placement file's rotation is in its CAD library's
+ * frame: whether a radial can's leads, an SOIC's rows or a TO-220's pins lie along 0° is the library's choice, and
+ * libraries differ (PADS, Allegro, Altium, KiCad). Where the land is near square (a round can, an SOIC-8) the snap
+ * cannot tell from the pads' extent which way the part lies, and the later stages keep the file's angle. So, last:
+ * the body the viewer will draw is laid on its land at each quarter turn — and, as `seatByPins` does for the
+ * silkscreen's placements, shifted so a pin stands on a pad — and the turn with the most pins on copper is taken.
+ *
+ * Several turns seat it alike (a two-lead part, a symmetric IC): the pad that differs from the others (a square pad
+ * 1 among round ones) takes the first pin; else the way round the silkscreen reading set the part; else the turn
+ * most parts of the same body on the same side were given by those signs (one footprint, one library zero); else the
+ * file's own angle, then a quarter turn. A part already on its pads, or that no turn seats, is left as it is.
+ */
+export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hints: Map<string, number> = new Map()): Snapped[] {
+  const given = new Map(input.map((p) => [p.refDes, p]));
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const sameAngle = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180) < 1;
+  type Option = { rotation: number; x: number; y: number; s: number; d: number; pin1: boolean; hint: boolean };
+  type Plan = { s: Snapped; land: CopperPad[]; tied: Option[]; key: string; file: number };
+  const plans: Plan[] = [];
+  const votes = new Map<string, Map<number, number>>();
+  const decided = new Map<string, Option>();
+  const vote = (key: string, file: number, o: Option) => {
+    const m = votes.get(key) ?? new Map<number, number>();
+    const delta = norm(Math.round(o.rotation - file));
+    m.set(delta, (m.get(delta) ?? 0) + 1);
+    votes.set(key, m);
+  };
+
+  for (const s of parts) {
+    if (s.how !== "pads" || !s.land || s.land.length < 2) continue;
+    const file = given.get(s.refDes);
+    if (!file) continue;
+    // Pads as the copper reader gives them; a land known only by its pad centres gets a millimetre pad each.
+    const land: CopperPad[] = s.land.map((q) => ({ w: 1, h: 1, shape: "round" as const, hole: 0, ...q }));
+    const side = file.side;
+    const lay = (pins: { x: number; y: number }[], rotation: number) =>
+      pins.map((q) => {
+        // A bottom part is seen through the board: its frame is mirrored and turns the other way.
+        const [x, y, a] = side === "BOTTOM" ? [q.x, -q.y, -rad(rotation)] : [q.x, q.y, rad(rotation)];
+        return { x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) };
+      });
+    const padAt = (x: number, y: number) => land.find((q) => Math.abs(x - q.x) <= q.w / 2 + ON_PAD && Math.abs(y - q.y) <= q.h / 2 + ON_PAD);
+    const share = (pts: { x: number; y: number }[], cx: number, cy: number) => pts.filter((q) => padAt(cx + q.x, cy + q.y)).length / pts.length;
+    const drawn = pinsAt(s.refDes, s.copper);
+    if (!drawn || drawn.pins.length < 2 || drawn.pins.length > 80) continue;
+    const good = (v: number) => (drawn.pins.length <= 2 ? v === 1 : v >= 0.8);
+    const now = share(lay(drawn.pins, s.rotation), s.x, s.y);
+    if (good(now)) continue;
+    // The pad unlike the others: one square pad among round ones (pin 1, the + lead).
+    const square = land.filter((q) => q.shape === "rect");
+    const odd = square.length === 1 && land.every((q) => q === square[0] || q.shape === "round") ? square[0] : null;
+    const xs = land.map((q) => q.x), ys = land.map((q) => q.y);
+    const reach = Math.max(4, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2);
+    const options: Option[] = [];
+    const turns = [0, 90, 180, 270].map((t) => norm(s.rotation + t));
+    // Two holes set at an angle (a fuse or a varistor turned to fit, a footprint laid by hand a little askew): a
+    // two-lead part lies along them, whatever the angle. A bottom part's frame turns the other way.
+    if (land.length === 2 && drawn.pins.length === 2) {
+      const seen = (Math.atan2(land[1].y - land[0].y, land[1].x - land[0].x) * 180) / Math.PI;
+      for (const a of [seen, seen + 180]) {
+        const along = norm(Math.round((side === "BOTTOM" ? -a : a) * 10) / 10);
+        if (!turns.some((t) => sameAngle(t, along))) turns.push(along);
+      }
+    }
+    for (const rotation of turns) {
+      const turn = !sameAngle(rotation, s.rotation);
+      const body = turn ? pinsAt(s.refDes, readCopper(land, rad(side === "BOTTOM" ? -rotation : rotation))) : drawn;
+      if (!body || body.pins.length < 2) continue;
+      const pts = lay(body.pins, rotation);
+      let best = { s: share(pts, s.x, s.y), d: 0, x: s.x, y: s.y };
+      // Shifted so that one of its pins stands on one of the pads, then settled on the pads it reaches.
+      if (land.length <= 60)
+        for (const pin of pts.slice(0, 6))
+          for (const pad of land) {
+            let [cx, cy] = [pad.x - pin.x, pad.y - pin.y];
+            if (Math.hypot(cx - s.x, cy - s.y) > reach) continue;
+            const on = pts.map((q) => ({ q, pad: padAt(cx + q.x, cy + q.y) })).filter((m) => m.pad);
+            if (on.length) {
+              cx += on.reduce((sum, m) => sum + (m.pad!.x - (cx + m.q.x)), 0) / on.length;
+              cy += on.reduce((sum, m) => sum + (m.pad!.y - (cy + m.q.y)), 0) / on.length;
+            }
+            const v = share(pts, cx, cy);
+            const d = Math.hypot(cx - s.x, cy - s.y);
+            if (v > best.s + 1e-9 || (Math.abs(v - best.s) < 1e-9 && d < best.d)) best = { s: v, d, x: cx, y: cy };
+          }
+      const first = pts[0];
+      options.push({ rotation, x: best.x, y: best.y, s: best.s, d: best.d, pin1: !!odd && padAt(best.x + first.x, best.y + first.y) === odd, hint: hints.has(s.refDes) && sameAngle(hints.get(s.refDes)!, rotation) });
+    }
+    const top = Math.max(...options.map((o) => o.s));
+    if (!good(top) || top < now + 0.25) continue;
+    const full = options.filter((o) => o.s >= top - 1e-9);
+    const near = Math.min(...full.map((o) => o.d));
+    let tied = full.filter((o) => o.d <= near + 0.3);
+    // The signs on the board, in turn: the odd pad takes pin 1; the silkscreen reading's own turn.
+    if (tied.some((o) => o.pin1)) tied = tied.filter((o) => o.pin1);
+    if (tied.length > 1 && tied.some((o) => o.hint)) tied = tied.filter((o) => o.hint);
+    const key = `${side}|${drawn.key}|${drawn.pins.length}`;
+    if (tied.length === 1) {
+      decided.set(s.refDes, tied[0]);
+      vote(key, file.rotation, tied[0]);
+    } else plans.push({ s, land, tied, key, file: file.rotation });
+  }
+  // Undecided: as most parts drawn alike on that side were turned; else the turn nearest the file's own angle, a
+  // quarter turn anticlockwise before one clockwise.
+  const delta = (o: Option, file: number) => norm(Math.round(o.rotation - file));
+  const away = (d: number) => Math.min(d, 360 - d);
+  for (const p of plans) {
+    const m = votes.get(p.key);
+    const usual = m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : null;
+    const pick =
+      (usual !== null ? p.tied.find((o) => delta(o, p.file) === usual) : undefined) ??
+      [...p.tied].sort((a, b) => away(delta(a, p.file)) - away(delta(b, p.file)) || delta(a, p.file) - delta(b, p.file))[0];
+    decided.set(p.s.refDes, pick);
+  }
+  return parts.map((s) => {
+    const o = decided.get(s.refDes);
+    if (!o) return s;
+    const turned = !sameAngle(o.rotation, s.rotation);
+    const land: CopperPad[] = s.land!.map((q) => ({ w: 1, h: 1, shape: "round" as const, hole: 0, ...q }));
+    return {
+      ...s,
+      x: r3(o.x),
+      y: r3(o.y),
+      rotation: norm(o.rotation),
+      moved: r3(s.moved + o.d),
+      turned: s.turned || turned,
+      // Its copper read along its new length (a quarter turn swaps along and across).
+      copper: turned ? (readCopper(land, rad(given.get(s.refDes)?.side === "BOTTOM" ? -o.rotation : o.rotation)) ?? s.copper) : s.copper,
+    };
   });
 }
