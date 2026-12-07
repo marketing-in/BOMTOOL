@@ -89,7 +89,7 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
       const saved = kept.filter((l) => !notes.has(l.id));
       const stale = staleChecks(saved, scrubRows(rows, rev.headerRow, mapping, aliases));
       if (stale.length || notes.size) {
-        await db.$transaction([...(notes.size ? [db.bomLine.deleteMany({ where: { id: { in: [...notes] }, revisionId } })] : []), ...stale.map((l) => db.bomLine.update({ where: { id: l.id }, data: { issues: l.issues } }))]);
+        await db.$transaction([...(notes.size ? [db.bomLine.deleteMany({ where: { id: { in: [...notes] }, revisionId } })] : []), ...stale.map((l) => db.bomLine.update({ where: { id: l.id }, data: { issues: l.issues, ...(l.dnp === undefined ? {} : { dnp: l.dnp }) } }))]);
         out.lines = stale.length;
         out.notes = notes.size;
         // The BoM's scores count its lines' checks.

@@ -132,7 +132,7 @@ export const footprintMatchRawFor = cache(async (revisionId: string): Promise<Fo
   await alignedOnce(revisionId);
   const [lines, placements] = await Promise.all([
     db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, refDes: true, rawPackage: true, rawMpn: true, rawValue: true, rawDescription: true, customerPartNumber: true, dnp: true, needsReview: true, partId: true, part: { select: { mpn: true, package: { select: { name: true } } } } } }),
-    db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, value: true, copper: true, snap: true, pins: true } }),
+    db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, value: true, copper: true, snap: true, pins: true, mount: true, padCount: true } }),
   ]);
   const fit = await boardFitFor(revisionId).catch(() => null);
   // Parts placed from the silkscreen and the pads: what that reading found for each, kept on the board.

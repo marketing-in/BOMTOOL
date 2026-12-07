@@ -112,6 +112,52 @@ export function findParts(files: { name: string; text: string }[], centroid?: { 
   return { source, parts, notes };
 }
 
+/** A placement a file gave, as saved and set on its pads by the aligner (src/server/placement-align.ts). */
+export type SavedPlacement = {
+  refDes: string;
+  x: number;
+  y: number;
+  rotation: number;
+  side: string;
+  footprint: string | null;
+  value: string | null;
+  pins: number | null;
+  mount: string | null;
+  copper: string | null;
+  padCount: number | null;
+};
+
+/**
+ * The parts of a board whose Gerbers came with a placement file and no BoM (Phase 79): the file's own designators,
+ * every one a part — not the silkscreen's, which miss some and read others the file does not place. What each is: the
+ * file's footprint name when it gives one, else the land it was set on (its copper, read once it is on its pads), and
+ * the file's value. Positions are the file's, in the frame the placements were saved in.
+ */
+export function partsFromPlacements(placed: SavedPlacement[]): FoundParts {
+  const parts: FoundPart[] = placed.map((p) => {
+    const pkg = p.footprint?.trim() || p.copper?.trim() || "";
+    const tht = p.mount === "THT" || /through-hole|DIP-|mounting hole/i.test(p.copper ?? "");
+    return {
+      ref: p.refDes,
+      x: r3(p.x),
+      y: r3(p.y),
+      rotation: r3(p.rotation),
+      side: p.side === "BOTTOM" ? "BOTTOM" : "TOP",
+      package: pkg,
+      kind: inferType(p.refDes, pkg, p.value ?? ""),
+      value: p.value?.trim() || null,
+      mpn: null,
+      manufacturer: null,
+      pads: p.padCount ?? p.pins ?? 0,
+      tht,
+      passive: false,
+      w: 0,
+      d: 0,
+    };
+  });
+  return { source: "placement", parts, notes: [] };
+}
+
 // ───────────────────────────── Groups (one per BoM line) ─────────────────────────────
 
 export type FoundGroup = {

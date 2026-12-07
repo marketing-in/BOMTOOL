@@ -77,8 +77,11 @@ type PcbStackupFn = (
   options: Record<string, unknown>,
 ) => Promise<{ top: { svg: string; viewBox?: number[]; units?: string }; bottom: { svg: string }; layers: { filename: string; converter: unknown }[] }>;
 
-/** Links each placement to its BoM line by expanding the line RefDes lists. */
-export async function linkPlacements(db: Db, revisionId: string) {
+/**
+ * Links each placement to its BoM line by expanding the line RefDes lists, then puts the parts on their pads with
+ * the lines' bodies known. `align: false` when the lines were made from where the parts already stand.
+ */
+export async function linkPlacements(db: Db, revisionId: string, opts: { align?: boolean } = {}) {
   const lines = await db.bomLine.findMany({ where: { revisionId }, select: { id: true, refDes: true } });
   const byRef = new Map<string, string>();
   for (const l of lines) for (const r of expandRefDes(l.refDes)) byRef.set(r, l.id);
@@ -91,7 +94,7 @@ export async function linkPlacements(db: Db, revisionId: string) {
     await db.placement.update({ where: { id: p.id }, data: { bomLineId: lineId } });
   }
   // With the lines known, each part's body is known: put the parts on their pads (Phase 44).
-  await alignPlacements(db, revisionId).catch((e) => console.error(`Aligning placements of ${revisionId} failed:`, e));
+  if (opts.align !== false) await alignPlacements(db, revisionId).catch((e) => console.error(`Aligning placements of ${revisionId} failed:`, e));
   return { linked, total: placements.length };
 }
 

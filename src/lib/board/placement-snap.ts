@@ -20,6 +20,8 @@ export type SnapIn = {
   /** The package's body when known (from the MPN, the BoM's package or the footprint name). */
   body?: SnapBody | null;
   tht?: boolean;
+  /** The placement file says surface-mount (its SMD column): the part takes no drilled pad. */
+  smd?: boolean;
   /** Not fitted: where two footprints are drawn over each other, the fitted part has the pads. */
   dnp?: boolean;
   /** The body's pin count is the placement file's own (its "Pins" column): the land has exactly that many pads. */
@@ -90,8 +92,16 @@ function index(pads: CopperPad[], cell = 2): Index {
   };
 }
 
-/** The pads a part on this side solders to: its own side, and either side for a through-hole part. */
-const sidePads = (ix: { top: Index; bottom: Index }, p: Pick<SnapIn, "side" | "tht">) => (p.side === "BOTTOM" ? ix.bottom : ix.top);
+/** Each side's pads, all of them and the undrilled ones alone. */
+const sideIndex = (pads: CopperPads) => ({ top: index(pads.top), bottom: index(pads.bottom), topSmd: index(pads.top.filter((q) => !(q.hole > 0))), bottomSmd: index(pads.bottom.filter((q) => !(q.hole > 0))) });
+
+/**
+ * The pads a part on this side solders to: its own side, and either side for a through-hole part. A part the
+ * placement file says is surface-mount solders to no drilled pad: those are a through-hole part's (a DIP land drawn
+ * round an SOIC, a connector beside it).
+ */
+const sidePads = (ix: { top: Index; bottom: Index; topSmd: Index; bottomSmd: Index }, p: Pick<SnapIn, "side" | "tht" | "smd">) =>
+  p.smd ? (p.side === "BOTTOM" ? ix.bottomSmd : ix.topSmd) : p.side === "BOTTOM" ? ix.bottom : ix.top;
 
 // ───────────────────────────── The whole file against the copper ─────────────────────────────
 
@@ -104,7 +114,7 @@ const ON_COPPER = 1.5;
  * than none (a file already in the Gerbers' frame is left as it is).
  */
 export function registerPlacements(parts: SnapIn[], pads: CopperPads): Registration {
-  const ix = { top: index(pads.top), bottom: index(pads.bottom) };
+  const ix = sideIndex(pads);
   const usable = parts.filter((p) => (p.side === "BOTTOM" ? pads.bottom : pads.top).length > 0);
   const count = (dx: number, dy: number) => usable.filter((p) => sidePads(ix, p).near(p.x + dx, p.y + dy, ON_COPPER).length > 0).length;
   const before = count(0, 0);
@@ -178,7 +188,7 @@ function onOwnLand(p: SnapIn, pads: Index, dx: number, dy: number): boolean {
  * The exact offset near a rough one. A file's points sit either on a pad (pin 1, a middle pad) or half-way between
  * two alike pads (a centre): around the rough offset, the shift that puts most points sharply on one of those wins.
  */
-function fineOffset(sample: SnapIn[], ix: { top: Index; bottom: Index }, dx0: number, dy0: number): { dx: number; dy: number } {
+function fineOffset(sample: SnapIn[], ix: ReturnType<typeof sideIndex>, dx0: number, dy0: number): { dx: number; dy: number } {
   const refs = sample.map((p) => {
     const near = sidePads(ix, p).near(p.x + dx0, p.y + dy0, 3);
     const out = near.map((q) => [q.x - p.x, q.y - p.y] as [number, number]);
@@ -678,7 +688,7 @@ export function readCopper(pads: CopperPad[], ang = 0): CopperRead | null {
  */
 export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registration: Registration; prior: PinPrior; parts: Snapped[] } {
   const registration = registerPlacements(parts, pads);
-  const ix = { top: index(pads.top), bottom: index(pads.bottom) };
+  const ix = sideIndex(pads);
   const shifted = parts.map((p0) => ({ ...p0, x: p0.x + registration.dx, y: p0.y + registration.dy }));
   // First pass without a prior: the two-pad parts that leave no doubt say which way pin 2 lies from pin 1, read
   // plain and read mirrored; the reading that agrees with itself is the side's.
@@ -765,6 +775,45 @@ export function snapPlacements(parts: SnapIn[], pads: CopperPads): { registratio
     };
   }
   return { registration, prior, parts: out };
+}
+
+/** A land the silkscreen prints a part's designator at (src/lib/board/place-from-silk.ts), as the aligner uses it. */
+export type PrintedLand = { x: number; y: number; length: number; width: number; pads: number; tht: boolean; copper: string; pins: { x: number; y: number }[] };
+
+/**
+ * A part the file places but no land was found for: the silkscreen prints its designator at a land. Where that land
+ * is where the file puts the part (within the land's own size), the part stands on it — the file says where, the
+ * board says on which pads. Or the file gives a pin, not the middle: its point stands on a pin of the land the
+ * silkscreen names (through-hole parts in many position files are given by pin 1) — two witnesses for one land. The
+ * file's rotation is kept: it knows which way round.
+ *
+ * What outweighs the silkscreen's word (Phase 79): the file's pin count — a land of more pads is a neighbour's joined
+ * to the part's own, and a part already standing on a land of exactly that count keeps it (the silkscreen's grouping
+ * of pads is the weaker reading) — and a land whose middle is another fitted part's own file point is that part's.
+ */
+export function onPrintedLand(parts: Snapped[], input: SnapIn[], printed: Map<string, PrintedLand>, registration: { dx: number; dy: number }): Snapped[] {
+  const given = new Map(input.map((p) => [p.refDes, p]));
+  const fitted = input.filter((p) => !p.dnp && !p.unlisted);
+  return parts.map((s) => {
+    const at = printed.get(s.refDes.toUpperCase());
+    if (!at) return s;
+    const file = given.get(s.refDes);
+    const apart = Math.hypot(at.x - s.x, at.y - s.y);
+    const reach = Math.max(2, 0.6 * Math.max(at.length, at.width));
+    const beside = s.how !== "pads" && apart <= reach;
+    const point = file ? { x: file.x + registration.dx, y: file.y + registration.dy } : null;
+    const onPin = !!point && apart > 0.5 && at.pads >= 2 && at.pins.some((q) => Math.hypot(q.x - point.x, q.y - point.y) <= 0.4);
+    if (!beside && !onPin) return s;
+    const want = file?.exactPins ? (file.body?.pins ?? 0) : 0;
+    // More pads than the file says the part has: the silkscreen grouped a neighbour's pads with its own.
+    if (want && at.pads > want) return s;
+    if (want && s.how === "pads" && s.copper?.pads === want && at.pads !== want) return s;
+    const tol = Math.max(0.5, 0.1 * Math.min(at.length, at.width));
+    // A chip on the far side under a through-hole part's middle is no claim on its land.
+    const others = fitted.some((o) => o.refDes !== s.refDes && (o.side === (file?.side ?? "TOP") || (at.tht && !!o.tht)) && Math.hypot(o.x + registration.dx - at.x, o.y + registration.dy - at.y) <= tol);
+    if (others) return s;
+    return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
+  });
 }
 
 /**

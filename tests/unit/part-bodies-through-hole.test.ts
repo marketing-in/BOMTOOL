@@ -120,6 +120,8 @@ describe("a pin strip sold long and cut to the board", () => {
     const stick = body("", "1 X 40 BERG STICK (2MM)", "TP23")!;
     expect(size(stick)).toEqual(["connector", "header", 80, 2, 8.5, 40]);
     expect(headerOnCopper(stick, { label: "1×2 through-hole, 2 mm" })).toMatchObject({ pins: 2, length: 4, width: 2 });
+    // One post on one hole, a test pin (Phase 79): not the whole strip running off the board's edge.
+    expect(headerOnCopper(stick, { label: "1 through-hole pad" })).toMatchObject({ pins: 1, length: 2, width: 2 });
     // At another pitch the holes are not its own: left as it is.
     expect(headerOnCopper(stick, { label: "1×2 through-hole, 2.54 mm" })).toBe(stick);
   });

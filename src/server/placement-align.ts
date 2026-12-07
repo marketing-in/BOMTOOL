@@ -6,7 +6,7 @@
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
-import { onLandOfItsPins, snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
+import { onLandOfItsPins, onPrintedLand, snapPlacements, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
 import { findFootprints } from "@/lib/board/footprints";
 import { bodyFor, bodyForLine, packageFromFootprint } from "@/lib/board/bodies";
 import { readBoardOnSilk, wordsOfAnother } from "@/lib/board/place-from-silk";
@@ -28,9 +28,11 @@ type Layer = { type: string; side: string; svg: string };
  * the file puts it (Phase 76). 5: a part whose file point stands on a pin of the land the silkscreen names for it
  * (a file that gives pin 1) is centred on that land (Phase 77). 6: the file's own pin count and SMD / THT column are
  * read; a part still on no land, or on fewer pads than it has, takes the one land of exactly its pin count that its
- * point stands on or right by (Phase 78).
+ * point stands on or right by (Phase 78). 7: a part the file says is SMD takes no drilled pad; the silkscreen's land
+ * does not take a part off a land of exactly its pin count, nor stand it on a land another part's point is the middle
+ * of (Phase 79).
  */
-export const ALIGNER = 6;
+export const ALIGNER = 7;
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -115,36 +117,22 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
       // The land is the footprint's, whatever part the line names: the copper was drawn from the footprint.
       body: body ? { kind: body.kind, length: body.length, width: body.width, pins: body.pins, pitch: body.pitch, land: kicadBody(p.footprint)?.land ?? body.land ?? null } : null,
       tht: mountFromFootprint(p.footprint) === "THT" || p.mount === "THT",
+      // The file's own SMD column: such a part solders to no drilled pad.
+      smd: p.mount === "SMD",
       exactPins: !!p.pins && p.pins >= 1,
       dnp: line?.dnp ?? false,
       unlisted: !line,
     };
   });
   const res = snapPlacements(input, pads);
-  // A part the file places but no land was found for: the silkscreen prints its designator at a land. Where that land
-  // is where the file puts the part (within the land's own size), the part stands on it — the file says where, the
-  // board says on which pads. The file's rotation is kept: it knows which way round.
+  // A part the file places but no land was found for: the land the silkscreen prints its designator at, where that is
+  // where the file puts it (onPrintedLand).
   if (all.some((l) => l.type === "silkscreen")) {
     try {
       const silk = readBoardOnSilk(all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill"), placeLines);
-      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), p]));
       const lands = new Map(silk.footprints.map((f) => [f.id, f]));
-      const given = new Map(input.map((p) => [p.refDes, p]));
-      res.parts = res.parts.map((s) => {
-        const at = printed.get(s.refDes.toUpperCase());
-        if (!at) return s;
-        const apart = Math.hypot(at.x - s.x, at.y - s.y);
-        const reach = Math.max(2, 0.6 * Math.max(at.length, at.width));
-        // Not on a land yet, and the silkscreen's land is where the file puts it.
-        const beside = s.how !== "pads" && apart <= reach;
-        // Or the file gives a pin, not the middle: its own point stands on a pin of the land the silkscreen names
-        // (through-hole parts in many position files are given by pin 1). Two witnesses for one land.
-        const file = given.get(s.refDes);
-        const pins = lands.get(at.footprintId)?.pads ?? [];
-        const onPin = !!file && apart > 0.5 && at.pads >= 2 && pins.some((q) => Math.hypot(q.x - (file.x + res.registration.dx), q.y - (file.y + res.registration.dy)) <= 0.4);
-        if (!beside && !onPin) return s;
-        return { ...s, x: at.x, y: at.y, how: "pads" as const, moved: apart, copper: { pads: at.pads, length: at.length, width: at.width, pitch: null, ep: false, tht: at.tht, label: at.copper, kind: at.tht ? ("tht" as const) : ("other" as const) } };
-      });
+      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), { x: p.x, y: p.y, length: p.length, width: p.width, pads: p.pads, tht: p.tht, copper: p.copper, pins: lands.get(p.footprintId)?.pads ?? [] }]));
+      res.parts = onPrintedLand(res.parts, input, printed, res.registration);
       // The lands as the copper alone groups them as well: an outline drawn round two parts can join their pads.
       res.parts = onLandOfItsPins(res.parts, placements, [...silk.footprints, ...findFootprints(pads)], res.registration);
     } catch (e) {

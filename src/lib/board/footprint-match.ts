@@ -1,4 +1,4 @@
-import { bodyForLine } from "./bodies";
+import { THROUGH_HOLE_SHAPES, bodyForLine, type BodySpec } from "./bodies";
 import { boardRefs } from "@/lib/refdes";
 import { powerPackageOf } from "@/knowledge/part-bodies";
 import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, sameReading, samePartName, valueKindOf, type Quantity, type Reading, type ValueKind } from "@/lib/board/part-value";
@@ -60,7 +60,8 @@ export function signature(name: string | null | undefined): Signature | null {
   const named = NAMED.find(([re]) => re.test(f));
   if (named) return { kind: "named", name: named[1] };
   for (const [re, family] of FAMILY) {
-    const m = f.match(new RegExp(`${re.source}[-_ ]?(\\d{1,4})`));
+    // A number in mils or millimetres after the family is its body width ("SOIC 150 mil"), not its pin count.
+    const m = f.match(new RegExp(`${re.source}[-_ ]?(\\d{1,4})(?![\\d.])(?!\\s?(?:MILS?|MM)\\b)`));
     if (m) return { kind: "leaded", family, pins: Number(m[1]) };
   }
   // A small outline written SO-G8 (a gull-wing SO-8), and Digi-Key's order: the pin count first ("8-SOIC", "16-TSSOP",
@@ -146,6 +147,10 @@ export type MatchPlacementIn = {
   manual?: boolean;
   /** The placement file's own pin count for the part (PADS / Allegro "Pins"), when it gives one. */
   pins?: number | null;
+  /** The file's own SMD / THT column ("SMD" | "THT"), when it gives one. */
+  mount?: string | null;
+  /** How many pads the land the part was set on has (the aligner's reading of the copper under it). */
+  padCount?: number | null;
 };
 
 /**
@@ -384,6 +389,58 @@ const NOTE_ORDER: RefNote["on"][] = ["footprint", "copper", "catalogue", "value"
 const byWeight = (a: RefNote, b: RefNote) => (a.level === b.level ? NOTE_ORDER.indexOf(a.on) - NOTE_ORDER.indexOf(b.on) : a.level === "mismatch" ? -1 : 1);
 
 /**
+ * Whether a land of `pins` pads is the part's own: as many as it has pins, give or take what boards add. A strip
+ * sold long to be cut to the board ("1 X 40 BERG STICK") has as many posts as the board wants; an exposed pad or a
+ * power tab may add one, and so may a crystal's can (a pad its case is soldered or strapped to).
+ */
+function pinsFit(body: Pick<BodySpec, "kind" | "shape" | "pins">, pins: number): boolean {
+  if (body.shape === "header" && body.pins >= 20 && pins < body.pins) return true;
+  const extra = body.kind === "leadless" || body.shape === "dpak" || body.shape === "sot223" || body.shape === "hc49" || body.kind === "quad" ? 1 : 0;
+  return pins >= body.pins && pins <= body.pins + extra;
+}
+
+/**
+ * How the part a line describes is mounted, when its words or the part rules say: through-hole or surface-mount.
+ * Null when neither does (a test point, a module, a can that comes both ways).
+ */
+export function lineMount(body: Pick<BodySpec, "kind" | "shape"> | null, description: string | null | undefined): "THT" | "SMD" | null {
+  const d = (description ?? "").toUpperCase();
+  if (/THROUGH[ -]?HOLE|\bTHT\b|\bPTH\b|\bT\.?H\b/.test(d)) return "THT";
+  if (/\bSMD\b|\bSMT\b|SURFACE[ -]?MOUNT/.test(d)) return "SMD";
+  if (!body) return null;
+  if (body.shape && THROUGH_HOLE_SHAPES.has(body.shape)) return "THT";
+  if (body.kind === "chip" || body.kind === "molded" || body.kind === "leadless" || body.kind === "quad" || body.kind === "array" || (body.kind === "gullwing" && !body.shape)) return "SMD";
+  return null;
+}
+
+/**
+ * Neither the BoM nor the board files name a footprint (a BoM with no package column, a PADS or Allegro position
+ * report with none), but the file gives each part's pin count and whether it is SMD or through-hole, and the part was
+ * set on a land of the copper (Phase 79). What both sides do say is compared: the part the line describes (its part
+ * number and words, by the part rules) has that many pins and mounts that way, and the land it stands on has that
+ * many pads, drilled or not as the file says. All agreeing, the part fits its land: that is a match. Anything one side
+ * does not say or the two disagree on leaves it to check (a disagreement the file's pin count shows is pinsCheck's).
+ */
+export function fileAgrees(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description" | "pkg">, p: Pick<MatchPlacementIn, "pins" | "mount" | "copper" | "padCount">): string | null {
+  const copper = p.copper?.trim();
+  if (!p.pins || p.pins < 1 || !copper || !p.padCount) return null;
+  const body = bodyForLine({ mpn: l.rawMpn ?? l.mpn, description: l.description, pkg: l.pkg });
+  if (!body || !(body.pins >= 1) || !pinsFit(body, p.pins) || p.padCount !== p.pins) return null;
+  const file = p.mount === "THT" || p.mount === "SMD" ? p.mount : null;
+  const said = lineMount(body, l.description);
+  if (file && said && file !== said) return null;
+  // The copper as read: drilled pads for a through-hole part, none for a surface-mount one.
+  const drilled = /through-hole|DIP-|mounting hole/i.test(copper);
+  const mount = file ?? said;
+  if (mount && drilled !== (mount === "THT")) return null;
+  // A land that reads as a package of its own is that package's: the line's own, when it names one, must be the same.
+  const own = signature(described(l.description) ?? l.pkg);
+  const land = signature(copper);
+  if (own && land && signatureLabel(own) !== signatureLabel(land) && copperCheck({ pkg: signatureLabel(own), catalogPkg: null, mpn: null, catalogConfirmed: true }, copper)) return null;
+  return `${n(p.pins, "pin")}${mount ? `, ${mount === "THT" ? "through-hole" : "SMD"}` : ""}, on ${copper}: as the line describes`;
+}
+
+/**
  * A part placed on its pads from the silkscreen: what its pads say against its line. Two names that can both be read
  * (an 0805 line on pads that read 0805) are left to the copper check. Where a name cannot be read — an aluminium
  * can's land is "2 pads 9.4 × 1.3 mm", a header's "2×10 through-hole" — the placing itself laid the part the line
@@ -430,16 +487,13 @@ export function pinsCheck(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description">
   if (!pins || pins < 1) return null;
   const body = bodyForLine({ mpn: l.rawMpn ?? l.mpn, description: l.description });
   if (!body || !(body.pins >= 1) || body.kind === "generic" || body.kind === "module") return null;
-  // A strip sold long to be cut to the board ("1 X 40 BERG STICK") has as many posts as the board wants.
-  if (body.shape === "header" && body.pins >= 20 && pins < body.pins) return null;
-  const extra = body.kind === "leadless" || body.shape === "dpak" || body.shape === "sot223" || body.kind === "quad" ? 1 : 0;
-  if (pins >= body.pins && pins <= body.pins + extra) return null;
+  if (pinsFit(body, pins)) return null;
   const said = `${body.pins}-pin`;
   return { on: "package", level: "mismatch", text: `the placement file gives ${pins} pins; the line describes a ${said} part`, detail: `placement file ${pins} pins · BoM ${said}` };
 }
 
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
-export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
+export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins" | "mount" | "padCount">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
   // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
   if (p.manual) return { status: "match", why: "marked on the board by hand", notes: [], valueCompared: false, values: null };
   // A part placed from the silkscreen and the pads has no CAD footprint name to compare: its pads speak for the
@@ -450,9 +504,23 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   // Neither the BoM nor the board files name a footprint (a BoM with no package column, a position file with none):
   // the pads under the part and the package its line describes can still agree, and that is a match.
   const agreed = !fromPads && !l.pkg?.trim() && !p.footprint?.trim() ? padsAgree(l, copper) : null;
-  const c = fromPads ? onPadsVerdict(l, copper, p.fits) : agreed ? ({ status: "match", why: `the pads are ${agreed}, as the line describes` } as const) : compare(l.pkg, p.footprint);
-  const notes: RefNote[] = [];
   const cu = copperCheck(l, p.copper) ?? describedCheck(l, p.copper);
+  // No footprint name in the files, but the land the part stands on: the BoM's package against it (Phase 79) — the
+  // same package, or the same words as the land reads; else their pin count and SMD / THT column against the line.
+  const bare = !fromPads && !agreed && !cu && !p.footprint?.trim() && !!copper;
+  // When the file gives the part's pin count, the land must have that many pads: it is the part's own, not a neighbour's.
+  const onLand = bare && !!l.pkg?.trim() && (!p.pins || p.padCount === p.pins) && compare(l.pkg, copper).status === "match";
+  const filed = bare && !onLand ? fileAgrees(l, p) : null;
+  const c = fromPads
+    ? onPadsVerdict(l, copper, p.fits)
+    : agreed
+      ? ({ status: "match", why: `the pads are ${agreed}, as the line describes` } as const)
+      : onLand
+        ? ({ status: "match", why: `the pads are ${copper}, as the BoM says` } as const)
+        : filed
+          ? ({ status: "match", why: filed } as const)
+          : compare(l.pkg, p.footprint);
+  const notes: RefNote[] = [];
   if (fromPads) {
     // Where both names can be read the copper check says the same thing more exactly.
     if (c.status === "mismatch" && !cu) notes.push({ on: "copper", level: "mismatch", text: c.why, detail: `pads ${copper} · BoM ${l.pkg ?? l.mpn ?? "—"}` });

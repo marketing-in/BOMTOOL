@@ -7,8 +7,10 @@
  * same file read again today and says which lines' checks to replace.
  *
  * A line is only touched when it is still the line the file gave: same part number, maker, description, package,
- * designators, quantity and not-fitted mark. A line someone changed in the app since (designators split off to
- * another line, say) keeps its checks, and so does a line the app added. No line is added. The one line that can go
+ * designators and quantity. A line someone changed in the app since (designators split off to another line, say)
+ * keeps its checks, and so does a line the app added. No line is added. Its not-fitted mark is the file's own
+ * reading (nothing in the app sets it by hand): a row today's reader knows is not fitted ("NOT INSTALLED
+ * COMPONENTS") is marked so (Phase 79). The one line that can go
  * is a row an older reader took for a part and today's reader knows is a note about the bare board — and only while
  * it is still bare: no designators, no quantity, no part chosen, nothing placed (`boardNoteLines`).
  */
@@ -21,10 +23,13 @@ export type ReadLine = { lineNo: number; rawMpn: string | null; rawManufacturer:
 
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim() === (b ?? "").trim();
 
-/** The saved lines whose checks differ from today's reading of the same file, with the checks to keep instead. */
-export function staleChecks(saved: SavedLine[], read: ReadLine[]): { id: string; lineNo: number; issues: string[] }[] {
+/**
+ * The saved lines whose checks differ from today's reading of the same file, with the checks to keep instead — and
+ * `dnp` when the not-fitted mark differs too.
+ */
+export function staleChecks(saved: SavedLine[], read: ReadLine[]): { id: string; lineNo: number; issues: string[]; dnp?: boolean }[] {
   const today = new Map(read.map((l) => [l.lineNo, l]));
-  const untouchedBy = (s: SavedLine, r: ReadLine) => same(s.rawMpn, r.rawMpn) && same(s.rawManufacturer, r.rawManufacturer) && same(s.rawDescription, r.description) && same(s.rawPackage, r.package) && same(s.refDes, r.refDes) && s.qtyPerBoard === Math.ceil(r.qty) && s.dnp === r.dnp;
+  const untouchedBy = (s: SavedLine, r: ReadLine) => same(s.rawMpn, r.rawMpn) && same(s.rawManufacturer, r.rawManufacturer) && same(s.rawDescription, r.description) && same(s.rawPackage, r.package) && same(s.refDes, r.refDes) && s.qtyPerBoard === Math.ceil(r.qty);
   // A row that is no longer read as a line shifts the numbers after it: such a line is found by what it says, when
   // only one line of the file says it.
   const saying = (mpn: string | null, maker: string | null, description: string | null, pkg: string | null, refDes: string | null, qty: number) => [mpn, maker, description, pkg, refDes].map((v) => (v ?? "").trim()).join("\u0001") + "\u0001" + qty;
@@ -33,15 +38,16 @@ export function staleChecks(saved: SavedLine[], read: ReadLine[]): { id: string;
     const k = saying(r.rawMpn, r.rawManufacturer, r.description, r.package, r.refDes, Math.ceil(r.qty));
     byWords.set(k, byWords.has(k) ? null : r);
   }
-  const out: { id: string; lineNo: number; issues: string[] }[] = [];
+  const out: { id: string; lineNo: number; issues: string[]; dnp?: boolean }[] = [];
   for (const s of saved) {
     const there = today.get(s.lineNo);
     const r = there && untouchedBy(s, there) ? there : byWords.get(saying(s.rawMpn, s.rawManufacturer, s.rawDescription, s.rawPackage, s.refDes, s.qtyPerBoard));
     if (!r) continue;
     const untouched = untouchedBy(s, r);
     if (!untouched) continue;
-    if (s.issues.length === r.issues.length && s.issues.every((x, i) => x === r.issues[i])) continue;
-    out.push({ id: s.id, lineNo: s.lineNo, issues: r.issues });
+    const fitted = s.dnp === r.dnp;
+    if (fitted && s.issues.length === r.issues.length && s.issues.every((x, i) => x === r.issues[i])) continue;
+    out.push({ id: s.id, lineNo: s.lineNo, issues: r.issues, ...(fitted ? {} : { dnp: r.dnp }) });
   }
   return out;
 }

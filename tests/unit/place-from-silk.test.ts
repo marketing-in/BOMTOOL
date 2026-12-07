@@ -465,8 +465,10 @@ describe("the footprint check for parts placed from the pads", () => {
   it("lets the copper speak when no CAD footprint name exists", () => {
     expect(judgeRef("R1", line, { footprint: null, value: null, copper: "0805", onPads: true })).toMatchObject({ status: "match", notes: [] });
     expect(judgeRef("R1", line, { footprint: null, value: null, copper: "1206", onPads: true }).status).toBe("mismatch");
-    // Without the silkscreen placing's mark the copper alone does not stand in for a footprint name.
-    expect(judgeRef("R1", line, { footprint: null, value: null, copper: "0805" }).status).toBe("check");
+    // A file's part with no footprint name, set on a land that reads as the BoM's package, is on its land (Phase 79) —
+    // unless the file's pin count says the land is not all of it.
+    expect(judgeRef("R1", line, { footprint: null, value: null, copper: "0805" }).status).toBe("match");
+    expect(judgeRef("R1", line, { footprint: null, value: null, copper: "0805", pins: 3, padCount: 2 }).status).not.toBe("match");
     // A placement file's part without a footprint name is still to check.
     expect(judgeRef("R1", line, { footprint: null, value: null }).status).toBe("check");
   });

@@ -23,7 +23,7 @@ import { RESISTOR_BODY } from "./resistor-colours";
 import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 9;
+export const PART_BODIES_VERSION = 10;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -786,7 +786,7 @@ export const PART_BODIES: BodyRecogniser[] = [
   {
     id: "smd-can",
     mpn: /^EE[EHV]-?[A-Z]|^U(?:WT|CD|UD|WX|CL|CM|CZ|UR|UX|WZ|CW|WG|CB|WD|WP|WF|WJ|UQ|UE)\d[A-Z]\d|^E(?:MVE|MZA|MVY|MZR|MVA|MHB|MZJ|MVH|MZK|MLA|MKZ)\d|^865\d{6}|^ED[KH]\d|^(?:PCV|PXA|APXA|HHX[A-D])\d/,
-    description: /(?:\bCAP|ALUM|ELECTROLYTIC|POLYMER).*(?:ALUM|ELECTROLYTIC|\bELEC\b|HYBRID).*\b(?:SMD|SMT|SURFACE)\b|V-?CHIP/,
+    description: /(?:\bCAP|ALUM|ELECTROLYTIC|POLYMER).*(?:ALUM|ELECTROLYTIC|\bELEC\b|HYBRID).*\b(?:SMD|SMT|SURFACE)\b|\bELECT?\.?\s?CAPS?\b.*\b(?:SMD|SMT|SURFACE)\b|V-?CHIP/,
     pkg: /V-?CHIP|CP_ELEC|(?:ELEC|ALUM|ELCAP|ELKO)[A-Z]*[_\s-]?.*SM[DT]|SM[DT].*(?:ELEC|ALUM)/,
     body: smdCan,
     source: "SMD can sizes of Panasonic EEE / EEH / EEV, Nichicon UWT / UCD and United Chemi-Con MV series: Ø4–18 mm on a square base; the EEH-ZA 6.3 mm can is 7.7 mm tall (case D8, distributor data); unsized lines estimated from µF × V",
@@ -794,7 +794,8 @@ export const PART_BODIES: BodyRecogniser[] = [
   {
     id: "radial-can",
     mpn: /^(?:EEU|ECA|EEA)-?[A-Z0-9]|^U(?:VR|VZ|PW|PM|HE|HW|PJ|PS|VK|VY|KA|FW|ES|RS|LD|BT|HD|HV|PA)\d[A-Z]\d|^\d+(?:\.\d+)?(?:ZLH|ZLJ|ZLQ|ZL|YXF|YXG|YXJ|YXM|PX|YK|ML|TXW)\d|^860\d{6}/,
-    description: /(?:\bCAP|ALUM|ELECTROLYTIC).*(?:ALUM|ELECTROLYTIC|\bELEC\b)/,
+    // "ELECT. CAP (R) 22MFD/35V": the maker's word first, as many Indian BoMs write it ("(R)" radial).
+    description: /(?:\bCAP|ALUM|ELECTROLYTIC).*(?:ALUM|ELECTROLYTIC|\bELEC\b)|\bELECT?\.?\s?CAPS?\b/,
     // KiCad's CP_Radial_D… and the designer's own C_Radial_10x17mm (diameter × length): a can on two leads.
     pkg: /CP_RADIAL|(?:^|[^A-Z])C_RADIAL_|RADIAL[_\s-]?D|(?:^|[^A-Z])(?:ELKO|ELCAP)/,
     body: radialCan,

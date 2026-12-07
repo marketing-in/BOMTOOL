@@ -254,6 +254,8 @@ export function bodyFromCopper(c: CopperFacts, packages: PkgLike[], opts: { cate
 export function headerOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"> | null | undefined): BodySpec {
   const pitch = body.pitch || 2.54;
   const strip = body.shape === "header" || (body.kind === "connector" && !body.shape && Math.abs(body.length * body.width - body.pins * pitch * pitch) < 0.1);
+  // One post cut off a long strip, standing on one hole (a test pin): one post.
+  if (strip && body.pins >= 20 && copper?.label === "1 through-hole pad") return { ...body, length: pitch, width: pitch, pins: 1 };
   const grid = strip ? copper?.label.match(/^(\d+)×(\d+) through-hole, (\d+(?:\.\d+)?) mm/) : null;
   if (!grid) return body;
   const [rows, cols, at] = [Number(grid[1]), Number(grid[2]), Number(grid[3])];

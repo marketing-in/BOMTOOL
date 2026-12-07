@@ -202,9 +202,10 @@ function supplierOf(pn: string | null, header: string | undefined): string | nul
 
 /**
  * Raise when a line check is added or changed (here or in src/lib/bom/line-checks.ts): saved BoMs are then read
- * again once and their lines' checks replaced (src/server/up-to-date.ts).
+ * again once and their lines' checks replaced (src/server/up-to-date.ts). 4: not-fitted words read since Phase 78
+ * ("NOT INSTALLED COMPONENTS") mark saved lines not fitted (Phase 79).
  */
-export const LINE_CHECKS_VERSION = 3;
+export const LINE_CHECKS_VERSION = 4;
 
 export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMapping, aliases: AliasIndex): ScrubbedLine[] {
   const lines: ScrubbedLine[] = [];

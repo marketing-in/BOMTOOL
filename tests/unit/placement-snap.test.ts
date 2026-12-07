@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { flashesFromSvg, padsOfSide, pathPoints, type CopperPad } from "@/lib/board/copper-pads";
-import { onLandOfItsPins, readCopper, registerPlacements, snapPlacements, type SnapIn, type Snapped } from "@/lib/board/placement-snap";
+import { onLandOfItsPins, onPrintedLand, readCopper, registerPlacements, snapPlacements, type PrintedLand, type SnapIn, type Snapped } from "@/lib/board/placement-snap";
 import { findFootprints } from "@/lib/board/footprints";
 import { copperCheck } from "@/lib/board/footprint-match";
 import { bodyFromFootprint } from "@/lib/board/find-parts";
@@ -207,6 +207,43 @@ describe("a part the file gives the pin count of, on the land of that many pads"
     expect(Math.abs(out[0].y - 37.495) < 0.05).toBe(true);
     // No count from the file: nothing is joined.
     expect(onLandOfItsPins([kept("U3", 20, 30)], [{ ...file("U3", 20, 30, 5, "THT"), pins: null }], lands, { dx: 0, dy: 0 })[0].how).toBe("kept");
+  });
+});
+
+describe("what outweighs the land the silkscreen prints a designator at (Phase 79)", () => {
+  const drilled = (x: number, y: number, d = 2.03) => pad(x, y, d, d, { shape: "round", hole: 1.0 });
+  const kept = (refDes: string, x: number, y: number): Snapped => ({ refDes, x, y, rotation: 0, how: "kept", moved: 0, turned: false, copper: null });
+  const input = (refDes: string, x: number, y: number, pins: number, extra: Partial<SnapIn> = {}): SnapIn => ({ refDes, x, y, rotation: 0, side: "TOP", exactPins: true, body: { kind: "generic", length: 0, width: 0, pins }, ...extra });
+  const land = (x: number, y: number, pins: { x: number; y: number }[], extra: Partial<PrintedLand> = {}): PrintedLand => ({ x, y, length: 9.6, width: 2, pads: pins.length, tht: true, copper: "1×2 through-hole, 7.62 mm", pins, ...extra });
+
+  it("takes a part onto the printed land where the file puts it", () => {
+    const out = onPrintedLand([kept("G1", 20, 25.6)], [input("G1", 20, 25.6, 2)], new Map([["G1", land(20, 20, [{ x: 16.19, y: 20 }, { x: 23.81, y: 20 }])]]), { dx: 0, dy: 0 });
+    expect(out[0]).toMatchObject({ how: "pads", x: 20, y: 20 });
+  });
+
+  it("leaves a land whose middle is another part's own point to that part", () => {
+    const out = onPrintedLand([kept("G1", 20, 25.6), kept("C9", 20, 20)], [input("G1", 20, 25.6, 2), input("C9", 20, 20, 2)], new Map([["G1", land(20, 20, [{ x: 16.19, y: 20 }, { x: 23.81, y: 20 }])]]), { dx: 0, dy: 0 });
+    expect(out[0].how).toBe("kept");
+    // A part not fitted at that point is no claim on it.
+    const dnp = onPrintedLand([kept("G1", 20, 25.6), kept("C9", 20, 20)], [input("G1", 20, 25.6, 2), input("C9", 20, 20, 2, { dnp: true })], new Map([["G1", land(20, 20, [{ x: 16.19, y: 20 }, { x: 23.81, y: 20 }])]]), { dx: 0, dy: 0 });
+    expect(dnp[0].how).toBe("pads");
+  });
+
+  it("does not take a part off a land of exactly its pin count for one of another count", () => {
+    // A five-pin regulator whose file point is its pin 1; the silkscreen's grouping joined only two of its pads.
+    const on: Snapped = { refDes: "U7", x: 8.5, y: 10.95, rotation: 0, how: "pads", moved: 1.78, turned: false, copper: { pads: 5, length: 4.5, width: 2.5, pitch: 0.95, ep: false, tht: false, label: "5 pads", kind: "sot" } };
+    const printed = new Map([["U7", land(8.5, 10, [{ x: 7, y: 10 }, { x: 10, y: 10 }], { tht: false, length: 4.5, width: 0.6, copper: "2 pads 4.5 × 0.6 mm" })]]);
+    expect(onPrintedLand([on], [input("U7", 10, 10, 5, { smd: true })], printed, { dx: 0, dy: 0 })[0]).toMatchObject({ y: 10.95, copper: { pads: 5 } });
+    // Without the file's count the silkscreen's word stands, as before.
+    expect(onPrintedLand([on], [input("U7", 10, 10, 5, { exactPins: false })], printed, { dx: 0, dy: 0 })[0].y).toBe(10);
+  });
+
+  it("puts a part the file calls surface-mount on undrilled pads, not on a through-hole part's", () => {
+    // Two drilled pads round the point and an 0805's two pads just beside them.
+    const top = [drilled(9, 10, 1.5), drilled(11, 10, 1.5), pad(9.05, 10.9, 1.0, 1.25), pad(10.95, 10.9, 1.0, 1.25)];
+    const chip: SnapIn = { refDes: "R4", x: 10, y: 10, rotation: 0, side: "TOP", exactPins: true, body: { kind: "chip", length: 2, width: 1.25, pins: 2 } };
+    expect(snapPlacements([{ ...chip, smd: true }], { top, bottom: [] }).parts[0]).toMatchObject({ how: "pads", copper: { tht: false } });
+    expect(near(snapPlacements([{ ...chip, smd: true }], { top, bottom: [] }).parts[0].y, 10.9)).toBe(true);
   });
 });
 

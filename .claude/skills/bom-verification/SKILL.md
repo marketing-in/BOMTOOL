@@ -125,6 +125,30 @@ The footprint check compares the file's pin count with the part the line describ
 on a 160-pin part), come out as mismatches with no help. A strip sold long ("1 X 40 BERG STICK") is cut to its land
 (`headerOnCopper`) and never flagged.
 
+### No package in the BoM, no footprint in the file (Phase 79)
+
+A BoM with no package column against such a report left every part "no package in the BoM and no footprint on the
+board": 274 of 934 to check by eye on an old industrial board, and a BoM made from the Gerbers and the XY file alone
+scored 0 of 998. What both sides do say is now compared (`footprint-match.ts`):
+
+| Seen | Rule | Where |
+| --- | --- | --- |
+| Hundreds of parts "to check by eye" though they sit right | the file's pin count and SMD / THT, the land's pad count and drilling, against the part the line describes (part rules + words "SMD", "THROUGH HOLE", "TH") — all agreeing is a match | `fileAgrees`, `lineMount` |
+| A BoM package and a land that reads the same, no footprint name | the BoM's package against the copper the part stands on (with the file's pin count, the land must have that many pads) | `judgeRef` (`onLand`) |
+| A crystal on three holes flagged | an HC-49 may have a pad for its can | `pinsFit` |
+| "SOIC 150 mil" read as a 150-pin SOIC | a number in mil / mm after the family is its width | `signature` |
+| An SOIC on the bottom put on a DIP land's holes, turned 90° | a part the file calls SMD takes no drilled pad | `placement-snap.ts` `sidePads` (`smd`) |
+| A five-pin regulator moved off its five pads onto two | the silkscreen's land does not take a part off a land of exactly the file's pin count | `onPrintedLand` |
+| A surge arrester on the capacitor's land beside it, the capacitor left at its point | a land whose middle is another fitted part's file point is that part's | `onPrintedLand` |
+| A BoM from Gerbers + XY with the silkscreen's designators (some missing, some extra) | the file's designators, each named by the land it is set on | `find-parts.ts` `partsFromPlacements`, upload action |
+| "NOT INSTALLED COMPONENTS" fitted on a BoM saved before the words were known, live and local counting differently | the not-fitted mark is refreshed with the line checks (`LINE_CHECKS_VERSION` 4) | `recheck.ts` `staleChecks` |
+| "ELECT. CAP (R) 22MFD/35V" with no body | the maker's word first: a radial can (SMD when the line says so) | `part-bodies.ts` `radial-can`, `smd-can` |
+| Test pins drawn as whole 40-way strips off the board | a strip sold long on one hole is one post | `bodies.ts` `headerOnCopper` |
+| A 2-pin part on a 4-pad land the silkscreen grouped | never a printed land of more pads than the file's pin count | `onPrintedLand` |
+
+Left to check by eye on purpose: custom parts (a transformer, "INDUCTOR … (custom)"), cable assemblies, open and
+shorted jumpers with no body, and lines whose words are another line's (a slipped BoM).
+
 ## 4. Know every part by what it is
 
 A line the app cannot picture ("no body") is placed by its letters alone and comes out "check by eye: the pads

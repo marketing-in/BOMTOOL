@@ -19,7 +19,7 @@ import { placementText } from "@/lib/board/centroid";
 import { openArchives } from "@/lib/board/archive";
 import { removeBoardFiles } from "@/server/bom-delete";
 import { fromDrawings, hasRealDesignators, linkPlacements, placeFromBoard, renderGerbers, saveGerbers, savePlacements, savePlacementsFromFile, savePlacementsFromFound, wasGuessed } from "@/server/board";
-import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, type FoundParts } from "@/lib/board/find-parts";
+import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, partsFromPlacements, type FoundParts } from "@/lib/board/find-parts";
 import { lookUpAfterMatch } from "@/server/jobs";
 
 export type ActionState = { error?: string } | undefined;
@@ -256,6 +256,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     },
   });
   let boardNote = "";
+  let fromPlacements = false;
   try {
     if (board?.gerbers.length) await saveGerbers(db, revision.id, board.gerbers, { panel: board.panel });
     else if (preview)
@@ -274,7 +275,21 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
           artwork: (preview.artwork ?? undefined) as Prisma.InputJsonValue | undefined,
         },
       });
-    if (board?.centroid) await savePlacementsFromFile(db, revision.id, board.centroid.name, board.centroid.bytes);
+    if (board?.centroid) {
+      // Saved, then set on their pads.
+      await savePlacementsFromFile(db, revision.id, board.centroid.name, board.centroid.bytes);
+      // Gerbers and a placement file, no BoM: the BoM is the file's own designators, each named by the land it is
+      // set on — not the silkscreen's reading, which misses some and reads others the file does not place.
+      if (fromBoard && !preview && board.gerbers.length) {
+        const made = await rowsFromPlacements(revision.id);
+        if (made) {
+          found = made.found;
+          rows = made.rows;
+          fromPlacements = true;
+          await db.bomRevision.update({ where: { id: revision.id }, data: { rawRows: rows } });
+        }
+      }
+    }
     // No pick-and-place file among the board files: the workbook's own placement sheet says where the parts sit.
     else if (pack?.placements.length) await savePlacements(db, revision.id, pack.placements);
     else if (fromBoard && found) await savePlacementsFromFound(db, revision.id, found.parts, { onPads: found.reader === "silk" });
@@ -301,6 +316,16 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     // Nothing to map: match the generated rows and open the footprint match (step 3).
     await ingestRevision(db, revision.id);
     await linkPlacements(db, revision.id);
+    // The lines' bodies can move a part onto another land: a BoM made from where the parts stand is made again from
+    // where they stand now, so it says what the board says. Linked without moving them again.
+    if (fromPlacements) {
+      const again = await rowsFromPlacements(revision.id);
+      if (again && JSON.stringify(again.rows) !== JSON.stringify(rows)) {
+        await db.bomRevision.update({ where: { id: revision.id }, data: { rawRows: again.rows } });
+        await ingestRevision(db, revision.id);
+        await linkPlacements(db, revision.id, { align: false });
+      }
+    }
     await lookUpAfterMatch(revision.id, user.id);
     revalidatePath("/boms");
     redirect(`/boms/${revision.id}/match`);
@@ -457,4 +482,12 @@ export async function setBuildQty(revisionId: string, buildQty: number): Promise
   await scoreRevision(db, revisionId);
   revalidatePath(`/boms/${revisionId}`, "layout");
   revalidatePath("/boms");
+}
+
+/** BoM rows for a board's placements as they stand on their pads (Gerbers and a placement file, no BoM). */
+async function rowsFromPlacements(revisionId: string): Promise<{ found: FoundParts; rows: string[][] } | null> {
+  const placed = await db.placement.findMany({ where: { revisionId }, orderBy: { refDes: "asc" }, select: { refDes: true, x: true, y: true, rotation: true, side: true, footprint: true, value: true, pins: true, mount: true, copper: true, padCount: true } });
+  if (!placed.length) return null;
+  const found = partsFromPlacements(placed);
+  return { found, rows: bomRowsFromFound(found) };
 }
