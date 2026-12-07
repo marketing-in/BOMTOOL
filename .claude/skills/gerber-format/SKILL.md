@@ -52,17 +52,25 @@ file here, use the `gerbonara-crosscheck` skill.
 - **Job file** (`.gbrjob`, JSON): board size, thickness, layer stack, finish, which file is which layer.
 - **XNC**: a strict subset of Excellon for drill and rout files.
 
-## What the app reads today, and what it leaves
+## What the app reads today
 
-| In the file | Read today | Where | Worth doing |
-| --- | --- | --- | --- |
-| `.FileFunction` | Yes: the layer's role | `src/lib/board/layers.ts`, `normalise.ts` | — |
-| X3 component layer (`.C`, `.CRot`, `.CFtp`, `.CMnt`, `.P`) | No | — | Placements and pin 1 straight from the file, like a position file but in the board's own coordinates. Would join `centroid.ts` as one more source. |
-| `.AperFunction` | No | — | Tells component pads from vias, fiducials and test points with no guessing (`copper-pads.ts`). |
-| `.gbrjob` | No | — | Board thickness, stack and finish for the bare-board step. |
+Two readers are in the app, and both matter:
 
-These are openings, not faults: most customer Gerbers are X1 or carry only `.FileFunction`. Take one up when a
-customer's files carry the data, or when the user asks.
+| In the file | Read today | Where |
+| --- | --- | --- |
+| `.FileFunction` | Yes: the layer's role | `src/lib/board/layers.ts`, `normalise.ts` |
+| Pad designators on copper (`.P`, `.C`) | Yes: each pad's designator and pin; the parts are placed from them | `src/vendor/circuitflow/gerber.js`, through `findParts` in `src/lib/board/find-parts.ts` (source "pad-designators") |
+| X3 component layer (`.C`, `.CRot`, `.CVal` on the `ComponentMain` flash) | Yes: designator, centre, rotation, value | the same reader (source "component-layer") |
+| `.AperFunction` | In part: it marks the component's centre flash | the same reader; read the code before relying on more |
+| `.gbrjob` | Not found in either reader | check before relying on it |
+
+`findParts` is used when Gerbers are uploaded (`src/app/(app)/boms/actions.ts`, `src/server/board.ts`): files that
+name their own parts are placed from that, before any silkscreen reading. The silkscreen reader
+(`place-from-silk.ts`) and the `board-sweep` score do not use the attributes — the sweep tests the silkscreen
+reading on purpose, so a board that carries attributes can score low in the sweep and still place exactly in the app.
+
+Before saying the app does not read something, search both readers (`src/lib/board/` and
+`src/vendor/circuitflow/`): on 7 Dec 2026 a search of the first alone wrongly reported the attributes as unread.
 
 ## Rules when a reading rule comes from here
 
