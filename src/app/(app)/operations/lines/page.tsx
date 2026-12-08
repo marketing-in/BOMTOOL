@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Factory, Plus } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { loadLines } from "@/server/lines";
@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/data/page-header";
 import { RiskDot } from "@/components/data/badges";
 import { Button } from "@/components/ui/button";
 import { AddMachineDialog, DuplicateLineButton, EditLineButton, LineDialog, RemoveLineButton } from "@/components/ops/line-editor";
+import { FactoryStage } from "@/components/ops/factory-stage";
 import { LineStage } from "@/components/ops/line-stage";
 import { cn } from "@/lib/utils";
 
@@ -41,12 +42,21 @@ function capChips(cap: EffectiveCapability): { label: string; fromMachines: bool
 
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
 
-/** Our lines, one at a time: the line drawn in 3D, and what we know about each machine a click away. */
+/** ?line=factory: every line together in one hall. Lower case, so it cannot be a line's code. */
+const WHOLE = "factory";
+/** "SMT Line 1 — Yamaha M20 i-Pulse" → "Yamaha M20 i-Pulse". */
+const shortName = (name: string) => name.replace(/^.*—\s*/, "");
+
+/**
+ * Our lines, one at a time: the line drawn in 3D, and what we know about each machine a click away. The first tab
+ * stands them all in one hall, to look over or walk through; it is drawn only when asked for.
+ */
 export default async function LinesPage({ searchParams }: { searchParams: Promise<{ line?: string }> }) {
   const user = await requireUser();
   const editable = can(user.role, "lines.write");
   const [lines, { line: want }] = await Promise.all([loadLines(), searchParams]);
-  const line = lines.find((l) => l.code === want) ?? lines[0] ?? null;
+  const whole = want === WHOLE;
+  const line = whole ? null : (lines.find((l) => l.code === want) ?? lines[0] ?? null);
 
   return (
     <>
@@ -65,13 +75,25 @@ export default async function LinesPage({ searchParams }: { searchParams: Promis
         }
       />
 
-      {!line ? (
+      {!lines.length ? (
         <div className="rounded-xl border bg-card px-6 py-12 text-center text-sm text-muted-foreground">No lines yet. {editable ? "Add the first one." : "Ask planning to set them up."}</div>
       ) : (
         <>
           <nav aria-label="Lines" className="mb-8 inline-flex flex-wrap gap-1 rounded-lg border bg-card p-1">
+            <Link
+              href={`/operations/lines?line=${WHOLE}`}
+              scroll={false}
+              aria-current={whole ? "page" : undefined}
+              className={cn(
+                "flex h-10 items-center gap-2 rounded-md px-4 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                whole ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <Factory className="size-4" aria-hidden />
+              Whole factory
+            </Link>
             {lines.map((l) => {
-              const on = l.id === line.id;
+              const on = l.id === line?.id;
               const busy = l.workOrders.length > 0;
               return (
                 <Link
@@ -93,10 +115,26 @@ export default async function LinesPage({ searchParams }: { searchParams: Promis
             })}
           </nav>
 
+          {whole ? (
+            <section aria-label="Whole factory">
+              <FactoryStage
+                lines={lines.map((l) => ({
+                  code: l.code,
+                  name: shortName(l.name),
+                  type: TYPE_LABEL[l.type] ?? l.type,
+                  active: l.active,
+                  running: l.workOrders.length > 0,
+                  href: `/operations/lines?line=${encodeURIComponent(l.code)}`,
+                  machines: l.machines.map(machineCard).map((m) => ({ id: m.id, type: m.type, vendor: m.vendor, model: m.model, short: m.short, color: m.color, position: m.position })),
+                }))}
+              />
+            </section>
+          ) : null}
+          {line ? (
           <section id={`line-${line.code}`} aria-label={`Line ${line.code}`}>
             <div className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
               <div className="min-w-0">
-                <h2 className="text-2xl leading-tight font-semibold tracking-tight">{line.name.replace(/^.*—\s*/, "")}</h2>
+                <h2 className="text-2xl leading-tight font-semibold tracking-tight">{shortName(line.name)}</h2>
                 <ul className="mt-3 flex flex-wrap gap-1.5 text-sm">
                   {capChips(line.effective).map((c) => (
                     <li key={c.label} className={cn("rounded-md border px-2.5 py-1 text-[13px]", c.fromMachines ? "bg-card" : "border-dashed text-muted-foreground")} title={c.fromMachines ? "From its machines' limits" : "From the line's own summary — set the machines' limits to confirm"}>
@@ -156,6 +194,7 @@ export default async function LinesPage({ searchParams }: { searchParams: Promis
               ))}
             </div>
           </section>
+          ) : null}
         </>
       )}
     </>

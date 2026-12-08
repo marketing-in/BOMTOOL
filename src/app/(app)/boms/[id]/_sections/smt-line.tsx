@@ -4,16 +4,23 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { getViewerData } from "@/server/board-view";
-import { lineFitFor } from "@/server/lines";
+import { lineFitFor, loadLines } from "@/server/lines";
 import { simLine } from "@/lib/ops/sim-stations";
+import { machineCard } from "@/lib/ops/machine-card";
 import { sectionHref } from "@/lib/bom/workflow";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/data/page-header";
 import { LineLoader } from "@/components/line/line-loader";
+import { FactoryStage } from "@/components/ops/factory-stage";
+
+/** ?smt=all: every line together in one hall, in place of one line's simulation. Lower case, so it cannot be a line's code. */
+const ALL = "all";
+const TYPE_LABEL: Record<string, string> = { SMT: "SMT", THT: "Through-hole", MIXED: "SMT + THT", BOX_BUILD: "Box build" };
 
 /**
  * This board on one of our SMT lines: the line's own machines in flow order (src/lib/ops/sim-stations.ts) with the
- * rates from our machine sheets, starting on the line the line fit picks. `smt` in the query picks another line.
+ * rates from our machine sheets, starting on the line the line fit picks. `smt` in the query picks another line;
+ * `smt=all` shows all our lines stood in one hall (the whole-factory view of the Lines page), to look over or walk.
  */
 export default async function SmtLineSection({ id, searchParams }: { id: string; searchParams: { smt?: string; qty?: string } }) {
   await requireUser();
@@ -27,23 +34,48 @@ export default async function SmtLineSection({ id, searchParams }: { id: string;
   const best = plant?.use.smt ?? null;
   const pick = ours.find((l) => l.code === searchParams.smt) ?? ours.find((l) => l.code === best) ?? ours[0] ?? null;
   const smt = data.parts.filter((p) => !p.dnp).length;
+  const keep = searchParams.qty ? { qty: searchParams.qty } : {};
+  const all = searchParams.smt === ALL;
+  // The hall: every line of the plant, as on the Lines page. A line this section simulates opens here, any other on the Lines page.
+  const here = new Set(ours.map((l) => l.code));
+  const hall = all
+    ? (await loadLines()).map((l) => ({
+        code: l.code,
+        name: l.name.replace(/^.*—\s*/, ""),
+        type: TYPE_LABEL[l.type] ?? l.type,
+        active: l.active,
+        running: l.workOrders.length > 0,
+        href: here.has(l.code) ? sectionHref(id, "line", { ...keep, smt: l.code }) : `/operations/lines?line=${encodeURIComponent(l.code)}`,
+        machines: l.machines.map(machineCard).map((m) => ({ id: m.id, type: m.type, vendor: m.vendor, model: m.model, short: m.short, color: m.color, position: m.position })),
+      }))
+    : null;
+  const standing = hall?.filter((l) => l.active && l.machines.length) ?? [];
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const flow = pick ? pick.sim.stations.map((s) => s.machine).join(" → ") : "loader → paste printer → SPI → pick-and-place → reflow → AOI → X-ray";
 
   return (
     <>
       <PageHeader
         level={2}
-        title={pick ? pick.name : "SMT line"}
-        eyebrow={<span title={flow}>{pick ? pick.code : "Generic line"} · <span className="num">{smt}</span> parts placed</span>}
+        title={hall ? "All lines" : pick ? pick.name : "SMT line"}
+        eyebrow={
+          hall ? (
+            <span>
+              {count(standing.length, "line")} · {count(standing.reduce((n, l) => n + l.machines.length, 0), "machine")}
+            </span>
+          ) : (
+            <span title={flow}>{pick ? pick.code : "Generic line"} · <span className="num">{smt}</span> parts placed</span>
+          )
+        }
       />
-      {ours.length > 1 ? (
+      {ours.length ? (
         <div role="group" aria-label="Line" className="mb-4 inline-flex gap-1 rounded-lg border bg-card p-1 text-sm">
           {ours.map((l) => {
-            const on = l.code === pick?.code;
+            const on = !all && l.code === pick?.code;
             return (
               <Link
                 key={l.code}
-                href={sectionHref(id, "line", { ...(searchParams.qty ? { qty: searchParams.qty } : {}), smt: l.code })}
+                href={sectionHref(id, "line", { ...keep, smt: l.code })}
                 scroll={false}
                 aria-current={on ? "true" : undefined}
                 className={cn("inline-flex h-9 items-center gap-1.5 rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
@@ -53,12 +85,27 @@ export default async function SmtLineSection({ id, searchParams }: { id: string;
               </Link>
             );
           })}
+          <Link
+            href={sectionHref(id, "line", { ...keep, smt: ALL })}
+            scroll={false}
+            aria-current={all ? "true" : undefined}
+            title="All our lines together in one hall, to look over or walk through"
+            className={cn("inline-flex h-9 items-center gap-1.5 rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring", all ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+          >
+            All lines
+          </Link>
         </div>
       ) : null}
-      <LineLoader data={data} line={pick?.sim ?? null} />
-      <p className="mt-3 text-xs text-muted-foreground" title="Stations and rates come from our machine sheets. Inspection results are simulated — repeatable for this board — not measurements from our machines.">
-        <span className="rounded-md bg-risk-amber-soft px-2 py-0.5 font-medium text-risk-amber">Simulated</span> inspection results
-      </p>
+      {hall ? (
+        <FactoryStage lines={hall} />
+      ) : (
+        <>
+          <LineLoader data={data} line={pick?.sim ?? null} />
+          <p className="mt-3 text-xs text-muted-foreground" title="Stations and rates come from our machine sheets. Inspection results are simulated — repeatable for this board — not measurements from our machines.">
+            <span className="rounded-md bg-risk-amber-soft px-2 py-0.5 font-medium text-risk-amber">Simulated</span> inspection results
+          </p>
+        </>
+      )}
     </>
   );
 }

@@ -33,13 +33,14 @@ type Props = {
   inside?: boolean;
 };
 
-const PAD = [
+/** The on-screen walking pad and the keys that do the same; the whole-factory view (factory-3d.tsx) walks with them too. */
+export const PAD = [
   { k: "up", label: "Walk forward", Icon: ArrowUp, cls: "col-start-2" },
   { k: "left", label: "Step left", Icon: ArrowLeft, cls: "col-start-1 row-start-2" },
   { k: "down", label: "Walk back", Icon: ArrowDown, cls: "col-start-2 row-start-2" },
   { k: "right", label: "Step right", Icon: ArrowRight, cls: "col-start-3 row-start-2" },
 ] as const;
-const KEYS: Record<string, string> = { ArrowUp: "up", w: "up", W: "up", ArrowDown: "down", s: "down", S: "down", ArrowLeft: "left", a: "left", A: "left", ArrowRight: "right", d: "right", D: "right" };
+export const KEYS: Record<string, string> = { ArrowUp: "up", w: "up", W: "up", ArrowDown: "down", s: "down", S: "down", ArrowLeft: "left", a: "left", A: "left", ArrowRight: "right", d: "right", D: "right" };
 
 export default function Line3D({ machines, selected, onSelect, mode, running, shares, onStep, onNear, inside = true }: Props) {
   const host = useRef<HTMLDivElement>(null);
