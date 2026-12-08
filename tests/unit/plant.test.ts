@@ -29,10 +29,23 @@ describe("our lines, from the machine sheets", () => {
       "Tronwin TW-VP860N",
       "Magic-ray V5000",
     ]);
-    expect(L2.machines.map((m) => `${m.vendor} ${m.model}`)).toEqual(["MPM Momentum II 100", "Koh Young KY8030-2", "Yamaha YSM20R Z:LEX #1", "Yamaha YSM20R Z:LEX #2", "Vitronics Soltec Centurion 820", "Magic-ray Cube+"]);
-    expect(asLine("L3").machines.map((m) => `${m.vendor} ${m.model}`)).toEqual(["HTGD GD450 (semi-automatic)", "CKD VP-01G", "Yamaha YSM20R", "Tronwin TW-VP860N", "Magic-ray V5300"]);
+    expect(L2.machines.filter((m) => m.type !== "OTHER").map((m) => `${m.vendor} ${m.model}`)).toEqual(["MPM Momentum II 100", "Koh Young KY8030-2", "Yamaha YSM20R Z:LEX #1", "Yamaha YSM20R Z:LEX #2", "Vitronics Soltec Centurion 820", "Magic-ray Cube+"]);
+    expect(asLine("L3").machines.filter((m) => m.type !== "OTHER").map((m) => `${m.vendor} ${m.model}`)).toEqual(["HTGD GD450 (semi-automatic)", "CKD VP-01G", "Yamaha YSM20R", "Tronwin TW-VP860N", "Magic-ray V5300"]);
     // Three SMT lines; the through-hole kit and the box-build line are not in the plant.
     expect(LINES.map((l) => `${l.code}:${l.type}`)).toEqual(["L1:SMT", "L2:SMT", "L3:SMT"]);
+  });
+
+  it("gives every line the same three conveyors, in the same places (owner, 8 Dec 2026)", () => {
+    for (const code of ["L1", "L2", "L3"]) {
+      const machines = asLine(code).machines;
+      const at = (model: string) => machines.findIndex((m) => m.vendor === "Ecopmin" && m.model === model);
+      const first = (type: string) => machines.findIndex((m) => m.type === type);
+      expect(machines.filter((m) => m.vendor === "Ecopmin").map((m) => m.model)).toEqual(["0.6 m link conveyor", "1 m link conveyor (inspection)", "1 m cooling conveyor"]);
+      // After the printer, straight before the oven, straight after it.
+      expect(at("0.6 m link conveyor")).toBe(first("STENCIL_PRINTER") + 1);
+      expect(at("1 m link conveyor (inspection)")).toBe(first("REFLOW_OVEN") - 1);
+      expect(at("1 m cooling conveyor")).toBe(first("REFLOW_OVEN") + 1);
+    }
   });
 
   it("takes the board limits from the tightest machine — on Line 1 the laser marker", () => {
