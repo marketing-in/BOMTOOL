@@ -27,6 +27,7 @@ import { partFacts } from "@/lib/board/part-facts";
 import { BoardStudio, type StudioMode } from "@/vendor/circuitflow/studio/entry";
 import { useBoardTextures, useStudioBoard } from "./board-textures";
 import { BareFlat } from "./bare-flat";
+import { stackGap } from "@/lib/board/stack-view";
 
 /** bare: the finished board with nothing on it · pcb: its layers pulled apart · pcba: assembled · box: in its enclosure. */
 export type Mode = "bare" | "pcb" | "pcba" | "box";
@@ -36,8 +37,6 @@ type ViewApi = { zoom: (factor: number) => void; pan: (on: boolean) => void };
 
 const RISK_COLOR: Record<RiskLevel, string> = { green: "#2f9e57", amber: "#e0a526", red: "#d64545", grey: "#8a8f98" };
 const FR4 = "#c9b77a";
-/** Distance between layers of the exploded stack-up. */
-const stackGap = (explode: number) => 1.5 + explode * 13;
 
 function overlayColor(p: ViewerPart, o: Overlay): string | undefined {
   if (o === "real") return undefined;
@@ -220,8 +219,8 @@ function buildStack(data: ViewerData, tex: NonNullable<ReturnType<typeof useBoar
   return out.filter((l) => l.kind === "solid" || l.texture);
 }
 
-function ExplodedStack({ layers, visible, explode, w, h, parts }: { layers: StackLayer[]; visible: Record<string, boolean>; explode: number; w: number; h: number; /** The placed parts: they float above the top sheet and hang below the bottom one. */ parts: ViewerPart[] }) {
-  const gap = stackGap(explode);
+function ExplodedStack({ layers, visible, explode, w, h, parts }: { layers: StackLayer[]; visible: Record<string, boolean>; explode: number; w: number; h: number; /** The placed parts: they float above the top sheet and hang below the bottom one. None on the Bare board step. */ parts: ViewerPart[] }) {
+  const gap = stackGap(explode, w, h);
   const total = (layers.length - 1) * gap;
   const lift = gap * 1.1 + 1;
   const sinks = useMemo(() => heatsinkLooks(parts), [parts]);
@@ -504,6 +503,7 @@ function Screw({ x, y, z }: { x: number; y: number; z: number }) {
 // ───────────────────────────── Shell ─────────────────────────────
 
 const ALL_MODES: Mode[] = ["bare", "pcb", "pcba", "box"];
+const NO_PARTS: ViewerPart[] = [];
 const MODE_TAB: Record<Mode, { label: string; icon: typeof Box }> = {
   bare: { label: "Bare board", icon: CircuitBoard },
   pcb: { label: "Layers", icon: Layers },
@@ -621,12 +621,12 @@ export default function BoardViewer({
   // What the camera frames: the board, the box (and where its pieces fly), or the exploded stack.
   const fit = useMemo(() => {
     if (boxed && data.enclosure) return boxFrame(data.enclosure, shell);
-    return { w: data.board.width, h: data.board.height, depth: mode === "pcb" ? (stack.length + 1) * stackGap(0.5) : 10 };
+    return { w: data.board.width, h: data.board.height, depth: mode === "pcb" ? (stack.length + 1) * stackGap(0.5, data.board.width, data.board.height) : 10 };
   }, [boxed, mode, shell, data, stack.length]);
   // The shadow floor sits just under whatever is lowest in the current mode.
   const floorZ = useMemo(() => {
     if (boxed && data.enclosure) return boxFloorZ(data.enclosure, shell, explode);
-    if (mode === "pcb") return -((stack.length - 1) * stackGap(explode)) / 2 - 3;
+    if (mode === "pcb") return -((stack.length - 1) * stackGap(explode, data.board.width, data.board.height)) / 2 - 3;
     if (mode === "bare") return -data.board.thickness / 2 - 4;
     const under = Math.max(0, ...data.parts.filter((p) => p.side === "BOTTOM").map((p) => p.body.height));
     return -data.board.thickness / 2 - under - 4;
@@ -699,7 +699,8 @@ export default function BoardViewer({
           <Floor z={floorZ} size={size} />
           {tex ? (
             mode === "pcb" ? (
-              <ExplodedStack layers={stack} visible={visible} explode={explode} w={data.board.width} h={data.board.height} parts={data.parts} />
+              // Where the assembled board is not offered (the Bare board step) the layers are the board's own: no components over them.
+              <ExplodedStack layers={stack} visible={visible} explode={explode} w={data.board.width} h={data.board.height} parts={assembled ? data.parts : NO_PARTS} />
             ) : boxed && data.enclosure && data.box ? (
               <>
                 <EnclosureModel enc={data.enclosure} box={data.box} board={data.board} product={data.product} shell={shell} explode={explode} />
