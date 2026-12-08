@@ -1,9 +1,10 @@
 /**
  * One of our SMT lines as the line simulation's stations (src/vendor/circuitflow): its machines in flow order, the
  * placers merged into one placement station, each with the rates our machine sheets give — printer cycle, SPI area
- * rate, measured placement rate, oven heated length, AOI field of view. Conveyors and anything the simulation has no
- * model for are left out. Pure.
+ * rate, measured placement rate, oven heated length, AOI field of view. Conveyors are not stations: those we have a
+ * model of go with the station they stand before (`before`); anything else the simulation has no model for is left out. Pure.
  */
+import { findLook } from "@/knowledge/machine-looks";
 import { machineName, readSpecs } from "./machines";
 
 export type SimKind = "marker" | "loader" | "printer" | "spi" | "pnp" | "reflow" | "aoi" | "xray";
@@ -32,7 +33,22 @@ export type SimMachine = { type: string; vendor: string; model: string; label: s
  * `short` names the process (Printer), `label` the machine (GD450) on the 3D model, `machine` the full make and model.
  * `machines`: the station's machines in flow order — one, or every placer of a placement station.
  */
-export type SimStation = { id: SimKind; name: string; short: string; label: string; machine: string; count: number; machines: SimMachine[]; facts: { label: string; value: string }[]; rates: SimRates };
+export type SimStation = {
+  id: SimKind;
+  name: string;
+  short: string;
+  label: string;
+  machine: string;
+  count: number;
+  machines: SimMachine[];
+  /**
+   * The line's own board handling that stands just before this station — an inspection conveyor before the oven, a
+   * cooling conveyor after it (before the AOI). Not stations: the 3D line draws them as they are, at their own length.
+   */
+  before?: SimMachine[];
+  facts: { label: string; value: string }[];
+  rates: SimRates;
+};
 export type SimLine = { code: string; name: string; stations: SimStation[] };
 
 type MachineIn = { type: string; vendor: string; model: string; position: number; specs: unknown };
@@ -131,9 +147,14 @@ function ratesOf(type: string, specs: unknown): SimRates {
 /** The stations of one line, in flow order; consecutive placers become one station. */
 export function simStations(machines: MachineIn[]): SimStation[] {
   const out: SimStation[] = [];
+  // Board handling we have a model of, waiting for the station it stands before.
+  let handling: SimMachine[] = [];
   for (const m of [...machines].sort((a, b) => a.position - b.position)) {
     const k = KIND[m.type];
-    if (!k) continue;
+    if (!k) {
+      if (findLook(m.type, m.vendor, m.model)) handling.push(simMachine(m));
+      continue;
+    }
     const prev = out[out.length - 1];
     if (k.id === "pnp" && prev?.id === "pnp") {
       const r = ratesOf(m.type, m.specs);
@@ -148,7 +169,8 @@ export function simStations(machines: MachineIn[]): SimStation[] {
     }
     // Two machines of one other kind in a row: the simulation runs one of each, so keep the first.
     if (out.some((s) => s.id === k.id)) continue;
-    out.push({ id: k.id, name: k.name, short: k.short, label: shortName(m.vendor, m.model), machine: baseModel(machineName(m)), count: 1, machines: [simMachine(m)], facts: factsOf(m.type, m.specs), rates: ratesOf(m.type, m.specs) });
+    out.push({ id: k.id, name: k.name, short: k.short, label: shortName(m.vendor, m.model), machine: baseModel(machineName(m)), count: 1, machines: [simMachine(m)], ...(handling.length ? { before: handling } : {}), facts: factsOf(m.type, m.specs), rates: ratesOf(m.type, m.specs) });
+    handling = [];
   }
   return out;
 }

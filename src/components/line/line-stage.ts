@@ -17,7 +17,8 @@ import { createLineModels, LINE_LAYOUT } from "@/vendor/circuitflow/factoryModel
  */
 
 /** A station of the simulation: its id, its names, and our machines that do it (none: the generic machine). */
-export type StageInput = { id: string; short: string; label?: string; machines?: SimMachine[] };
+/** `before`: the line's own conveyors that stand just before the station (src/lib/ops/sim-stations.ts). */
+export type StageInput = { id: string; short: string; label?: string; machines?: SimMachine[]; before?: SimMachine[] };
 
 /** One machine of a station. */
 export type StageUnit = {
@@ -142,6 +143,8 @@ export function buildStage(stations: StageInput[]): LineStage {
     const flat: Machine3D[] = [];
     const stationOf = new Map<string, string>();
     for (const st of stations) {
+      // The line's own conveyors that stand before this station: built as they are, and no station's.
+      for (const c of st.before ?? []) flat.push({ id: `handling:${flat.length}`, type: c.type, vendor: c.vendor, model: c.model, short: c.label, color: "", position: flat.length + 1 });
       const ms = st.machines?.length ? st.machines : [{ type: TYPE[st.id] ?? "OTHER", vendor: "", model: "", label: st.short }];
       ms.forEach((m, i) => {
         const id = `${st.id}:${i}`;
@@ -155,7 +158,13 @@ export function buildStage(stations: StageInput[]): LineStage {
     x0 = dx;
     x1 = dx + built.length;
     for (const u of built.units) {
-      const id = stationOf.get(u.id)!;
+      const id = stationOf.get(u.id);
+      if (!id) {
+        // A conveyor of the line's own: boards ride over it like any other conveyor, and it runs with the line.
+        conveyors.push([u.x - u.w / 2 + dx, u.x + u.w / 2 + dx]);
+        units.push({ x: u.x + dx, lamps: u.lamps, screen: u.screen, run: u.run, inside: false, shown: -1 });
+        continue;
+      }
       const s = (out[id] ??= { id, left: Infinity, right: -Infinity, units: [], top: 0, setRemaining: noop });
       s.left = Math.min(s.left, u.x - u.w / 2 + dx);
       s.right = Math.max(s.right, u.x + u.w / 2 + dx);

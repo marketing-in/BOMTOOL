@@ -86,6 +86,26 @@ describe("the SMT line view's stage", () => {
     }
   });
 
+  it.each(["L1", "L2", "L3"])("draws %s's own conveyors, each at its own length, and not as stations", { timeout: 30_000 }, (code) => {
+    const line = ours(code);
+    // The sheet's conveyors go with the station they stand before.
+    const before = (id: string) => (line.stations.find((s) => s.id === id)?.before ?? []).map((m) => m.model);
+    expect(before("spi")).toEqual(["0.6 m link conveyor"]);
+    expect(before("reflow")).toEqual(["1 m link conveyor (inspection)"]);
+    expect(before("aoi")).toEqual(["1 m cooling conveyor"]);
+    const stage = buildStage(lineStations(line));
+    try {
+      const lengths = stage.conveyors.map(([a, b]) => Math.round((b - a) * 10) / 10);
+      // Two conveyors a metre long (inspection, cooling) and the 0.6 m link after the printer.
+      expect(lengths.filter((l) => l === 1)).toHaveLength(2);
+      expect(lengths.filter((l) => l === 0.6).length).toBeGreaterThanOrEqual(1);
+      expect(Object.keys(stage.stations).some((id) => id.startsWith("handling"))).toBe(false);
+      unbroken(stage, code);
+    } finally {
+      stage.dispose();
+    }
+  });
+
   it("stands Line 2's two placers side by side as one station", { timeout: 30_000 }, () => {
     const stage = buildStage(lineStations(ours("L2")));
     const pnp = stage.stations.pnp;
