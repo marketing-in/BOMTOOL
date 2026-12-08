@@ -101,6 +101,10 @@ export function rig(K: Kit, { look, cy }: BuildInput, o: RigOpts) {
         if (busy) board.position.x = p < IN ? -reach + (reach * p) / IN : p < OUT ? 0 : (reach * (p - OUT)) / (CYCLE - OUT);
         work?.(time, busy && p >= IN && p < OUT, clock);
       },
+      run(time, inside, clock) {
+        board.visible = false;
+        work?.(time, inside, clock);
+      },
     };
   };
 

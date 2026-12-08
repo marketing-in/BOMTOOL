@@ -94,6 +94,19 @@ describe("a line as the simulation's stations", () => {
     expect(pnp).toMatchObject({ count: 2, machine: "2 × Yamaha YSM20R Z:LEX", label: "2 × YSM20R Z:LEX", rates: { actualCph: 132000, ratedCph: 190000 } });
     expect(simLine({ code: "L2", name: "Line 2", machines: L2.machines })!.stations.map((x) => x.id)).toEqual(["printer", "spi", "pnp", "reflow", "aoi"]);
     expect(simLine({ code: "L3", name: "Line 3", machines: asLine("L3").machines })!.stations.map((x) => x.id)).toEqual(["printer", "spi", "pnp", "reflow", "aoi"]);
+    // Every station names its machines as our records do, for the 3D view to find their real models: both placers, in flow order.
+    expect(pnp.machines).toEqual([
+      { type: "PICK_AND_PLACE", vendor: "Yamaha", model: "YSM20R Z:LEX #1", label: "YSM20R Z:LEX" },
+      { type: "PICK_AND_PLACE", vendor: "Yamaha", model: "YSM20R Z:LEX #2", label: "YSM20R Z:LEX" },
+    ]);
+    expect(simStations(L1.machines).map((x) => x.machines.map((m) => `${m.type} ${m.vendor} ${m.model}`))).toEqual([
+      ["LASER_MARKER Famecs Lative F20"],
+      ["STENCIL_PRINTER HTGD GD450 (semi-automatic)"],
+      ["SPI Magic-ray ICON"],
+      ["PICK_AND_PLACE Yamaha M20 i-Pulse"],
+      ["REFLOW_OVEN Tronwin TW-VP860N"],
+      ["AOI Magic-ray V5000"],
+    ]);
     // A line without printer, placer and oven is not an SMT line for the simulation.
     expect(simLine({ code: "T", name: "THT", machines: [{ type: "WAVE_SOLDER", vendor: "EMST", model: "Stallion", position: 1, specs: null }] })).toBeNull();
   });

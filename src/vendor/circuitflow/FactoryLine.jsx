@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {Play,Pause,RotateCcw,ArrowLeft} from 'lucide-react';
-import {planProduction,boardAt,DEFAULTS} from './factoryLine.js';
+import {planProduction,lineStations,boardAt,DEFAULTS} from './factoryLine.js';
 import {createKit,stepAt} from './factory/common.js';
-import {createLineModels} from './factoryModels.js';
+import {buildStage} from '@/components/line/line-stage';
 import {boardSlab,boardTexture} from './boardLook.js';
 import {buildBody} from './partModels.js';
 import {partPads} from './blueprint';
@@ -14,73 +14,43 @@ import {partPads} from './blueprint';
 // The SMT production line for the studio board: machines on one straight conveyor, boards flowing
 // through on the planned schedule, each machine's signal tower showing its state. Clicking a machine
 // (or its button below) opens the inner view: that machine's own cycle in 3D plus its process data.
+// The machines, conveyors and hall are the stage (src/components/line/line-stage.ts): one of our lines
+// is drawn as its real machines, as on the Lines page; circuitflow's own line keeps its generic ones.
 const INNER={'./factory/loader.js':()=>import('./factory/loader.js'),'./factory/printer.js':()=>import('./factory/printer.js'),'./factory/spi.js':()=>import('./factory/spi.js'),'./factory/pnp.js':()=>import('./factory/pnp.js'),'./factory/reflow.js':()=>import('./factory/reflow.js'),'./factory/aoi.js':()=>import('./factory/aoi.js')};
 const PANELS={loader:lazy(()=>import('./factory/loaderPanel.jsx')),printer:lazy(()=>import('./factory/printerPanel.jsx')),spi:lazy(()=>import('./factory/spiPanel.jsx')),pnp:lazy(()=>import('./factory/pnpPanel.jsx')),reflow:lazy(()=>import('./factory/reflowPanel.jsx')),aoi:lazy(()=>import('./factory/aoiPanel.jsx'))};
-const WIDTH={marker:1.4,loader:1.6,printer:2.2,spi:1.6,pnp:2.6,reflow:6.4,aoi:1.6,xray:2.0},GAP=.9,DEPTH=1.9,CY=.92;
 const RATES=[[1,'1×'],[10,'10×'],[50,'50×']];
+// In a station of several machines (two placers) a board stands in each for this part of its share, then rides on to the next.
+const STAND=.85;
 const secs=s=>s<60?s.toFixed(1)+' s':s<3600?Math.floor(s/60)+' min '+String(Math.round(s%60)).padStart(2,'0')+' s':(s/3600).toFixed(1)+' h';
-const label=(text,THREEns)=>{const c=document.createElement('canvas');c.width=512;c.height=112;const x=c.getContext('2d');x.fillStyle='rgba(28,27,24,.86)';x.beginPath();x.roundRect(4,8,504,96,12);x.fill();x.fillStyle='#d9824a';x.fillRect(4,8,8,96);x.fillStyle='#ecebe5';x.font='500 46px "IBM Plex Sans", system-ui, sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(text,262,58);
- const t=new THREEns.CanvasTexture(c);t.colorSpace=THREEns.SRGBColorSpace;const sp=new THREEns.Sprite(new THREEns.SpriteMaterial({map:t,depthTest:true}));sp.scale.set(1.5,.33,1);return sp};
 
 // `line`: one of our lines (src/lib/ops/sim-stations.ts) — its stations, machines and sheet rates; without it, circuitflow's own line.
 export default function FactoryLine({board,parts,line}){
  const [cfg,setCfg]=useState(DEFAULTS);
  const plan=useMemo(()=>planProduction(board,parts,{...cfg,line}),[board,parts,cfg,line]);
- const S=plan.stations,first=S[0].id,end=S[S.length-1].id;
+ const S=plan.stations;
  const total=plan.stats.total;
  const [playing,setPlaying]=useState(false),[rate,setRate]=useState(10),[ui,setUi]=useState({T:0,status:{}}),[focus,setFocus]=useState(null),[inner,setInner]=useState({t:0,step:0,duration:1,steps:[],k:0}),[failed,setFailed]=useState(false);
- const host=useRef(null),clock=useRef({T:0,seek:0,playing:false,rate:10,innerT:0,innerSeek:null}),api=useRef(null);
+ // world: the stage and its scene, built once for a line. sim: the run on it — this plan's boards — rebuilt when the plan changes.
+ const host=useRef(null),clock=useRef({T:0,seek:0,playing:false,rate:10,innerT:0,innerSeek:null}),api=useRef(null),world=useRef(null),sim=useRef(null);
  clock.current.playing=playing;clock.current.rate=rate;
 
+ // --- the stage: renderer, camera, the hall and the line's machines. Changing the boards or the nozzles leaves it standing.
  useEffect(()=>{
   const el=host.current;if(!el)return;let renderer;
   try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch{setFailed(true);return}
   renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;el.appendChild(renderer.domElement);
   const camera=new THREE.PerspectiveCamera(34,1,.05,400),controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.maxPolarAngle=Math.PI*.49;controls.minDistance=1;controls.maxDistance=80;
   const owned=[];const keep=x=>{owned.push(x);return x};
-  const mat=(color,metalness=.15,roughness=.6,extra={})=>keep(new THREE.MeshStandardMaterial({color,metalness,roughness,...extra}));
-  const lights=(sc,withFloor=true)=>{sc.add(new THREE.HemisphereLight(0xffffff,0x8a8578,1.1));const sun=new THREE.DirectionalLight(0xffffff,1.5);sun.position.set(6,14,9);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-22,right:22,top:12,bottom:-12,near:1,far:60});sun.shadow.bias=-.0004;sc.add(sun);
+  // paint: the light the real machine models are painted for (as on the Lines page: a face towards the operator reads as its own colour), with a soft fill from behind.
+  const lights=(sc,withFloor=true,paint=false)=>{sc.add(paint?new THREE.HemisphereLight(0xffffff,0xb5b2aa,2.4):new THREE.HemisphereLight(0xffffff,0x8a8578,1.1));const sun=new THREE.DirectionalLight(0xffffff,paint?1.9:1.5);sun.position.set(6,14,9);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-22,right:22,top:12,bottom:-12,near:1,far:60});sun.shadow.bias=-.0004;sc.add(sun);
+   if(paint){const fill=new THREE.DirectionalLight(0xffffff,.5);fill.position.set(-6,5,-8);sc.add(fill)}
    if(!withFloor)return;const floor=new THREE.Mesh(keep(new THREE.PlaneGeometry(400,400)),keep(new THREE.ShadowMaterial({opacity:.1})));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;sc.add(floor)};
-  // --- overview scene
-  const scene=new THREE.Scene();lights(scene,false);scene.background=new THREE.Color(0xd5d6d1);scene.fog=new THREE.Fog(0xd5d6d1,22,48);
-  const lineLen=S.reduce((s,st)=>s+WIDTH[st.id],0)+GAP*(S.length-1),x0=-lineLen/2,X={};let cx=x0;
-  for(const st of S){X[st.id]={left:cx,right:cx+WIDTH[st.id],mid:cx+WIDTH[st.id]/2};cx+=WIDTH[st.id]+GAP}
-  // Machines, link conveyors and the unloader (factoryModels.js); every machine part is clickable.
-  const models=createLineModels(THREE),endX=cx+.25,machines=[],towers={},units={};
-  for(const st of S){const m=models.machine(st.id,{x:X[st.id].mid,w:WIDTH[st.id]-.08,d:DEPTH,cy:CY});scene.add(m.group);
-   for(const h of m.hit){h.userData.station=st.id;machines.push(h)}towers[st.id]=m.lamps;units[st.id]=m;
-   const top=new THREE.Box3().setFromObject(m.group).max.y,sp=label(st.label||st.short,THREE);sp.position.set(X[st.id].mid,top+.32,0);scene.add(sp);owned.push(sp.material.map,sp.material)}
-  S.slice(1).forEach((st,j)=>scene.add(models.link(X[S[j].id].right,X[st.id].left,CY)));
-  scene.add(models.environment(x0,endX+1.1));scene.add(models.link(X[end].right,endX,CY));const unload=models.unloader(endX+.55,CY);scene.add(unload.group);
-  // --- boards: the studio board itself — its outline and artwork per stage, and its real part models
-  // (built at studio scale and shrunk, so small parts keep their true size; boxes on very large runs).
-  const maxDim=Math.max(board.width,board.height),f=.8/maxDim,REF=10/maxDim;
-  const topMats=['bare','paste','soldered'].map(st=>{const t=boardTexture(THREE,plan.board,plan.pads,st,f);if(t)keep(t);return t?mat(0xffffff,.1,.55,{map:t}):mat(0x1f6b45,.1,.55)}),edge=mat(0x1f6b45,.1,.6),slabGeo=keep(boardSlab(THREE,plan.board,f,.03));
-  const proto=new THREE.Group();
-  if(plan.machine.length*plan.schedule.length<=2500)for(const p of plan.machine){const body=buildBody(THREE,p,REF,{mat:(c,me,ro)=>mat(c,me,ro),partPads});const k=f/REF;body.mesh.scale.setScalar(k);body.mesh.position.set(p.x*f,.0006+body.h*k/2,p.y*f);body.mesh.rotation.y=(p.rot||0)*Math.PI/180;body.mesh.traverse(o=>{o.castShadow=true});proto.add(body.mesh)}
-  else{const gs=plan.machine.map(p=>{const g=new THREE.BoxGeometry(Math.max(.004,p.w*f),Math.max(.004,(p.h||1)*f),Math.max(.004,p.d*f));g.rotateY((p.rot||0)*Math.PI/180);g.translate(p.x*f,(p.h||1)*f/2,p.y*f);return g});const m=gs.length?mergeGeometries(gs,false):null;gs.forEach(g=>g.dispose());if(m)proto.add(new THREE.Mesh(keep(m),mat(0x24282b,.2,.5)))}
-  const boards=plan.schedule.map((row,i)=>{const g=new THREE.Group();const plate=new THREE.Mesh(slabGeo,[topMats[0],edge]);plate.castShadow=true;plate.position.y=.03;g.add(plate);
-   const pm=proto.children.length?proto.clone():null;if(pm){pm.position.y=.03;g.add(pm)}g.visible=false;scene.add(g);return {g,plate,pm,i}});
-  const entry=id=>id==='reflow'?X.reflow.left+.35:X[id].mid,exit=id=>id==='reflow'?X.reflow.right-.35:X[id].mid;
-  const at=(id,p)=>id==='reflow'?entry(id)+(exit(id)-entry(id))*p:X[id].mid;
-  const applyLine=T=>{const busy={},failed={};let good=0,bad=0;
-   for(const b of boards){const s=boardAt(plan,b.i,T),row=plan.schedule[b.i];let stage=0;
-    if(row.printer&&T>=row.printer.out)stage=1;if(row.reflow&&T>=row.reflow.out)stage=2;b.plate.material[0]=topMats[stage];if(b.pm)b.pm.visible=!!row.pnp&&T>=row.pnp.out;
-    if(s.state==='queued'){b.g.visible=false;continue}b.g.visible=true;
-    if(s.state==='in'){busy[s.station]=true;b.g.position.set(at(s.station,s.progress),CY,0)}
-    else if(s.state==='moving'){const a=S[s.from].id,c=S[s.to].id;b.g.position.set(exit(a)+(entry(c)-exit(a))*s.progress,CY,0)}
-    else{const ok=plan.results[b.i].pass,n=ok?good++:bad++;b.g.position.set(endX+.55,CY+.03+n*.04,ok?unload.slots.ok:unload.slots.ng)}}
-   const queued=boards.filter(b=>T<plan.schedule[b.i][first].out).length;units.loader?.setRemaining(queued);
-   for(const st of S){const done=plan.schedule.filter(r=>T>=r[st.id].out).length;const last=done?plan.results[done-1]:null;
-    failed[st.id]=!!last&&((st.id==='spi'&&last.counts.spiFail>0)||(st.id==='aoi'&&last.counts.aoiFail>0)||(st.id==='xray'&&last.counts.xrayFail>0));
-    const [g,a,r]=towers[st.id];g.material.emissiveIntensity=busy[st.id]?1.4:0;a.material.emissiveIntensity=!busy[st.id]&&!failed[st.id]?1.1:0;r.material.emissiveIntensity=failed[st.id]?1.4:0;
-    // Operator screen: redrawn only when what it shows changes.
-    const inside=plan.schedule.findIndex(rw=>T>=rw[st.id].in&&T<rw[st.id].out),info={name:st.short,state:failed[st.id]?'Check failed':busy[st.id]?'Running':'Waiting',board:inside>=0?`${inside+1}/${plan.schedule.length}`:'—',cycle:secs(plan.times[st.id]),done:`${done}/${plan.schedule.length}`},key=JSON.stringify(info);
-    if(units[st.id].shown!==key){units[st.id].shown=key;units[st.id].screen.draw(info)}}
-   return {busy,failed}};
+  // --- overview scene: machines, link conveyors, the unloader and the hall; every machine is clickable.
+  const stage=buildStage(lineStations(line)),U=stage.units;
+  const scene=new THREE.Scene();lights(scene,false,stage.real);scene.background=new THREE.Color(0xd5d6d1);scene.fog=new THREE.Fog(0xd5d6d1,22,48);scene.add(stage.group);
   // --- inner scene (built on focus)
   let innerScene=null,innerObj=null,innerKit=null,saved=null;
-  const openInner=async(id,k)=>{const load=INNER['./factory/'+id+'.js'];if(!load)return;const mod=await load();if(!api.current)return;closeInner();
+  const openInner=async(id,k)=>{const load=INNER['./factory/'+id+'.js'];if(!load)return;const mod=await load(),plan=sim.current?.plan;if(!api.current||!plan)return;closeInner();
    innerKit=createKit(THREE,plan);innerObj=mod.build(innerKit,{THREE,plan,result:plan.results[k],k});innerScene=new THREE.Scene();lights(innerScene);innerScene.background=new THREE.Color(0xcfd0cb);innerScene.add(innerObj.group);
    saved=saved||{pos:camera.position.clone(),target:controls.target.clone()};
    const bb=new THREE.Box3().setFromObject(innerObj.group),c=bb.getCenter(new THREE.Vector3()),r=bb.getBoundingSphere(new THREE.Sphere()).radius;
@@ -90,30 +60,78 @@ export default function FactoryLine({board,parts,line}){
   const backToLine=()=>{closeInner();if(saved){camera.position.copy(saved.pos);controls.target.copy(saved.target);saved=null}};
   // --- camera
   // Below the high-bay lamps (they hang down to y ≈ 6), so their rods never cross the view of the line.
-  camera.position.set(x0*.15,5.3,12.6);controls.target.set(0,.6,0);
+  // circuitflow's own line is looked at as it always was. Ours is shorter and its boards life size: the camera stands
+  // where the whole line with its unloader just fits the panel (as far as the hall allows), a little to the left of its middle.
+  // (12.3: how far the machines' fronts are from the camera at k = 1; 1.2: room for the first name tag and what the perspective takes.)
+  if(stage.ours){const mid=(stage.x0+stage.unload.x+.55)/2,half=mid-stage.x0+1.2,k=Math.min(1.45,Math.max(.7,half/(12.3*Math.tan(camera.fov*Math.PI/360)*((el.clientWidth||800)/(el.clientHeight||460)))));
+   camera.position.set(mid-.3*k,Math.min(5.6,.6+4.7*k),12.6*k);controls.target.set(mid,.6,0)}
+  else{camera.position.set(stage.x0*.15,5.3,12.6);controls.target.set(0,.6,0)}
   const ray=new THREE.Raycaster(),ptr=new THREE.Vector2();let down=null;
-  const pick=e=>{const r=renderer.domElement.getBoundingClientRect();ptr.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(ptr,camera);return ray.intersectObjects(machines,false)[0]?.object.userData.station||null};
+  const pick=e=>{const r=renderer.domElement.getBoundingClientRect();ptr.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(ptr,camera);return stage.pick(ray)};
   const onDown=e=>{down=[e.clientX,e.clientY]};
   const onUp=e=>{if(innerObj||!down)return;const moved=Math.hypot(e.clientX-down[0],e.clientY-down[1])>5;down=null;if(moved)return;const id=pick(e);if(id)setFocus(id)};
   const onMove=e=>{if(innerObj)return;renderer.domElement.style.cursor=pick(e)?'pointer':''};
   renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);renderer.domElement.addEventListener('pointermove',onMove);
   const size=()=>{const w=el.clientWidth||800,h=el.clientHeight||460;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix()};size();
   const ro=new ResizeObserver(size);ro.observe(el);let visible=true;const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting});io.observe(el);
-  let anim=0,raf=0,last=performance.now(),lastUi=0,status=applyLine(0),shownT=-1,shownI=-1;
-  const tick=now=>{raf=requestAnimationFrame(tick);const dt=Math.min(.1,(now-last)/1000);last=now;const c=clock.current;
-   if(c.seek!=null){c.T=c.seek;c.seek=null;status=applyLine(c.T)}
-   if(c.playing){c.T=Math.min(total,c.T+dt*c.rate);status=applyLine(c.T);anim+=dt;if(c.T>=total){c.playing=false;setPlaying(false)}}
-   if(!innerObj)for(const st of S)units[st.id].update(anim,!!status.busy?.[st.id]);
-   if(innerObj){const d=innerObj.duration;if(c.innerSeek!=null){c.innerT=c.innerSeek;c.innerSeek=null}else c.innerT+=dt*(innerObj.rate||1)*(c.innerRate||1);if(c.innerT>d+1.2)c.innerT=0;const r=innerObj.update(Math.min(d,c.innerT));
+  // anim runs while production runs (heads, squeegees); wall always (vapour over a real oven).
+  let anim=0,wall=0,raf=0,last=performance.now(),lastUi=0,shownT=-1,shownI=-1;
+  const tick=now=>{raf=requestAnimationFrame(tick);const dt=Math.min(.1,(now-last)/1000);last=now;wall+=dt;const c=clock.current,r=sim.current;
+   if(r){if(c.seek!=null){c.T=c.seek;c.seek=null;r.applyLine(c.T)}
+    if(c.playing){c.T=Math.min(r.total,c.T+dt*c.rate);r.applyLine(c.T);anim+=dt;if(c.T>=r.total){c.playing=false;setPlaying(false)}}}
+   if(!innerObj)for(let i=0;i<U.length;i++)U[i].run(anim,U[i].inside,stage.ours?wall:anim);
+   if(innerObj){const d=innerObj.duration;if(c.innerSeek!=null){c.innerT=c.innerSeek;c.innerSeek=null}else c.innerT+=dt*(innerObj.rate||1)*(c.innerRate||1);if(c.innerT>d+1.2)c.innerT=0;const at=innerObj.update(Math.min(d,c.innerT));
     // A station can ask the camera to follow something (the board through the oven): keep the offset, move the target.
-    if(r?.target){const want=new THREE.Vector3(...r.target),off=camera.position.clone().sub(controls.target),next=controls.target.clone().lerp(want,.2);controls.target.copy(next);camera.position.copy(next).add(off)}}
-   if(now-lastUi>90){lastUi=now;if(c.T!==shownT){shownT=c.T;setUi({T:c.T,status})}if(innerObj&&c.innerT!==shownI){shownI=c.innerT;const t=Math.min(innerObj.duration,c.innerT);setInner(s=>({...s,t,step:stepAt(innerObj.steps||[],t)}))}}
+    if(at?.target){const want=new THREE.Vector3(...at.target),off=camera.position.clone().sub(controls.target),next=controls.target.clone().lerp(want,.2);controls.target.copy(next);camera.position.copy(next).add(off)}}
+   if(now-lastUi>90){lastUi=now;if(r&&c.T!==shownT){shownT=c.T;setUi({T:c.T,status:r.status()})}if(innerObj&&c.innerT!==shownI){shownI=c.innerT;const t=Math.min(innerObj.duration,c.innerT);setInner(s=>({...s,t,step:stepAt(innerObj.steps||[],t)}))}}
    if(visible){controls.update();renderer.render(innerScene||scene,camera)}};
   raf=requestAnimationFrame(tick);
-  api.current={openInner,backToLine};
+  api.current={openInner,backToLine};world.current={scene,stage};
   return()=>{cancelAnimationFrame(raf);ro.disconnect();io.disconnect();closeInner();controls.dispose();renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);renderer.domElement.removeEventListener('pointermove',onMove);
-   scene.traverse(o=>{o.geometry?.dispose?.()});owned.forEach(x=>x.dispose?.());models.dispose();renderer.dispose();renderer.domElement.remove();api.current=null};
- },[plan,board,total]);
+   stage.dispose();scene.traverse(o=>{o.geometry?.dispose?.()});owned.forEach(x=>x.dispose?.());renderer.dispose();renderer.domElement.remove();api.current=null;world.current=null};
+ },[line]);
+
+ // --- the run: this plan's boards on the stage, moved to where the schedule has them, and what every machine shows.
+ useEffect(()=>{
+  const w=world.current;if(!w)return;const {scene,stage}=w,X=stage.stations,U=stage.units,CY=stage.cy,TH=stage.board.t,out=stage.unload;
+  const owned=[];const keep=x=>{owned.push(x);return x};
+  const mat=(color,metalness=.15,roughness=.6,extra={})=>keep(new THREE.MeshStandardMaterial({color,metalness,roughness,...extra}));
+  // --- boards: the studio board itself — its outline and artwork per stage, and its real part models
+  // (built at studio scale and shrunk, so small parts keep their true size; boxes on very large runs).
+  // As large as the stage's conveyors take: near life size between a real machine's rails, larger on the generic belts.
+  const f=Math.min(stage.board.l/board.width,stage.board.d/board.height),REF=10/Math.max(board.width,board.height);
+  const topMats=['bare','paste','soldered'].map(st=>{const t=boardTexture(THREE,plan.board,plan.pads,st,f);if(t)keep(t);return t?mat(0xffffff,.1,.55,{map:t}):mat(0x1f6b45,.1,.55)}),edge=mat(0x1f6b45,.1,.6),slabGeo=keep(boardSlab(THREE,plan.board,f,TH));
+  const proto=new THREE.Group();
+  if(plan.machine.length*plan.schedule.length<=2500)for(const p of plan.machine){const body=buildBody(THREE,p,REF,{mat:(c,me,ro)=>mat(c,me,ro),partPads});const k=f/REF;body.mesh.scale.setScalar(k);body.mesh.position.set(p.x*f,.0006+body.h*k/2,p.y*f);body.mesh.rotation.y=(p.rot||0)*Math.PI/180;body.mesh.traverse(o=>{o.castShadow=true});proto.add(body.mesh)}
+  else{const gs=plan.machine.map(p=>{const g=new THREE.BoxGeometry(Math.max(.004,p.w*f),Math.max(.004,(p.h||1)*f),Math.max(.004,p.d*f));g.rotateY((p.rot||0)*Math.PI/180);g.translate(p.x*f,(p.h||1)*f/2,p.y*f);return g});const m=gs.length?mergeGeometries(gs,false):null;gs.forEach(g=>g.dispose());if(m)proto.add(new THREE.Mesh(keep(m),mat(0x24282b,.2,.5)))}
+  const boards=plan.schedule.map((row,i)=>{const g=new THREE.Group();const plate=new THREE.Mesh(slabGeo,[topMats[0],edge]);plate.castShadow=true;plate.position.y=TH;g.add(plate);
+   const pm=proto.children.length?proto.clone():null;if(pm){pm.position.y=TH;g.add(pm)}g.visible=false;scene.add(g);return {g,plate,pm,i}});
+  // A board stands in the middle of a machine; through the oven it rides from one end to the other.
+  const S=plan.stations,first=S[0].id,N=plan.schedule.length,busy={},failed={};
+  const entry=id=>id==='reflow'?X.reflow.left+.35:X[id].units[0].x,exit=id=>id==='reflow'?X.reflow.right-.35:X[id].units[X[id].units.length-1].x;
+  for(const u of U)u.shown=-1;
+  const applyLine=T=>{let good=0,bad=0,queued=0;
+   for(let i=0;i<U.length;i++)U[i].inside=false;for(const st of S)busy[st.id]=false;
+   for(const b of boards){const s=boardAt(plan,b.i,T),row=plan.schedule[b.i];let look=0;
+    if(row.printer&&T>=row.printer.out)look=1;if(row.reflow&&T>=row.reflow.out)look=2;b.plate.material[0]=topMats[look];if(b.pm)b.pm.visible=!!row.pnp&&T>=row.pnp.out;
+    if(T<row[first].out)queued++;
+    if(s.state==='queued'){b.g.visible=false;continue}b.g.visible=true;
+    if(s.state==='in'){const id=s.station,u=X[id].units,n=u.length;busy[id]=true;
+     if(id==='reflow'||n<2){u[0].inside=true;b.g.position.set(id==='reflow'?entry(id)+(exit(id)-entry(id))*s.progress:u[0].x,CY,0)}
+     else{const q=Math.min(n-1e-6,s.progress*n),k=Math.floor(q),fr=q-k,ride=k<n-1&&fr>STAND?(fr-STAND)/(1-STAND):0;u[k].inside=true;b.g.position.set(u[k].x+(u[Math.min(n-1,k+1)].x-u[k].x)*ride,CY,0)}}
+    else if(s.state==='moving'){const a=S[s.from].id,c=S[s.to].id;b.g.position.set(exit(a)+(entry(c)-exit(a))*s.progress,CY,0)}
+    else{const ok=plan.results[b.i].pass,n=ok?good++:bad++;b.g.position.set(out.x,CY+.03+n*.04,ok?out.ok:out.ng)}}
+   X.loader?.setRemaining(queued);
+   for(const st of S){const id=st.id,u=X[id].units;let done=0,inside=-1;for(let i=0;i<N;i++){const r=plan.schedule[i][id];if(T>=r.out)done++;else if(inside<0&&T>=r.in)inside=i}
+    const last=done?plan.results[done-1]:null,fl=failed[id]=!!last&&((id==='spi'&&last.counts.spiFail>0)||(id==='aoi'&&last.counts.aoiFail>0)||(id==='xray'&&last.counts.xrayFail>0));
+    for(let j=0;j<u.length;j++){const m=u[j],on=m.inside,L=m.lamps;L[0].material.emissiveIntensity=on?1.4:0;L[1].material.emissiveIntensity=!on&&!fl?1.1:0;L[2].material.emissiveIntensity=fl?1.4:0;
+     // Operator screen: redrawn only when what it shows changes.
+     const key=(fl?2:on?1:0)+4*(on?inside+1:0)+256*done;
+     if(m.shown!==key){m.shown=key;m.screen.draw({name:st.short,state:fl?'Check failed':on?'Running':'Waiting',board:on&&inside>=0?`${inside+1}/${N}`:'—',cycle:secs(plan.times[id]),done:`${done}/${N}`})}}}};
+  applyLine(0);
+  sim.current={plan,total:plan.stats.total,applyLine,status:()=>({busy:{...busy},failed:{...failed}})};
+  return()=>{sim.current=null;for(const b of boards)scene.remove(b.g);proto.traverse(o=>{o.geometry?.dispose?.()});owned.forEach(x=>x.dispose?.())};
+ },[plan,board,line]);
 
  useEffect(()=>{clock.current.T=0;clock.current.seek=0;setUi({T:0,status:{}});setPlaying(false);setFocus(null)},[plan]);
  // Opening a machine shows the board inside it now, else the last board it finished (else board 1).

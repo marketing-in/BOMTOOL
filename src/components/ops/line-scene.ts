@@ -46,6 +46,11 @@ export type Unit = {
   lamps: THREE.Mesh[];
   screen: { draw: (info: ScreenInfo) => void };
   update: (t: number, busy: boolean, clock: number) => void;
+  /**
+   * The machine without a board of its own, for a view that carries its boards through the line itself (the BoM's
+   * SMT line): inside = one of that view's boards stands in the machine.
+   */
+  run: (t: number, inside: boolean, clock: number) => void;
   /** Seconds one board takes through it. */
   cycle: number;
 };
@@ -111,7 +116,7 @@ export function buildLine(machines: Machine3D[], running: boolean): LineScene {
       if ((o as THREE.Mesh).isMesh) owner.set(o, it.m.id);
     });
     targets.push(built.group);
-    return { id: it.m.id, m: it.m, real: false, group: built.group, x: it.x, w, z0: -d / 2, z1: d / 2, top: 0, lamps: built.lamps, screen: built.screen, update: built.update, cycle: 7 };
+    return { id: it.m.id, m: it.m, real: false, group: built.group, x: it.x, w, z0: -d / 2, z1: d / 2, top: 0, lamps: built.lamps, screen: built.screen, update: built.update, run: built.update, cycle: 7 };
   };
 
   for (const it of items) {
@@ -149,7 +154,7 @@ export function buildLine(machines: Machine3D[], running: boolean): LineScene {
         root.add(hit);
         owner.set(hit, it.m.id);
         targets.push(hit);
-        unit = { id: it.m.id, m: it.m, real: true, group: built.group, x: it.x, w: it.w, z0: f.box.z0, z1: f.box.z1, top: 0, lamps: built.lamps, screen: built.screen, update: built.update, cycle: built.cycle ?? 7 };
+        unit = { id: it.m.id, m: it.m, real: true, group: built.group, x: it.x, w: it.w, z0: f.box.z0, z1: f.box.z1, top: 0, lamps: built.lamps, screen: built.screen, update: built.update, run: built.run ?? ((_t, _inside, clock) => built.update(0, false, clock)), cycle: built.cycle ?? 7 };
       } catch (e) {
         // A builder that fails must not blank the line: draw the generic machine in its place.
         console.error(`Real model of ${it.m.vendor} ${it.m.model} failed; drawing the generic one.`, e);

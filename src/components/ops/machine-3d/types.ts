@@ -31,6 +31,12 @@ export type RealBuilt = {
    * Cheap: set a few positions, rotations and emissive intensities; allocate nothing.
    */
   update: (t: number, busy: boolean, clock: number) => void;
+  /**
+   * The machine's own parts alone, for a view that carries its own boards through the line (the BoM's SMT line):
+   * t and clock as in update, inside = one of the view's boards stands in the machine. The model's own board stays
+   * hidden. A machine with nothing of its own to move leaves it out: the view then holds it at update(0, false, clock).
+   */
+  run?: (t: number, inside: boolean, clock: number) => void;
   /** Seconds one board takes through the machine while it runs (the process view follows it). Default 7. */
   cycle?: number;
 };

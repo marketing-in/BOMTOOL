@@ -107,9 +107,11 @@ export function inspectBoard(plan,k=0){
 
 // --- Plan and schedule ---------------------------------------------------------------------------
 export const DEFAULTS={boards:5,nozzles:4};
+// The stations a run goes through: our line's own, else circuitflow's seven.
+export const lineStations=ours=>ours?.stations?.length?ours.stations.map(s=>({...s,rates:s.rates||{}})):STATIONS.map(s=>({...s,rates:{}}));
 export function planProduction(board,parts,opts={}){
  const {line:ours,...rest}=opts,o={...DEFAULTS,...rest};o.boards=clamp(Math.round(o.boards)||1,1,50);
- const stations=ours?.stations?.length?ours.stations.map(s=>({...s,rates:s.rates||{}})):STATIONS.map(s=>({...s,rates:{}}));
+ const stations=lineStations(ours);
  const R=id=>stations.find(s=>s.id===id)?.rates||{};
  const {machine,hand,bottom}=splitParts(parts);
  const ovenZone=R('reflow').heatedLengthMm?R('reflow').heatedLengthMm/9:ZONE_MM;

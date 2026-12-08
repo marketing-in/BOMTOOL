@@ -12,7 +12,8 @@ export default function LineView({ data, line }: { data: ViewerData; line?: SimL
   // The BoM's board on circuitflow's SMT line: its placed parts as circuitflow parts, so each machine plans this board.
   const { board, parts } = useMemo(() => toCircuitflowBoard(data) as { board: CircuitflowBoard; parts: CircuitflowPart[] }, [data]);
   return (
-    <FullViewStage className="cf-scope [&:fullscreen]:overflow-auto [&:fullscreen]:p-4">
+    // The bar keeps clear of the full-view button in the stage's corner, which used to cover the last nozzle choice (important: line.css is unlayered).
+    <FullViewStage className="cf-scope [&:fullscreen]:overflow-auto [&:fullscreen]:p-4 [&_.factory-bar]:pr-14!">
       <FactoryLine board={board} parts={parts} line={line ?? null} />
     </FullViewStage>
   );

@@ -25,8 +25,14 @@ export type SimRates = {
   msPerFov?: number;
 };
 
-/** `short` names the process (Printer), `label` the machine (GD450) on the 3D model, `machine` the full make and model. */
-export type SimStation = { id: SimKind; name: string; short: string; label: string; machine: string; count: number; facts: { label: string; value: string }[]; rates: SimRates };
+/** One machine of a station as our records name it: what the 3D view needs to find its real model (src/components/ops/machine-3d). */
+export type SimMachine = { type: string; vendor: string; model: string; label: string };
+
+/**
+ * `short` names the process (Printer), `label` the machine (GD450) on the 3D model, `machine` the full make and model.
+ * `machines`: the station's machines in flow order — one, or every placer of a placement station.
+ */
+export type SimStation = { id: SimKind; name: string; short: string; label: string; machine: string; count: number; machines: SimMachine[]; facts: { label: string; value: string }[]; rates: SimRates };
 export type SimLine = { code: string; name: string; stations: SimStation[] };
 
 type MachineIn = { type: string; vendor: string; model: string; position: number; specs: unknown };
@@ -58,6 +64,8 @@ function shortName(_vendor: string, model: string) {
   const m = baseModel(model).replace(/\(.*?\)/g, "").trim();
   return m.length <= 16 ? m : m.slice(0, 15) + "…";
 }
+
+const simMachine = (m: MachineIn): SimMachine => ({ type: m.type, vendor: m.vendor, model: m.model, label: shortName(m.vendor, m.model) });
 
 function factsOf(type: string, specs: unknown): { label: string; value: string }[] {
   const { specs: s, extra } = readSpecs(specs);
@@ -131,6 +139,7 @@ export function simStations(machines: MachineIn[]): SimStation[] {
       const r = ratesOf(m.type, m.specs);
       const sum = (a?: number, b?: number) => (a !== undefined && b !== undefined ? a + b : undefined);
       prev.count += 1;
+      prev.machines.push(simMachine(m));
       prev.rates = { actualCph: sum(prev.rates.actualCph, r.actualCph), ratedCph: sum(prev.rates.ratedCph, r.ratedCph) };
       const same = baseModel(prev.machine.replace(/^\d+ × /, "")) === baseModel(machineName(m));
       prev.machine = same ? `${prev.count} × ${baseModel(machineName(m))}` : `${prev.machine} + ${machineName(m)}`;
@@ -139,7 +148,7 @@ export function simStations(machines: MachineIn[]): SimStation[] {
     }
     // Two machines of one other kind in a row: the simulation runs one of each, so keep the first.
     if (out.some((s) => s.id === k.id)) continue;
-    out.push({ id: k.id, name: k.name, short: k.short, label: shortName(m.vendor, m.model), machine: baseModel(machineName(m)), count: 1, facts: factsOf(m.type, m.specs), rates: ratesOf(m.type, m.specs) });
+    out.push({ id: k.id, name: k.name, short: k.short, label: shortName(m.vendor, m.model), machine: baseModel(machineName(m)), count: 1, machines: [simMachine(m)], facts: factsOf(m.type, m.specs), rates: ratesOf(m.type, m.specs) });
   }
   return out;
 }
