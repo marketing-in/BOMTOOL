@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { MORE, WORKFLOW, locate, neighbours, sectionHref, sectionStates, stepProgress, stepState, type StepFacts } from "@/lib/bom/workflow";
 
-describe("the BoM process, in eight steps", () => {
-  it("runs BoM → Gerber → Footprint & mismatch → Mechanical parts → Line possible → Bare board → Components → Estimate, with no box, SMT line or quote step", () => {
-    expect(WORKFLOW.map((s) => `${s.n}:${s.key}`)).toEqual(["1:bom", "2:gerbers", "3:footprint", "4:mechanical", "5:lines", "6:board", "7:parts", "8:estimate"]);
-    expect(WORKFLOW.map((s) => s.label)).toEqual(["BoM", "Gerber", "Footprint & mismatch", "Mechanical parts", "Line possible", "Bare board", "Components", "Estimate"]);
-    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch"], ["mechanical"], ["lines", "route", "paste"], ["board"], ["parts"], ["feasibility"]]);
+describe("the BoM process, in seven steps", () => {
+  it("runs BoM → Gerber → Footprint & mismatch → Line possible → Bare board → Components → Estimate, with no box, SMT line, quote or mechanical step", () => {
+    expect(WORKFLOW.map((s) => `${s.n}:${s.key}`)).toEqual(["1:bom", "2:gerbers", "3:footprint", "4:lines", "5:board", "6:parts", "7:estimate"]);
+    expect(WORKFLOW.map((s) => s.label)).toEqual(["BoM", "Gerber", "Footprint & mismatch", "Line possible", "Bare board", "Components", "Estimate"]);
+    expect(WORKFLOW.map((s) => s.sections.map((x) => x.key))).toEqual([["bom"], ["gerbers"], ["match", "mismatch"], ["lines", "route", "paste"], ["board"], ["parts", "mechanical"], ["feasibility"]]);
     expect(WORKFLOW.some((s) => s.sections.some((x) => x.key === "box" || x.key === "line" || (x.key as string) === "quote"))).toBe(false);
-    // Most boards have nothing to mark by hand: the mechanical step is never the one to take next.
-    expect(WORKFLOW.filter((s) => s.optional).map((s) => s.key)).toEqual(["mechanical"]);
+    // Mechanical parts are marked under the components (Phase 83): not a step, so never the one to take next.
+    expect(WORKFLOW.some((s) => (s.key as string) === "mechanical" || s.optional)).toBe(false);
     expect(MORE.map((v) => v.key)).toEqual(["analysis", "supply", "viewer", "validation"]);
   });
 
@@ -25,7 +25,8 @@ describe("the BoM process, in eight steps", () => {
     expect(at("/build/parts")).toBe("parts/parts");
     expect(at("/match")).toBe("footprint/match");
     expect(at("/mismatch")).toBe("footprint/mismatch");
-    expect(at("/mechanical")).toBe("mechanical/mechanical");
+    // The old address of the mechanical step belongs to Components.
+    expect(at("/mechanical")).toBe("parts/mechanical");
     expect(at("/lines")).toBe("lines/lines");
     expect(at("/route")).toBe("lines/route");
     // Paste and joints are a section of Line possible.
@@ -43,6 +44,7 @@ describe("the BoM process, in eight steps", () => {
   it("sends a section's address to its step's page, query kept", () => {
     expect(sectionHref("r1", "parts", { line: "abc", show: "short" })).toBe("/boms/r1/build/parts?line=abc&show=short#components");
     expect(sectionHref("r1", "mismatch")).toBe("/boms/r1/match#mismatches");
+    expect(sectionHref("r1", "mechanical")).toBe("/boms/r1/build/parts#mechanical");
     expect(sectionHref("r1", "route", { qty: "500" })).toBe("/boms/r1/lines?qty=500#route");
     expect(sectionHref("r1", "paste", { qty: "500" })).toBe("/boms/r1/lines?qty=500#paste-joints");
     // The SMT line runs in the 3D view.
@@ -54,7 +56,7 @@ describe("the BoM process, in eight steps", () => {
   it("knows what comes before and after", () => {
     const board = WORKFLOW.find((s) => s.key === "board")!;
     expect(neighbours(board)).toMatchObject({ prev: { key: "lines" }, next: { key: "parts" } });
-    expect(neighbours(WORKFLOW.find((s) => s.key === "mechanical")!)).toMatchObject({ prev: { key: "footprint" }, next: { key: "lines" } });
+    expect(neighbours(WORKFLOW.find((s) => s.key === "footprint")!)).toMatchObject({ prev: { key: "gerbers" }, next: { key: "lines" } });
     expect(neighbours(WORKFLOW.find((s) => s.key === "parts")!)).toMatchObject({ prev: { key: "board" }, next: { key: "estimate" } });
     expect(neighbours(WORKFLOW[0]).prev).toBeNull();
     expect(neighbours(WORKFLOW[WORKFLOW.length - 1]).next).toBeNull();
@@ -106,9 +108,9 @@ describe("how far a BoM has got", () => {
 
   it("counts the steps done and names the next one, never an unknown one", () => {
     const fresh = stepProgress(sectionStates(facts()));
-    expect(fresh.steps.map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(fresh.steps.map((s) => s.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect([fresh.done, fresh.look]).toEqual([3, 0]);
-    expect(fresh.next).toMatchObject({ n: 6, key: "board", path: "/build/board", state: "todo" });
+    expect(fresh.next).toMatchObject({ n: 5, key: "board", path: "/build/board", state: "todo" });
 
     // The earliest step that needs a look comes first, even when later ones are done.
     const unmatched = stepProgress(sectionStates(facts({ unmatched: 1, gerbers: false, placements: 0, draft: { board: true, box: false } })));
@@ -118,7 +120,7 @@ describe("how far a BoM has got", () => {
     // Everything known done: line possible, components and the estimate have no state, and there is nothing to point at.
     const all = stepProgress(sectionStates(facts({ draft: { board: true, box: false } })));
     expect(all.done).toBe(4);
-    expect(all.steps.filter((s) => s.state === "unknown").map((s) => s.key)).toEqual(["mechanical", "lines", "parts", "estimate"]);
+    expect(all.steps.filter((s) => s.state === "unknown").map((s) => s.key)).toEqual(["lines", "parts", "estimate"]);
     expect(all.next).toBeNull();
   });
 });

@@ -29,8 +29,9 @@ test("Mechanical parts: mark a standoff on the board in 2D, turn it, remove it",
   const base = page.url().replace(/\/match$/, "");
 
   try {
+    // The old address of the step opens the section under the components (Phase 83).
     await page.goto(`${base}/mechanical`);
-    await expect(page).toHaveURL(/\/mechanical$/);
+    await expect(page).toHaveURL(/\/build\/parts#mechanical$/);
     const panel = page.getByRole("complementary", { name: "Mark mechanical parts" });
     await expect(panel).toBeVisible({ timeout: 60_000 });
 

@@ -364,20 +364,20 @@ export const GUIDED_TOUR: GuidedStop[] = [
     text: "What to ask the customer, most serious first. Mark a row — or a whole group — not a problem.",
   },
   {
-    key: "mechanical",
-    chapter: "Board check",
-    path: "/boms/{bom}/mechanical",
-    target: ["#mechanical"],
-    title: "Screws, standoffs, a module",
-    text: "Parts the files do not place are marked by hand, in 3D or 2D, one click a part — a click near a mounting hole lands on it.",
-  },
-  {
     key: "line-fit",
     chapter: "Can we build it?",
     path: "/boms/{bom}/lines",
     target: ["#line-fit"],
     title: "Which of our lines can build it",
     text: "Every part against every machine on our four lines: placement, paste, reflow and inspection.",
+  },
+  {
+    key: "mechanical",
+    chapter: "Can we build it?",
+    path: "/boms/{bom}/build/parts",
+    target: ["#mechanical"],
+    title: "Screws, standoffs, a module",
+    text: "Under the components: parts the files do not place are marked by hand, in 3D or 2D, one click a part — a click near a mounting hole lands on it.",
   },
   {
     key: "estimate",
