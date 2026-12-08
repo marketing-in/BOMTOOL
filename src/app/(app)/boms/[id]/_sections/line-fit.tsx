@@ -4,6 +4,9 @@ import { ChevronDown } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { lineTimeFor } from "@/server/line-time";
+import { getWorkWeek } from "@/lib/prefs";
+import { weekLabel, weekValue } from "@/lib/ops/work-calendar";
+import { WorkWeekPicker } from "@/components/ops/work-week-picker";
 import { CHIP_ORDER, kindOf, readSpecs } from "@/lib/ops/machines";
 import { PageHeader } from "@/components/data/page-header";
 import { LineFitPanel } from "@/components/ops/line-fit";
@@ -40,7 +43,8 @@ function Fold({ title, note, hint, children, open }: { title: string; note?: Rea
 export default async function LineFitSection({ id, searchParams }: { id: string; searchParams: { qty?: string } }) {
   const user = await requireUser();
   const want = Number(searchParams.qty);
-  const t = await lineTimeFor(id, Number.isFinite(want) && want > 0 ? want : undefined);
+  const week = await getWorkWeek();
+  const t = await lineTimeFor(id, Number.isFinite(want) && want > 0 ? want : undefined, weekValue(week));
   if (!t) notFound();
   const canEdit = can(user.role, "lines.write");
   const canQty = can(user.role, "bom.write");
@@ -70,6 +74,12 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
           ]}
         />
       ) : null}
+
+      {/* The plant's weekly holidays: ticking one moves "line free" and "lot finishes" to working days (Phase 81). */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <WorkWeekPicker week={week} />
+        <span className="text-sm text-muted-foreground">{weekLabel(week)} · finish dates count working days only</span>
+      </div>
 
       <LineFitPanel plant={t.plant} canEdit={canEdit} />
 
@@ -126,7 +136,7 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
         hint={`Estimate: placements ÷ (line CPH × ${Math.round(t.rates.smtEfficiency * 100)} % efficiency), at least ${t.rates.smtMinCycleSec} s a side, plus ${t.rates.smtSetupHoursPerSide} h set-up a side and the lot's through-hole, test and box hours. From older jobs: the whole lot at the seconds per placement the line really took on finished work orders.`}
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[48rem] text-sm">
+          <table className="w-full min-w-[56rem] text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
                 <th className="py-2 pr-4 font-medium">Line</th>
@@ -136,7 +146,8 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
                 <th className="py-2 pr-4 text-right font-medium">SMT h</th>
                 <th className="py-2 pr-4 text-right font-medium">Lot h (estimate)</th>
                 <th className="py-2 pr-4 text-right font-medium">Lot h (from older jobs)</th>
-                <th className="py-2 text-right font-medium">Days</th>
+                <th className="py-2 pr-4 text-right font-medium">Working days</th>
+                <th className="py-2 text-right font-medium">Lot done</th>
               </tr>
             </thead>
             <tbody>
@@ -153,7 +164,8 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
                     <td className="num py-2 pr-4 text-right">{h1(e.smtHours)}</td>
                     <td className="num py-2 pr-4 text-right font-medium">{h1(e.totalHours)}</td>
                     <td className="num py-2 pr-4 text-right">{e.fromHistory ? <span title={`${e.fromHistory.jobs} finished job(s) at ${e.fromHistory.secondsPerPlacement} s a placement, whole lot`}>{h1(e.fromHistory.totalHours)}</span> : <span className="text-muted-foreground">no history</span>}</td>
-                    <td className="num py-2 text-right">{h1(e.days)}</td>
+                    <td className="num py-2 pr-4 text-right">{h1(e.days)}</td>
+                    <td className="py-2 text-right whitespace-nowrap">{when(t.now.find((n) => n.lineId === e.lineId)?.finishAt ?? null)}</td>
                   </tr>
                 );
               })}
@@ -200,7 +212,7 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
       </Fold>
 
       <section aria-labelledby="lines-now">
-        <h3 id="lines-now" className="mb-3 text-lg font-semibold tracking-tight">Lines now</h3>
+        <h3 id="lines-now" className="mb-3 text-lg font-semibold tracking-tight">Lines now <span className="text-sm font-normal text-muted-foreground">· {weekLabel(week).toLowerCase()}</span></h3>
         <ul className="divide-y rounded-xl border bg-card px-5">
           {t.now.map((n) => {
             const line = t.lines.find((l) => l.id === n.lineId)!;

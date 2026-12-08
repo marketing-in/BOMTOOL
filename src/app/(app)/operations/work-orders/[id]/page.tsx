@@ -19,6 +19,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: wo?.number ?? "Work order" };
 }
 
+const planDay = (d: Date) => d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+
 export default async function WorkOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
@@ -50,8 +52,8 @@ export default async function WorkOrderPage({ params }: { params: Promise<{ id: 
               id={wo.id}
               status={wo.status}
               lineId={wo.lineId}
-              plannedStart={wo.plannedStart?.toISOString().slice(0, 10) ?? null}
-              days={wo.plannedStart && wo.plannedEnd ? Math.max(1, Math.round((wo.plannedEnd.getTime() - wo.plannedStart.getTime()) / 86_400_000)) : 1}
+              plannedStart={wo.plannedStart ? wo.plannedStart.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null}
+              plan={wo.plannedStart && wo.plannedEnd ? `${wo.line?.code ?? "No line"} · ${planDay(wo.plannedStart)} to ${planDay(new Date(wo.plannedEnd.getTime() - 1))}` : null}
               lines={lines}
               hasReservations={wo.reservations.some((x) => !x.issued)}
               canPlan={can(user.role, "workorder.write")}
@@ -66,7 +68,7 @@ export default async function WorkOrderPage({ params }: { params: Promise<{ id: 
         <Stat icon={Gauge} tone={ctb.pct >= 100 ? "green" : ctb.pct >= 80 ? "amber" : "red"} label="Clear to build" value={`${ctb.pct}%`} hint={`${ctb.blocking.length} line${ctb.blocking.length === 1 ? "" : "s"} blocking`} />
         <Stat icon={ShoppingCart} label="To buy, landed" value={formatMoneyCompact(shortageValue, currency)} hint="after our stock" />
         <Stat icon={PackageCheck} label="Reserved picks" value={wo.reservations.length} hint={`${wo.reservations.filter((x) => x.issued).length} issued to line`} />
-        <Stat icon={Factory} label="Line" value={wo.line?.code ?? "—"} hint={wo.plannedStart ? `starts ${wo.plannedStart.toISOString().slice(0, 10)}` : "not scheduled"} />
+        <Stat icon={Factory} label="Line" value={wo.line?.code ?? "—"} hint={wo.plannedStart ? `${planDay(wo.plannedStart)}${wo.plannedEnd ? ` to ${planDay(new Date(wo.plannedEnd.getTime() - 1))}` : ""}` : "not scheduled"} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">

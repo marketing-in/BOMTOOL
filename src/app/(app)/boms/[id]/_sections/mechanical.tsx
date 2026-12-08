@@ -15,7 +15,7 @@ export default async function MechanicalSection({ id }: { id: string }) {
   const [mech, data] = await Promise.all([mechanicalFor(id).catch(() => null), getDisplayCurrency().then((c) => viewerDataFor(id, c))]);
   return (
     <div className="space-y-4">
-      <p className="max-w-[70ch] text-sm text-muted-foreground">Screws, standoffs and parts the files do not place. Pick one, then click the board — once per part.</p>
+      <p className="max-w-[70ch] text-sm text-muted-foreground">Screws, standoffs, and any other part the files do not place — a heatsink, a bracket, a label. Pick one, then click the board — once per part.</p>
       {mech && data ? (
         <MechanicalLoader revisionId={id} data={forStudio(data)} mech={mech} editable={can(user.role, "bom.write")} />
       ) : (

@@ -7,8 +7,11 @@
  * - History: a finished work order's line hours are its elapsed hours times the share of the day the line works
  *   (shifts × productive hours ÷ 24). That covers the whole lot (SMT, through-hole, test, packing), so it gives
  *   whole-lot seconds per placement on that line, which re-prices this lot "as the line really ran", set-up included.
- * - Now: what is in progress or queued on each line, when the line is free, and so the earliest this lot can finish.
+ * - Now: what is in progress or queued on each line, when the line is free, and so the earliest this lot can finish —
+ *   on working days only: the plant's weekly holidays (src/lib/ops/work-calendar.ts) give no line hours.
  */
+
+import { finishAfter, nextWorking, type WorkWeek } from "./work-calendar";
 
 export type Rates = { smtEfficiency: number; smtMinCycleSec: number; smtSetupHoursPerSide: number; hoursPerShift: number };
 
@@ -109,15 +112,16 @@ export function estimateAll(lines: LineIn[], job: JobIn, rates: Rates, history: 
 /** Calendar time for `hours` of work on a line running `shiftsPerDay` shifts. */
 export const calendarHours = (hours: number, shiftsPerDay: number, hoursPerShift: number) => (hours / (Math.max(1, shiftsPerDay) * hoursPerShift)) * 24;
 
-export function lineNow(line: LineIn, queue: QueueIn[], lotHours: number, now: Date, hoursPerShift: number): LineNow {
+export function lineNow(line: LineIn, queue: QueueIn[], lotHours: number, now: Date, hoursPerShift: number, week: WorkWeek = { offDays: [] }): LineNow {
   const mine = queue.filter((q) => q.lineId === line.id);
   const run = mine.find((q) => q.status === "IN_PROGRESS") ?? null;
   const runEnd = run ? (run.end ?? null) : null;
   const running = run ? { number: run.number, project: run.project, qty: run.qty, hoursLeft: runEnd ? r1(Math.max(0, (runEnd.getTime() - now.getTime()) / HOUR)) : 0, endsAt: runEnd, overrun: !!runEnd && runEnd < now } : null;
   const queued = mine.filter((q) => q !== run).sort((a, b) => (a.start?.getTime() ?? Infinity) - (b.start?.getTime() ?? Infinity)).map((q) => ({ number: q.number, project: q.project, status: q.status, start: q.start, end: q.end }));
   const ends = mine.map((q) => q.end?.getTime() ?? 0);
-  const freeAt = new Date(Math.max(now.getTime(), ...ends));
-  const finishAt = new Date(freeAt.getTime() + calendarHours(lotHours, line.shiftsPerDay, hoursPerShift) * HOUR);
+  // A line is free on a working day, and the lot runs on working days only (Phase 81: the plant's weekly holidays).
+  const freeAt = nextWorking(new Date(Math.max(now.getTime(), ...ends)), week);
+  const finishAt = finishAfter(freeAt, lotHours, line.shiftsPerDay, hoursPerShift, week);
   return { lineId: line.id, code: line.code, running, queued, freeAt, finishAt };
 }
 

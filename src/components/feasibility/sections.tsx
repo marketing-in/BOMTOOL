@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowRight, Banknote, Clock, Crosshair, Droplet, Factory, FlaskConical, TriangleAlert, Wallet } from "lucide-react";
 import type { Feasibility } from "@/server/feasibility";
+import { calendarDays, weekLabel, type WorkWeek } from "@/lib/ops/work-calendar";
+import { WorkWeekPicker } from "@/components/ops/work-week-picker";
 import { GROUP_LABEL, type CostGroup } from "@/lib/costing/quote";
 import { PASTE_SOURCE_LABEL } from "@/lib/feasibility/paste";
 import type { Level } from "@/lib/feasibility/smt-line";
@@ -239,7 +241,9 @@ export function PasteFold({ f, m, open }: P) {
   );
 }
 
-export function ShiftsFold({ f }: P) {
+/** `week`: the plant's weekly holidays (Phase 81) — the working days are also given as days of the calendar. */
+export function ShiftsFold({ f, week }: P & { week?: WorkWeek }) {
+  const onCalendar = (workingDays: number) => (week && week.offDays.length ? Math.max(1, Math.ceil(calendarDays(workingDays, week))) : null);
   const j = f.joints;
   const cap = f.capacity;
   const maxHours = Math.max(0.01, ...cap.stages.map((s) => s.hours));
@@ -271,9 +275,15 @@ export function ShiftsFold({ f }: P) {
       </ol>
       <dl className="grid grid-cols-3 gap-px border-t bg-border">
         {cap.daysAt.map((d) => (
-          <Fact key={d.shiftsPerDay} label={`Working ${d.shiftsPerDay} shift${d.shiftsPerDay === 1 ? "" : "s"} a day`} value={`${Math.max(1, Math.ceil(d.days))} day${Math.ceil(d.days) > 1 ? "s" : ""}`} />
+          <Fact key={d.shiftsPerDay} label={`Working ${d.shiftsPerDay} shift${d.shiftsPerDay === 1 ? "" : "s"} a day`} value={`${Math.max(1, Math.ceil(d.days))} working day${Math.ceil(d.days) > 1 ? "s" : ""}${onCalendar(Math.max(1, Math.ceil(d.days))) ? ` · ${onCalendar(Math.max(1, Math.ceil(d.days)))} on the calendar` : ""}`} />
         ))}
       </dl>
+      {week ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-4 py-2.5">
+          <WorkWeekPicker week={week} />
+          <span className="text-xs text-muted-foreground">{weekLabel(week)}</span>
+        </div>
+      ) : null}
       <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
         Material first: about {Math.ceil(f.materialLeadDays / 7)} week{Math.ceil(f.materialLeadDays / 7) === 1 ? "" : "s"}{f.build.leadDriver ? ` (${f.build.leadDriver})` : ""}.
       </p>

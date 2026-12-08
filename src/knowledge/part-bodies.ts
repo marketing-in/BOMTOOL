@@ -20,10 +20,10 @@ import type { BodyKind, BodyShape, BodySpec } from "@/lib/board/bodies";
 import { parseDescription } from "@/lib/bom/describe";
 import { bandHexes, resistorBands } from "@/lib/board/resistor-bands";
 import { RESISTOR_BODY } from "./resistor-colours";
-import { THREADS, THREAD_SOURCE, hardwareOf, moduleOutlineOf } from "./mechanical";
+import { THREADS, THREAD_SOURCE, hardwareOf, markedPartOf, moduleOutlineOf } from "./mechanical";
 
 /** Raise when a size or a rule changes, so stored bodies can be told from fresh ones. */
-export const PART_BODIES_VERSION = 11;
+export const PART_BODIES_VERSION = 12;
 
 /** One BoM line as the recognisers see it: every field upper-cased and trimmed; `text` is all three in one. */
 export type BodyLine = { mpn: string; description: string; pkg: string; refDes: string; text: string };
@@ -745,6 +745,16 @@ export const PART_BODIES: BodyRecogniser[] = [
       return o ? { ...spec("module", "power-module", o.length, o.width, o.pins, o.color, 0, 0), outline: o } : null;
     },
     source: "Power module outlines read off the maker's datasheet (src/knowledge/mechanical.ts POWER_MODULES)",
+  },
+  {
+    // Another part marked by hand (Phase 81): its own words give its block, and no pins are invented for it.
+    id: "marked-part",
+    pkg: /^.+ \d+(?:\.\d+)? × \d+(?:\.\d+)? × \d+(?:\.\d+)? MM$/,
+    body: (l) => {
+      const p = markedPartOf(l.pkg);
+      return p ? { ...spec("generic", null, p.length, p.width, p.height, p.color, 0, 0), noPins: true, marked: true } : null;
+    },
+    source: "The planner's own name and size for a part marked by hand (src/knowledge/mechanical.ts markedPartWords)",
   },
   {
     id: "hardware",

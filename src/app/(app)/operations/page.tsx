@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { ClipboardList, FileText, Hourglass, PackageX } from "lucide-react";
 import { db } from "@/lib/db";
+import { getWorkWeek } from "@/lib/prefs";
+import { jobState, lineLoad, type SchedJob } from "@/lib/ops/schedule";
+import { workingDaysBetween } from "@/lib/ops/work-calendar";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { convert, formatMoneyCompact } from "@/lib/currency";
 import { mslState } from "@/lib/ops/msl";
@@ -43,17 +46,12 @@ export default async function OperationsPage() {
     .sort((x, y) => Math.min(...Object.values(x.l.scores!)) - Math.min(...Object.values(y.l.scores!)))
     .slice(0, 8);
 
-  // Utilisation: scheduled days per line in the next 14 days (work orders with start/end).
-  const util = lines.map((l) => {
-    const days = wos
-      .filter((w) => w.lineId === l.id && w.plannedStart)
-      .reduce((s, w) => {
-        const st = Math.max(w.plannedStart!.getTime(), now.getTime());
-        const en = Math.min((w.plannedEnd ?? new Date(w.plannedStart!.getTime() + DAY)).getTime(), horizon.getTime());
-        return s + Math.max(0, (en - st) / DAY);
-      }, 0);
-    return { l, pct: Math.min(100, Math.round((days / 14) * 100)) };
-  });
+  // Line load: the share of the next 14 days' working days each line's jobs take — a job running past its plan
+  // still holds its line today (src/lib/ops/schedule.ts).
+  const week = await getWorkWeek();
+  const jobs: SchedJob[] = wos.map((w) => ({ id: w.id, number: w.number, status: w.status, lineId: w.lineId, start: w.plannedStart, end: w.plannedEnd, startedAt: w.startedAt, due: w.dueDate }));
+  const util = lines.map((l) => ({ l, pct: lineLoad(l.id, jobs, now, horizon, now, (a, b) => workingDaysBetween(a, b, week)) }));
+  const needDate = jobs.filter((j) => ["late", "unscheduled"].includes(jobState(j, now))).length;
 
   const msl = lots
     .map((lot) => ({ lot, m: mslState({ msl: lot.msl, openedAt: lot.mslOpenedAt, hoursLeft: lot.floorLifeHoursLeft }, now) }))
@@ -126,7 +124,7 @@ export default async function OperationsPage() {
           )}
         </Section>
 
-        <Section title="Line load" action={<Link href="/operations/schedule" className="text-xs text-muted-foreground hover:text-foreground">14 days · Schedule</Link>}>
+        <Section title="Line load" action={<Link href="/operations/schedule" className="text-xs text-muted-foreground hover:text-foreground">{needDate ? <span className="font-medium text-risk-amber">{needDate} need{needDate === 1 ? "s" : ""} a date · </span> : null}14 days · Schedule</Link>}>
           <ul className="space-y-3 px-4 py-4">
             {util.map(({ l, pct }) => (
               <li key={l.id} className="grid grid-cols-[3rem_1fr_3rem] items-center gap-3 text-sm">

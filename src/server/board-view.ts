@@ -196,7 +196,7 @@ export async function viewerDataWithAnalysis(
       marking: /resistor/.test(p?.category.slug ?? "") ? resistorCode(line?.rawValue ?? p?.description) : (line?.rawMpn?.split(/\s*\/\s*/)[0] || p?.mpn || null),
       manufacturer: p?.manufacturer.name ?? line?.rawManufacturer ?? null,
       // A part marked by hand with no BoM line is what its mark says ("Standoff M3 × 15 mm hex nylon").
-      description: p?.description ?? line?.rawDescription ?? (body.hardware ? footprint : null),
+      description: p?.description ?? line?.rawDescription ?? (body.hardware || body.marked ? footprint : null),
       lifecycle: p?.lifecycle ?? null,
       rohs: p?.rohs ?? null,
       reach: p?.reach ?? null,

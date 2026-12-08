@@ -8,6 +8,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { bake, closeBag, openBag } from "@/lib/ops/msl";
 import { completeWorkOrder, createWorkOrder, issueToLine, refreshCtb, releaseReservations, removeWorkOrder, reserveForWorkOrder } from "@/server/operations";
+import { autoSchedule, replanOnStart, scheduleJob } from "@/server/schedule";
+import { getWorkWeek } from "@/lib/prefs";
 
 type Result = { error?: string; message?: string } | undefined;
 const fail = (e: unknown): Result => ({ error: e instanceof Error ? e.message : "Something went wrong." });
@@ -40,6 +42,8 @@ export async function createWo(_prev: Result, form: FormData): Promise<Result> {
     });
     await db.auditLog.create({ data: { userId: user.id, action: "wo.create", entity: "WorkOrder", entityId: wo.id } });
     id = wo.id;
+    // With a line and a start, the end is planned at once from the lot's running time, so the job is on the timeline.
+    if (wo.lineId && wo.plannedStart) await scheduleJob(wo.id, { lineId: wo.lineId, start: wo.plannedStart }, await getWorkWeek()).catch(() => undefined);
   } catch (e) {
     return fail(e);
   }
@@ -47,13 +51,53 @@ export async function createWo(_prev: Result, form: FormData): Promise<Result> {
   redirect(`/operations/work-orders/${id}`);
 }
 
-export async function scheduleWo(id: string, input: { lineId: string | null; plannedStart: string | null; days: number }): Promise<Result> {
-  await requireUser("workorder.write");
-  const start = input.plannedStart ? new Date(input.plannedStart) : null;
-  const end = start ? new Date(start.getTime() + Math.max(1, input.days) * 86_400_000) : null;
-  await db.workOrder.update({ where: { id }, data: { lineId: input.lineId, plannedStart: start, plannedEnd: end } });
-  revalidatePath("/operations", "layout");
-  return { message: "Schedule updated" };
+const dateWord = (d: Date) => d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+/** The last day a job runs on: an end at midnight belongs to the day that has just closed. */
+const lastDay = (end: Date) => dateWord(new Date(end.getTime() - 1));
+
+/**
+ * Puts a work order on a line from a start date. The end is worked out from the lot's running time on that line, on
+ * working days (Phase 81); `days` — working days — is only for a planner who wants to set the length by hand.
+ * No line or no date takes the job off the schedule.
+ */
+export async function scheduleWo(id: string, input: { lineId: string | null; plannedStart: string | null; days?: number | null }): Promise<Result> {
+  const user = await requireUser("workorder.write");
+  if (!input.lineId || !input.plannedStart) {
+    await db.workOrder.update({ where: { id }, data: { lineId: input.lineId || null, plannedStart: null, plannedEnd: null } });
+    revalidatePath("/operations", "layout");
+    return { message: "Taken off the schedule" };
+  }
+  // A date from the form is a day of the plant's calendar: it starts at midnight, India time.
+  const start = new Date(/^\d{4}-\d{2}-\d{2}$/.test(input.plannedStart) ? `${input.plannedStart}T00:00:00+05:30` : input.plannedStart);
+  const now = new Date();
+  try {
+    const r = await scheduleJob(id, { lineId: input.lineId, start: start < now && start.getTime() > now.getTime() - 86_400_000 ? now : start, days: input.days ?? null }, await getWorkWeek(), now);
+    if ("error" in r) return r;
+    await db.auditLog.create({ data: { userId: user.id, action: "wo.schedule", entity: "WorkOrder", entityId: id, data: { line: r.lineCode, start: r.start.toISOString(), end: r.end.toISOString() } } });
+    revalidatePath("/operations", "layout");
+    const notes = [r.moved ? "start moved off the holiday" : null, r.clashes.length ? `overlaps ${r.clashes.join(", ")} on ${r.lineCode}` : null].filter(Boolean);
+    return { message: `${r.lineCode}: ${dateWord(r.start)} to ${lastDay(r.end)}${r.estimated ? ` · ${Math.round(r.hours * 10) / 10} h from the estimate` : ""}${notes.length ? ` — ${notes.join("; ")}` : ""}` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Gives every work order that needs a date — late or not scheduled — its place: on its line (or the line its BoM
+ * fits best) after what that line is running and has planned. With `id`, only that work order.
+ */
+export async function autoScheduleWos(id?: string): Promise<Result> {
+  const user = await requireUser("workorder.write");
+  try {
+    const r = await autoSchedule(await getWorkWeek(), id ? [id] : undefined);
+    if (!r.placed.length) return r.skipped.length ? { error: `No line could be chosen for ${r.skipped.join(", ")} — pick one on the work order.` } : { message: "Nothing needs a date" };
+    await db.auditLog.create({ data: { userId: user.id, action: "wo.autoSchedule", entity: "WorkOrder", entityId: id ?? "all", data: { placed: r.placed.map((p) => ({ number: p.number, line: p.lineCode, start: p.start.toISOString(), end: p.end.toISOString() })) } } });
+    revalidatePath("/operations", "layout");
+    const first = r.placed[0];
+    return { message: r.placed.length === 1 ? `${first.number} on ${first.lineCode}: ${dateWord(first.start)} to ${lastDay(first.end)}` : `${r.placed.length} work orders scheduled${r.skipped.length ? ` · no line for ${r.skipped.join(", ")}` : ""}` };
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 export async function setWoStatus(id: string, status: WorkOrderStatus): Promise<Result> {
@@ -69,6 +113,8 @@ export async function setWoStatus(id: string, status: WorkOrderStatus): Promise<
       ...(status === "DONE" ? { finishedAt: wo?.finishedAt ?? now, startedAt: wo?.startedAt ?? undefined } : {}),
     },
   });
+  // Started later than planned (or with no plan): the end is planned again from now.
+  if (status === "IN_PROGRESS" && !wo?.startedAt) await replanOnStart(id, await getWorkWeek(), now).catch(() => undefined);
   await db.auditLog.create({ data: { userId: user.id, action: `wo.${status.toLowerCase()}`, entity: "WorkOrder", entityId: id } });
   revalidatePath("/operations", "layout");
   return { message: `Status: ${status.toLowerCase().replace("_", " ")}` };

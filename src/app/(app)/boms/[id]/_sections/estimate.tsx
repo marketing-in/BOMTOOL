@@ -4,7 +4,7 @@ import { sectionHref } from "@/lib/bom/workflow";
 import { Banknote, Box, CircleAlert, Clock, Package, SlidersHorizontal, Wrench } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
-import { getDisplayCurrency } from "@/lib/prefs";
+import { getDisplayCurrency, getWorkWeek } from "@/lib/prefs";
 import { getFeasibility } from "@/server/feasibility";
 import { ConsumablesFold, CostFold, ExpensesFold, ShiftsFold } from "@/components/feasibility/sections";
 import { n1 } from "@/components/feasibility/format";
@@ -22,7 +22,7 @@ import { Kpi } from "@/components/viz/kpi";
 export default async function EstimateSection({ id, searchParams }: { id: string; searchParams: { qty?: string } }) {
   const user = await requireUser();
   const want = Number(searchParams.qty);
-  const [f, currency] = await Promise.all([getFeasibility(id, Number.isFinite(want) && want > 0 ? want : undefined), getDisplayCurrency()]);
+  const [f, currency, week] = await Promise.all([getFeasibility(id, Number.isFinite(want) && want > 0 ? want : undefined), getDisplayCurrency(), getWorkWeek()]);
   if (!f) notFound();
   const m = moneyIn(currency);
   const edit = can(user.role, "bom.write");
@@ -55,7 +55,7 @@ export default async function EstimateSection({ id, searchParams }: { id: string
           icon={Clock}
           label="Delivery"
           value={`~${weeks} wk`}
-          note={`${n1(cap.totalShifts)} shifts · ${days} day${days === 1 ? "" : "s"} on the line`}
+          note={`${n1(cap.totalShifts)} shifts · ${days} working day${days === 1 ? "" : "s"} on the line`}
           info={f.build.leadDriver ? <p>Longest wait: {f.build.leadDriver}.</p> : undefined}
         />
       </section>
@@ -75,7 +75,7 @@ export default async function EstimateSection({ id, searchParams }: { id: string
       <div className="space-y-2">
         <CostFold {...p} open />
         <ExpensesFold {...p} />
-        <ShiftsFold {...p} />
+        <ShiftsFold {...p} week={week} />
         <ConsumablesFold {...p} />
         <Fold id="rates" icon={SlidersHorizontal} title="Quantities and rates" note="Line rate, labour, test, margin, NRE" figure={f.quantities.map(qtyLabel).join(" · ")}>
           <div className="space-y-5 px-4 py-4">

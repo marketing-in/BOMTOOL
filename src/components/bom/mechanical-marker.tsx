@@ -7,7 +7,7 @@ import { BoardStudio, type StudioMode } from "@/vendor/circuitflow/studio/entry"
 import { useBoardTextures, useStudioBoard } from "@/components/viewer/board-textures";
 import type { ViewerData } from "@/components/viewer/types";
 import type { MechanicalData } from "@/server/mechanical";
-import { MARKABLE, THREADS, hardwareWords, type HardwareKind } from "@/knowledge/mechanical";
+import { MARKABLE, OTHER_PARTS, THREADS, hardwareWords, markedPartWords, type HardwareKind } from "@/knowledge/mechanical";
 import { changeMarkedPart, markPart, removeMarkedParts } from "@/app/(app)/boms/mechanical-actions";
 import { cn } from "@/lib/utils";
 
@@ -48,7 +48,10 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
   const [mode, setMode] = useState<StudioMode>("3D");
   const [picking, setPicking] = useState(false);
   const [what, setWhat] = useState<What>(() => (mech.lines[0] ? { from: "line", lineId: mech.lines[0].id } : { from: "hardware" }));
-  const [kind, setKind] = useState<HardwareKind>("standoff");
+  // "other": a part that is not threaded hardware — a heatsink, a bracket, a label — given as a name and its block (Phase 81).
+  const [kind, setKind] = useState<HardwareKind | "other">("standoff");
+  const [otherName, setOtherName] = useState(OTHER_PARTS[0].name);
+  const [otherSize, setOtherSize] = useState<[string, string, string]>(() => OTHER_PARTS[0].size.map(String) as [string, string, string]);
   const [thread, setThread] = useState("M3");
   const [length, setLength] = useState(10);
   const [material, setMaterial] = useState("nylon");
@@ -61,7 +64,10 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
   const [pending, start] = useTransition();
   const busy = useRef(false);
 
-  const spec = MARKABLE.find((m) => m.kind === kind)!;
+  const spec = MARKABLE.find((m) => m.kind === kind) ?? MARKABLE[0];
+  const other = kind === "other";
+  const [oL, oW, oH] = otherSize.map(Number);
+  const otherOk = otherName.trim().length > 0 && oL > 0 && oW > 0 && oH > 0 && oL <= 500 && oW <= 500 && oH <= 200;
   const line = what.from === "line" ? mech.lines.find((l) => l.id === what.lineId) : undefined;
   // A line done (every one on the board): on to the next line still to mark, or to hardware.
   useEffect(() => {
@@ -74,7 +80,7 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
     return () => window.removeEventListener("keydown", esc);
   }, [picking]);
 
-  const words = hardwareWords({ kind, thread, length, form: spec.forms.length ? form : "", material });
+  const words = kind === "other" ? (otherOk ? markedPartWords(otherName, oL, oW, oH) : "") : hardwareWords({ kind, thread, length, form: spec.forms.length ? form : "", material });
   const marked = useMemo(() => new Set(mech.marks.map((m) => m.refDes)), [mech.marks]);
 
   const onPick = useCallback(
@@ -179,7 +185,7 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
               onClick={() => setWhat({ from: "hardware" })}
               className={cn("flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring", what.from === "hardware" ? "border-part bg-part-soft" : "hover:bg-muted")}
             >
-              Screw, standoff, nut or washer
+              Screw, standoff, nut, washer or another part
             </button>
           </div>
         </div>
@@ -192,7 +198,13 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
                 className={field}
                 value={kind}
                 onChange={(e) => {
-                  const k = e.target.value as HardwareKind;
+                  const k = e.target.value as HardwareKind | "other";
+                  if (k === "other") {
+                    setKind(k);
+                    const o = OTHER_PARTS.find((x) => x.name === otherName);
+                    if (o) setSide(o.side);
+                    return;
+                  }
                   const m = MARKABLE.find((x) => x.kind === k)!;
                   setKind(k);
                   setSide(m.side);
@@ -204,8 +216,57 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
                 {MARKABLE.map((m) => (
                   <option key={m.kind} value={m.kind}>{m.label}</option>
                 ))}
+                <option value="other">Another part…</option>
               </select>
             </label>
+            {other ? (
+              <>
+                <label className="col-span-2 grid gap-1">
+                  <span className="text-xs text-muted-foreground">What it is</span>
+                  <input
+                    className={field}
+                    list="other-parts"
+                    value={otherName}
+                    maxLength={60}
+                    placeholder="Heatsink, bracket, label…"
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setOtherName(name);
+                      // A known name brings its usual size and side; both stay free to change.
+                      const o = OTHER_PARTS.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+                      if (o) {
+                        setOtherSize(o.size.map(String) as [string, string, string]);
+                        setSide(o.side);
+                      }
+                    }}
+                  />
+                  <datalist id="other-parts">
+                    {OTHER_PARTS.map((o) => (
+                      <option key={o.name} value={o.name} />
+                    ))}
+                  </datalist>
+                </label>
+                <div className="col-span-2 grid grid-cols-3 gap-2">
+                  {(["Length", "Width", "Height"] as const).map((label, i) => (
+                    <label key={label} className="grid gap-1">
+                      <span className="text-xs text-muted-foreground">{label}, mm</span>
+                      <input
+                        className={cn(field, "num")}
+                        type="number"
+                        inputMode="decimal"
+                        min={0.1}
+                        step={0.1}
+                        value={otherSize[i]}
+                        onChange={(e) => setOtherSize((s) => s.map((v, j) => (j === i ? e.target.value : v)) as [string, string, string])}
+                      />
+                    </label>
+                  ))}
+                </div>
+                {!otherOk ? <p className="col-span-2 text-xs text-risk-red">Give it a name and a size in millimetres.</p> : null}
+              </>
+            ) : null}
+            {other ? null : (
+            <>
             <label className="grid gap-1">
               <span className="text-xs text-muted-foreground">Thread</span>
               <select className={field} value={thread} onChange={(e) => setThread(e.target.value)}>
@@ -242,6 +303,8 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
                 ))}
               </select>
             </label>
+            </>
+            )}
           </div>
         ) : line ? (
           <p className="text-xs text-muted-foreground">
@@ -278,7 +341,7 @@ export default function MechanicalMarker({ revisionId, data, mech, editable }: {
 
         <button
           type="button"
-          disabled={!editable || (what.from === "line" && !line)}
+          disabled={!editable || (what.from === "line" && !line) || (what.from === "hardware" && other && !otherOk)}
           onClick={() => setPicking((v) => !v)}
           aria-pressed={picking}
           className={cn(

@@ -5,12 +5,15 @@ import { ASSEMBLY } from "@/data/assembly";
 import { getFeasibility } from "@/server/feasibility";
 import { lineFitFor } from "@/server/lines";
 import { estimateAll, historyRow, lineNow, measuredCph, type HistoryIn, type LineIn, type QueueIn } from "@/lib/ops/line-time";
+import { parseWeek } from "@/lib/ops/work-calendar";
 
 /**
  * Line fit for one BoM revision (Part 1): which lines can build it machine by machine, how long the lot takes on each,
  * what the lines took on older jobs and what they are running now — so planning sees the earliest finish.
  */
-export const lineTimeFor = cache(async (revisionId: string, wantQty?: number) => {
+/** `weekOff`: the plant's weekly holidays as the cookie holds them (src/lib/ops/work-calendar.ts), for the finish dates. */
+export const lineTimeFor = cache(async (revisionId: string, wantQty?: number, weekOff?: string) => {
+  const week = parseWeek(weekOff);
   const [f, plant, lines, rev] = await Promise.all([
     getFeasibility(revisionId, wantQty),
     lineFitFor(revisionId),
@@ -59,12 +62,12 @@ export const lineTimeFor = cache(async (revisionId: string, wantQty?: number) =>
     const e = estimates.find((x) => x.lineId === lineId);
     return e ? (e.fromHistory?.totalHours ?? e.totalHours) : f.capacity.totalHours;
   };
-  const nowByLine = allLines.map((l) => lineNow(l, queue, lotHours(l.id), now, rates.hoursPerShift));
+  const nowByLine = allLines.map((l) => lineNow(l, queue, lotHours(l.id), now, rates.hoursPerShift, week));
 
   // The machines of each line, with make, model, year and the limits on file, for the machine details table.
   const machines = lines.map((l) => ({ lineId: l.id, code: l.code, name: l.name, type: l.type, machines: l.machines.map((m) => ({ id: m.id, type: m.type, vendor: m.vendor, model: m.model, position: m.position, specs: m.specs })) }));
 
-  return { title: f.title, product: f.product, qty: f.qty, quantities: f.quantities, plant, job, rates, estimates, history, now: nowByLine, lines: allLines, machines, capacity: f.capacity, smtSheet: f.smtSheet };
+  return { week, title: f.title, product: f.product, qty: f.qty, quantities: f.quantities, plant, job, rates, estimates, history, now: nowByLine, lines: allLines, machines, capacity: f.capacity, smtSheet: f.smtSheet };
 });
 
 export type LineTime = NonNullable<Awaited<ReturnType<typeof lineTimeFor>>>;

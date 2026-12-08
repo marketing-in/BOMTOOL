@@ -98,6 +98,8 @@ export type BodySpec = {
   solder?: [number, number];
   /** A screw, standoff, nut or washer (src/knowledge/mechanical.ts): thread diameter, shank or body length, a standoff's male stud, its form. */
   hardware?: { d: number; length: number; stud: number; form: string };
+  /** A part marked by hand as a name and a block ("Heatsink 20 × 20 × 10 mm", src/knowledge/mechanical.ts): its words say what it is. */
+  marked?: boolean;
   /** A power module's outline (src/knowledge/mechanical.ts POWER_MODULES), for its terminals, holes and pins. */
   outline?: ModuleOutline;
   /**

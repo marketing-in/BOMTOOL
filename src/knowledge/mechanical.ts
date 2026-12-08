@@ -6,7 +6,7 @@
  * Versioned: raise MECHANICAL_VERSION when a size or a reading changes (it is part of PART_BODIES_VERSION's bump).
  */
 
-export const MECHANICAL_VERSION = 1;
+export const MECHANICAL_VERSION = 2;
 
 export type HardwareKind = "screw" | "standoff" | "nut" | "washer";
 
@@ -129,6 +129,43 @@ export const MARKABLE: { kind: HardwareKind; label: string; side: "TOP" | "BOTTO
   { kind: "nut", label: "Nut", side: "BOTTOM", lengths: [], materials: ["steel", "stainless steel", "nylon"], forms: [] },
   { kind: "washer", label: "Washer", side: "TOP", lengths: [], materials: ["steel", "stainless steel", "nylon"], forms: [] },
 ];
+
+/**
+ * Other parts a board is given by hand that are neither threaded hardware nor on the BoM with a designator: a name
+ * and the block it takes up. The sizes are starting points the planner changes to the part in hand, not datasheet
+ * values; the colour is what such a part usually looks like.
+ */
+export const OTHER_PARTS: { name: string; size: [number, number, number]; side: "TOP" | "BOTTOM"; color: string }[] = [
+  { name: "Heatsink", size: [20, 20, 10], side: "TOP", color: "#17181a" },
+  { name: "Bracket", size: [20, 10, 10], side: "TOP", color: "#b6bbc1" },
+  { name: "Shield can", size: [20, 15, 3], side: "TOP", color: "#c9cdd1" },
+  { name: "Battery holder", size: [25, 22, 6], side: "TOP", color: "#25262a" },
+  { name: "Cable tie mount", size: [10, 10, 4], side: "TOP", color: "#e9e4d4" },
+  { name: "Thermal pad", size: [15, 15, 1], side: "TOP", color: "#8fa3b8" },
+  { name: "Insulator", size: [20, 15, 0.5], side: "BOTTOM", color: "#d8cfa8" },
+  { name: "Rubber foot", size: [8, 8, 3], side: "BOTTOM", color: "#25262a" },
+  { name: "Label", size: [20, 10, 0.2], side: "TOP", color: "#f2f1ec" },
+];
+
+const OTHER_COLOR = "#8a8f98";
+const mm = (v: number) => String(Math.round(v * 100) / 100);
+
+/** The words another hand-marked part is saved with, so it reads back as the same block: "Heatsink 20 × 20 × 10 mm". */
+export function markedPartWords(name: string, length: number, width: number, height: number): string {
+  return `${name.replace(/\s+/g, " ").trim().slice(0, 60)} ${mm(length)} × ${mm(width)} × ${mm(height)} mm`;
+}
+
+/** A hand-marked part from its words: its name and its block, mm; null for words not written by `markedPartWords`. */
+export function markedPartOf(text: string): { name: string; length: number; width: number; height: number; color: string } | null {
+  const m = text.replace(/\s+/g, " ").trim().match(/^(.+?) (\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) MM$/i);
+  if (!m) return null;
+  const [length, width, height] = [Number(m[2]), Number(m[3]), Number(m[4])];
+  if (!(length > 0 && width > 0 && height > 0) || length > 500 || width > 500 || height > 200) return null;
+  const upper = m[1].toUpperCase();
+  const preset = OTHER_PARTS.find((o) => upper.includes(o.name.toUpperCase()));
+  const material = MATERIALS.find((x) => x.re.test(upper));
+  return { name: m[1], length, width, height, color: material?.color ?? preset?.color ?? OTHER_COLOR };
+}
 
 /** The reference designator prefix for a hand-marked part with no BoM designator: MP, mechanical part (ASME Y14.44). */
 export const MECHANICAL_PREFIX = "MP";
