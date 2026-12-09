@@ -1,6 +1,8 @@
 import type { Lifecycle, MatchMethod } from "@prisma/client";
 import { normaliseMpn } from "@/lib/normalise";
-import { parseDescription, DIELECTRIC_RANK, type ParsedDescription } from "./describe";
+import { parseDescription, type ParsedDescription } from "./describe";
+import { dielectricCovers, isOrderingTail, judge, readOffered, readRequested, technologyCheck, type PartFacts } from "./substitute";
+import { classOfCategory } from "@/knowledge/substitution";
 import type { ScrubbedLine } from "./scrub";
 
 export type CatalogPart = {
@@ -14,7 +16,24 @@ export type CatalogPart = {
   /** Numeric parameter values (SI) and text values, by parameter key. */
   num: Record<string, number | null>;
   text: Record<string, string>;
+  /** What the substitution rules read besides (src/lib/bom/substitute.ts): the words, the package's mounting and pitch. */
+  description?: string | null;
+  packageMount?: string | null;
+  packagePitchMm?: number | null;
+  mountType?: string | null;
 };
+
+/** A catalogue part as the substitution rules read it. */
+const factsOf = (p: CatalogPart): PartFacts => ({
+  categorySlug: p.categorySlug,
+  description: p.description ?? null,
+  packageName: p.packageName,
+  packageMount: p.packageMount ?? null,
+  packagePitchMm: p.packagePitchMm ?? null,
+  mountType: p.mountType ?? null,
+  num: p.num,
+  text: p.text,
+});
 
 export type MatchCandidate = { partId: string; method: MatchMethod; confidence: number; reason: string };
 
@@ -98,15 +117,28 @@ function mpnCandidatesFor(mpn: string | null, line: ScrubbedLine, catalog: Catal
 
   // Fuzzy: ordering-code variants (…TR, …-T, /NOPB, #PBF), truncated MPNs and small typos.
   if (key.length < 5) return out;
+  // The value the line's words give, for a series member ("RC0805FR-07" for RC0805FR-0710KL and RC0805FR-071KL alike).
+  const said = parseDescription(line.value, line.description, line.package);
+  const saidKey = said.kind === "capacitor" ? "capacitance" : said.kind === "resistor" ? "resistance" : said.kind === "inductor" ? "inductance" : null;
+  const saidValue = saidKey ? said[saidKey] : undefined;
   for (const p of catalog.parts) {
     const k = p.mpnNormalised;
     let conf = 0;
     let reason = "";
+    let series = false;
     if ((k.startsWith(key) || key.startsWith(k)) && Math.min(k.length, key.length) >= 6) {
       const diff = Math.abs(k.length - key.length);
+      // Only a packing or lead-free ending leaves the part the same; anything else is another member of the series.
+      series = !isOrderingTail(k.startsWith(key) ? k.slice(key.length) : key.slice(k.length));
+      const have = saidKey ? p.num[saidKey] : undefined;
+      if (series && saidValue !== undefined && have !== null && have !== undefined && !near(have, saidValue)) continue;
       if (diff <= 6) {
         conf = 88 - diff * 3;
-        reason = k.startsWith(key) ? `Base MPN of ${p.mpn} (ordering suffix differs)` : `${p.mpn} with extra suffix`;
+        reason = series
+          ? `Same series as ${mpn}, another value or variant: ${p.mpn} — check`
+          : k.startsWith(key)
+            ? `Base MPN of ${p.mpn} (ordering suffix differs)`
+            : `${p.mpn} with extra suffix`;
       }
     } else if (key.length >= 6) {
       const d = levenshtein(key, k, 2);
@@ -119,7 +151,8 @@ function mpnCandidatesFor(mpn: string | null, line: ScrubbedLine, catalog: Catal
     const typo = !(k.startsWith(key) || key.startsWith(k));
     if (line.manufacturer && line.manufacturer !== p.manufacturer) conf -= 25;
     else if (line.manufacturer && !typo) conf += 5;
-    out.push({ partId: p.id, method: "FUZZY", confidence: Math.max(1, Math.min(typo ? SUGGESTION_MAX : 95, conf)), reason });
+    // A typo or a series member is a suggestion only: never chosen for the customer.
+    out.push({ partId: p.id, method: "FUZZY", confidence: Math.max(1, Math.min(typo || series ? SUGGESTION_MAX : 95, conf)), reason });
   }
   return out;
 }
@@ -131,12 +164,20 @@ function parametricCandidates(line: ScrubbedLine, catalog: Catalog): MatchCandid
   const primary = want[primaryKey];
   if (primary === undefined) return [];
 
+  // The part the line asks for, as the substitution rules read it (src/lib/bom/substitute.ts): an electrolytic is never
+  // matched by a ceramic, and a thermistor, bead, array or LED line is not matched with plain resistors at all.
+  const asked = readRequested({ value: line.value, description: line.description, package: line.package });
+  if (asked.otherKind) return [];
+  const technology = asked.technology;
+
   const out: MatchCandidate[] = [];
   for (const p of catalog.parts) {
     if (!CATEGORIES[want.kind].includes(p.categorySlug)) continue;
     const have = p.num[primaryKey];
     if (have === null || have === undefined || !near(have, primary)) continue;
     if (want.package && p.packageName !== want.package) continue;
+    const tech = technologyCheck(technology, classOfCategory(p.categorySlug)?.key ?? null);
+    if (tech.state === "no") continue;
 
     let conf = 70;
     const notes: string[] = [];
@@ -149,7 +190,7 @@ function parametricCandidates(line: ScrubbedLine, catalog: Catalog): MatchCandid
     }
     if (want.dielectric) {
       const d = p.text.dielectric;
-      if (!d || (DIELECTRIC_RANK[d] ?? 0) < (DIELECTRIC_RANK[want.dielectric] ?? 0)) continue;
+      if (!d || !dielectricCovers(want.dielectric, d)) continue;
       if (d === want.dielectric) conf += 5;
       else notes.push(`${d} for ${want.dielectric}`);
     } else if (want.kind === "capacitor" && p.categorySlug !== "mlcc") {
@@ -176,6 +217,19 @@ function parametricCandidates(line: ScrubbedLine, catalog: Catalog): MatchCandid
     if (p.lifecycle === "ACTIVE") conf += 3;
     else conf -= 10;
     conf -= notes.length * 3;
+    // Another technology that engineering may approve is a suggestion, never chosen for the customer.
+    if (tech.state === "approval") {
+      conf = Math.min(conf, SUGGESTION_MAX);
+      notes.push(`${tech.text}: engineering to approve`);
+    }
+    // Chosen for the line only when every check of the Components step ran and passed against the line's own words:
+    // value, ratings stated, technology, dielectric and lands. Anything less is a suggestion; another part is dropped.
+    const v = judge(asked, readOffered(factsOf(p)));
+    if (v.verdict === "excluded") continue;
+    if (v.verdict === "deviation") {
+      conf = Math.min(conf, SUGGESTION_MAX);
+      if (tech.state !== "approval") notes.push(`not a confirmed drop-in: ${v.why.join("; ")}`);
+    }
     out.push({
       partId: p.id,
       method: "PARAMETRIC",

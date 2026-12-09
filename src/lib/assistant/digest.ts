@@ -8,6 +8,9 @@ import { compressRefs } from "@/lib/board/find-parts";
 import { normaliseMpn } from "@/lib/normalise";
 import type { PartReport } from "@/server/part-report";
 import type { PlantCheck } from "@/lib/ops/machines";
+import { PRICE_PRECISION } from "@/data/costing";
+import { coverageLabel, supportedPrice } from "@/lib/costing/components";
+import { SELLER_SHIP_WEEKS, materialText, notKnownText, shortSaid, type Material } from "@/lib/costing/lead";
 import type { BuildLike } from "./types";
 
 /**
@@ -110,6 +113,8 @@ export function lineRow(l: Line) {
     source: l.sourceLabel,
     ...(l.pinned ? { pinnedTo: pinLabel(l) } : {}),
     leadWeeks: l.leadWeeks,
+    // The wait by the one rule (src/lib/costing/lead.ts): where the slowest part comes from, and whether the weeks are assumed.
+    ...(l.wait ? { wait: { weeks: l.wait.weeks, from: l.wait.from, ...(l.wait.assumed ? { assumed: true } : {}) } } : {}),
     risk: l.risk ? { score: l.risk.score, level: l.risk.level } : null,
     stock: l.stock,
   };
@@ -132,7 +137,9 @@ export function filterLines(lines: Line[], filter: LineFilter): Line[] {
     case "pinned":
       return lines.filter((l) => l.pinned);
     case "long-lead":
-      return live.filter((l) => (l.leadWeeks ?? 0) > 0).sort((a, b) => (b.leadWeeks ?? 0) - (a.leadWeeks ?? 0));
+      // A long lead is a wait for the factory, or a source slower than a seller's stock — not the week every bought line
+      // takes. An assumed factory lead is one too (said as assumed).
+      return live.filter((l) => l.wait && (l.wait.from === "factory" || l.wait.weeks > SELLER_SHIP_WEEKS)).sort((a, b) => b.wait!.weeks - a.wait!.weeks);
     case "costly":
       return [...live].sort((a, b) => b.perBoard - a.perBoard);
     default:
@@ -142,7 +149,9 @@ export function filterLines(lines: Line[], filter: LineFilter): Line[] {
 
 export function linesDigest(b: BuildLike, filter: LineFilter, limit: number) {
   const { rows, more } = capped(filterLines(b.lines, filter), limit);
-  return { bom: b.title, revisionId: b.revisionId, buildQty: b.refQty, filter, totalLines: b.lines.length, lines: rows.map(lineRow), ...(more ? { notShown: more } : {}) };
+  // Lines with no catalogue part have no wait anyone checked: said beside a list of waits, never left out silently.
+  const notKnown = filter === "long-lead" ? b.lines.filter((l) => !l.dnp && !l.excluded && !l.partId).length : 0;
+  return { bom: b.title, revisionId: b.revisionId, buildQty: b.refQty, filter, totalLines: b.lines.length, lines: rows.map(lineRow), ...(more ? { notShown: more } : {}), ...(notKnown ? { waitNotKnownLines: notKnown } : {}) };
 }
 
 /** A line by its number ("12", "line 12"), one of its designators ("U3") or its part number. */
@@ -214,7 +223,26 @@ export function lineDetail(b: BuildLike, l: Line) {
   };
 }
 
-export function overviewDigest(b: BuildLike, deep: DeepReport | null) {
+/** The material wait as the Estimate states it: no merged "delivered in N days", the part that drives it, what is assumed or not known. */
+function materialDigest(m: Material) {
+  return {
+    said: materialText(m),
+    longestWaitWeeks: m.weeks,
+    ...(m.notKnown.lines || m.notKnown.board ? { atLeast: true, waitNotKnownFor: notKnownText(m.notKnown) } : {}),
+    setBy: m.driver?.text ?? null,
+    ...(m.tied ? { asLongAlso: m.tied } : {}),
+    ...(m.driver?.assumed ? { assumed: "no lead time on file: the usual factory lead" } : {}),
+    ...(m.unsourced ? { fromTheFactory: { pcs: m.unsourced.qty, heldBySources: m.unsourced.held, why: `${shortSaid(m.unsourced)}, so no way of sourcing shortens it` } } : {}),
+    lineTime: "The days on our lines are on the Estimate (step 7), apart from this wait — never added to it.",
+  };
+}
+
+/**
+ * The whole-BoM picture. The price is the Estimate's: exact while every line is priced, else a floor with the lines
+ * priced beside it (fix workbook D-16); the wait is the material's, never a merged delivery figure (RC-7).
+ * `material` is read when the build carries it (the server's build always does).
+ */
+export function overviewDigest(b: BuildLike & { material?: Material }, deep: DeepReport | null) {
   return {
     revisionId: b.revisionId,
     bom: b.title,
@@ -238,13 +266,26 @@ export function overviewDigest(b: BuildLike, deep: DeepReport | null) {
           compliance: deep.compliance,
         }
       : {}),
-    quote: b.quotes.map((q) => ({ qty: q.qty, pricePerBoardInr: r2(q.unitPrice), lotInr: r0(q.lotPrice), nreInr: r0(q.nreTotal), perBoardByGroupInr: Object.fromEntries(Object.entries(q.byGroup).map(([k, v]) => [k, r2(v)])), linesWithoutPrice: q.unpriced })),
-    delivery: { leadDays: b.leadDays, setBy: b.leadDriver },
+    quote: b.quotes.map((q) => {
+      const cov = q.coverage ?? null;
+      const unit = supportedPrice(q.unitPrice, cov, PRICE_PRECISION);
+      const lot = supportedPrice(q.lotPrice, cov, PRICE_PRECISION);
+      return {
+        qty: q.qty,
+        ...(unit.exact ? { pricePerBoardInr: r2(q.unitPrice), lotInr: r0(q.lotPrice) } : { pricePerBoardAtLeastInr: unit.value, lotAtLeastInr: lot.value, priceIsAFloor: "lines without a price are not in it, so the real price is higher" }),
+        ...(cov ? { linesPriced: coverageLabel(cov) } : {}),
+        nreInr: r0(q.nreTotal),
+        perBoardByGroupInr: Object.fromEntries(Object.entries(q.byGroup).map(([k, v]) => [k, r2(v)])),
+        linesWithoutPrice: q.unpriced,
+      };
+    }),
+    material: b.material ? materialDigest(b.material) : null,
     sourcing: {
       strategyInUse: b.sourcing.active,
       linesPinnedByHand: b.sourcing.pinned,
       componentsPerBoardInr: r2(b.sourcing.perBoardNow),
-      strategies: b.sourcing.strategies.map((s) => ({ key: s.key, perBoardInr: r2(s.perBoard), leadWeeks: s.leadWeeks, linesShort: s.short, linesThatWouldChange: s.changes })),
+      ...(b.sourcing.coverage ? { componentsLinesPriced: coverageLabel(b.sourcing.coverage) } : {}),
+      strategies: b.sourcing.strategies.map((s) => ({ key: s.key, perBoardInr: r2(s.perBoard), waitForStockWeeks: s.stockWeeks, ...(s.factory ? { factoryWait: { part: s.factory.label, weeks: s.factory.weeks, pcs: s.factory.qty, ...(s.factory.assumed ? { assumed: true } : {}) } } : {}), linesShort: s.short, linesThatWouldChange: s.changes })),
     },
     warnings: b.warnings,
   };

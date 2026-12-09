@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CircuitBoard, FlipVertical2 } from "lucide-react";
+import { CircuitBoard, FlipVertical2, ScanSearch } from "lucide-react";
 import type { MatchStatus, RefResult } from "@/lib/board/footprint-match";
 import { BEFORE, FINAL, LIFT_SCALE, buildFilm, extent, filmFrame, fxAt, padsPath, type Film, type FilmPart, type Geo, type PartBody } from "@/lib/board/placement-film";
 import { MASK } from "@/components/viz/board-iso";
@@ -54,8 +54,12 @@ function Body({ g, color, bottom, sw }: { g: Geo; color: string; bottom: boolean
 
 const lineW = (f: Film) => Math.max(0.03, Math.min(f.w, f.h) / 420);
 
-/** The outline a result leaves round its part, sized to cover both the pads and the body that landed. */
-function Mark({ p, f }: { p: FilmPart; f: Film }) {
+/**
+ * The outline a result leaves round its part, sized to cover both the pads and the body that landed. `plain`: nothing
+ * was checked (the BoM was read off this board), so a part that was read gets no outline at all — green is a pass.
+ */
+function Mark({ p, f, plain }: { p: FilmPart; f: Film; plain: boolean }) {
+  if (plain && p.status === "match") return null;
   const sw = lineW(f);
   const e = extent(p.pads);
   const hx = p.status === "not-in-bom" ? e.hx : Math.max(e.hx, p.chip.l / 2);
@@ -84,7 +88,7 @@ function Mark({ p, f }: { p: FilmPart; f: Film }) {
   return <rect data-k="mark" {...box} fill="var(--risk-red)" fillOpacity="0.12" stroke="var(--risk-red)" strokeWidth={sw * 2} strokeDasharray={`${sw * 0.1} ${sw * 3.2}`} strokeLinecap="round" opacity="0" />;
 }
 
-const PartG = memo(function PartG({ p, f, uid, art }: { p: FilmPart; f: Film; uid: string; art: boolean }) {
+const PartG = memo(function PartG({ p, f, uid, art, plain }: { p: FilmPart; f: Film; uid: string; art: boolean; plain: boolean }) {
   const e = extent(p.pads);
   const R = Math.max(Math.hypot(e.hx, e.hy), f.mark);
   const hit = Math.max(e.hx, e.hy, f.mark * 1.2);
@@ -100,16 +104,16 @@ const PartG = memo(function PartG({ p, f, uid, art }: { p: FilmPart; f: Film; ui
         </g>
       )}
       <g transform={`rotate(${p.rot})`}>
-        <Mark p={p} f={f} />
+        <Mark p={p} f={f} plain={plain} />
       </g>
-      {p.status === "match" ? <circle data-k="glow" r={R * 1.3} fill={`url(#${uid}-glow)`} opacity="0" /> : null}
+      {p.status === "match" && !plain ? <circle data-k="glow" r={R * 1.3} fill={`url(#${uid}-glow)`} opacity="0" /> : null}
       <rect x={-hit} y={-hit} width={hit * 2} height={hit * 2} fill="transparent" pointerEvents="all" />
     </g>
   );
 });
 
 /** The board, its drawing, pads, silkscreen, and every part (hidden until it flies in). */
-const Stage = memo(function Stage({ f, uid, art, mask }: { f: Film; uid: string; art: string | null; mask: string }) {
+const Stage = memo(function Stage({ f, uid, art, mask, plain }: { f: Film; uid: string; art: string | null; mask: string; plain: boolean }) {
   const rx = Math.min(f.w, f.h) / 40;
   const sw = lineW(f);
   const s = Math.min(f.w, f.h);
@@ -129,7 +133,7 @@ const Stage = memo(function Stage({ f, uid, art, mask }: { f: Film; uid: string;
         </g>
       )}
       {f.parts.map((p) => (
-        <PartG key={p.ref} p={p} f={f} uid={uid} art={!!art} />
+        <PartG key={p.ref} p={p} f={f} uid={uid} art={!!art} plain={plain} />
       ))}
     </>
   );
@@ -161,8 +165,17 @@ type Handles = { el: Record<string, SVGElement | undefined>; state: number };
 
 const LEGEND: MatchStatus[] = ["match", "check", "mismatch", "not-in-bom", "not-on-board"];
 
-export function LegendGlyph({ s }: { s: MatchStatus }) {
+/** `plain`: a match is no pass here (nothing was checked): its glyph is the bare part, in the text's own colour. */
+export function LegendGlyph({ s, plain = false }: { s: MatchStatus; plain?: boolean }) {
   const c = STATUS[s].color;
+  if (plain && s === "match")
+    return (
+      <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-muted-foreground" aria-hidden>
+        <rect x="3" y="5" width="10" height="6" rx="1" fill="#2a2a2a" />
+        <rect x="3" y="5" width="2" height="6" fill={METAL} />
+        <rect x="11" y="5" width="2" height="6" fill={METAL} />
+      </svg>
+    );
   return (
     <svg viewBox="0 0 16 16" className="size-4 shrink-0" aria-hidden>
       {s === "match" || s === "check" || s === "mismatch" ? (
@@ -199,15 +212,38 @@ const DashedGlyph = () => (
 
 /**
  * Every result with its count, and how many parts sit on the bottom side. On the 3D board (flip) the bottom side is
- * under the board, shown by the flip tool's icon, and the dashed outlines there are parts not fitted (dnp).
+ * under the board, shown by the flip tool's icon, and the dashed outlines there are what is not fitted — in two
+ * counts, because they are different things: parts a BoM line says do not populate (dnp), and marks of the board
+ * (fiducials, test points, bare pads), where nothing is ever fitted.
  */
-export function FilmLegend({ counts, bottoms, bottomNote, flip = false, dnp = 0 }: { counts: Record<MatchStatus, number>; bottoms: number; bottomNote?: string; flip?: boolean; dnp?: number }) {
+export function FilmLegend({
+  counts,
+  bottoms,
+  bottomNote,
+  flip = false,
+  dnp = 0,
+  marks,
+  matchLabel,
+  plain = false,
+}: {
+  counts: Record<MatchStatus, number>;
+  bottoms: number;
+  bottomNote?: string;
+  flip?: boolean;
+  dnp?: number;
+  /** Marks of the board drawn dashed, named for the kinds among them ("Fiducials & test points"). */
+  marks?: { count: number; label: string };
+  /** What a match is called on this board, where it is not a footprint match ("Accounted for", "Read from the board"). */
+  matchLabel?: string;
+  /** Nothing was checked: the match entry is no pass (no green). */
+  plain?: boolean;
+}) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-2 px-5 pt-3 pb-4 text-xs" aria-label="Legend">
       {LEGEND.map((s) => (
-        <li key={s} className={cn("inline-flex items-center gap-1.5", !counts[s] && "opacity-45")}>
-          <LegendGlyph s={s} />
-          <span>{STATUS[s].label}</span>
+        <li key={s} className={cn("inline-flex items-center gap-1.5", !counts[s] && "opacity-45", plain && s === "match" && "text-muted-foreground")}>
+          <LegendGlyph s={s} plain={plain} />
+          <span>{s === "match" && matchLabel ? matchLabel : STATUS[s].label}</span>
           <span className="num font-semibold tabular-nums">{fmt(counts[s])}</span>
         </li>
       ))}
@@ -215,6 +251,12 @@ export function FilmLegend({ counts, bottoms, bottomNote, flip = false, dnp = 0 
         <li className="inline-flex items-center gap-1.5 text-muted-foreground">
           <DashedGlyph />
           Not fitted (DNP) <span className="num tabular-nums">{fmt(dnp)}</span>
+        </li>
+      ) : null}
+      {marks?.count ? (
+        <li className="inline-flex items-center gap-1.5 text-muted-foreground" title="Marks of the board: nothing to fit there">
+          <DashedGlyph />
+          {marks.label} <span className="num tabular-nums">{fmt(marks.count)}</span>
         </li>
       ) : null}
       {bottoms ? (
@@ -233,8 +275,11 @@ export function FilmLegend({ counts, bottoms, bottomNote, flip = false, dnp = 0 
  * (2–4 s), then stays. Matching parts settle with a green glow; a part whose footprint does not match blinks red;
  * "check by eye" is outlined ochre; parts with no BoM line leave bare pads in a dotted outline. Reduced motion: the
  * parts are simply there. The tables below the board are the text alternative.
+ *
+ * `plain`: nothing was checked (the BoM was read off this board). The parts still land, but none glows or is ringed
+ * green, and its card says it was read, not that it matches.
  */
-export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools }: { refs: RefResult[]; board: { widthMm: number; heightMm: number } | null; art: BoardArt | null; bodies?: Record<string, PartBody>; mask?: string | null; counts: Record<MatchStatus, number>; tools?: ReactNode }) {
+export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, matchLabel, plain = false }: { refs: RefResult[]; board: { widthMm: number; heightMm: number } | null; art: BoardArt | null; bodies?: Record<string, PartBody>; mask?: string | null; counts: Record<MatchStatus, number>; tools?: ReactNode; matchLabel?: string; plain?: boolean }) {
   const frame = useMemo(() => filmFrame(refs, board, art?.box ?? null), [refs, board, art]);
   // SVG ids from the data, not useId: the same on server and client even if the tree above differs.
   const uid = useMemo(() => {
@@ -339,7 +384,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools }:
   if (!film) return null;
   const vb = `${-film.m} ${-film.m} ${film.w + film.m * 2} ${film.h + film.m * 2}`;
   const bottoms = film.parts.filter((p) => p.bottom).length;
-  const label = `The board, part by part: ${LEGEND.filter((s) => counts[s]).map((s) => `${counts[s]} ${STATUS[s].label.toLowerCase()}`).join(", ")}`;
+  const label = `The board, part by part: ${LEGEND.filter((s) => counts[s]).map((s) => `${counts[s]} ${(s === "match" && matchLabel ? matchLabel : STATUS[s].label).toLowerCase()}`).join(", ")}`;
 
   const partAt = (target: EventTarget | null) => {
     const g = (target as Element | null)?.closest?.("[data-i]");
@@ -382,7 +427,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools }:
           }}
         >
           <Defs f={film} uid={uid} />
-          <Stage f={film} uid={uid} art={frame?.real && art ? art.href : null} mask={MASK[mask ?? "green"] ?? MASK.green} />
+          <Stage f={film} uid={uid} art={frame?.real && art ? art.href : null} mask={MASK[mask ?? "green"] ?? MASK.green} plain={plain} />
         </svg>
         {tipPart && tipRef && tip ? (
           <div
@@ -390,7 +435,19 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools }:
             className="pointer-events-none absolute z-10 w-60 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
             style={{ left: Math.max(8, Math.min(tip.x + 14, tip.sw - 248)), top: tip.y + 14 + 140 > tip.sh ? Math.max(8, tip.y - 150) : tip.y + 14 }}
           >
-            <RefCard r={tipRef} bottom={tipPart.bottom} />
+            {plain && tipRef.status === "match" ? (
+              // Read off the board, checked against nothing: the card says what was read, with no "Match".
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="num text-sm font-semibold">{tipRef.ref}</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-muted-foreground"><ScanSearch className="size-3.5" aria-hidden /> {matchLabel ?? "Read from the board"}</span>
+                </div>
+                <p className="num mt-1.5 truncate">{tipRef.footprint ?? tipRef.bomPkg ?? "—"}</p>
+                {tipPart.bottom ? <p className="mt-1 text-muted-foreground">Bottom side</p> : null}
+              </>
+            ) : (
+              <RefCard r={tipRef} bottom={tipPart.bottom} matchLabel={matchLabel} plain={plain} />
+            )}
           </div>
         ) : null}
       </div>
@@ -411,7 +468,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools }:
         </div>
       ) : null}
 
-      <FilmLegend counts={counts} bottoms={bottoms} />
+      <FilmLegend counts={counts} bottoms={bottoms} matchLabel={matchLabel} plain={plain} />
     </figure>
   );
 }

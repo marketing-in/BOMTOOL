@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { bake, closeBag, openBag } from "@/lib/ops/msl";
 import { completeWorkOrder, createWorkOrder, issueToLine, refreshCtb, releaseReservations, removeWorkOrder, reserveForWorkOrder } from "@/server/operations";
-import { autoSchedule, replanOnStart, scheduleJob } from "@/server/schedule";
+import { autoSchedule, heldSentences, replanOnStart, scheduleJob, unscheduleJob } from "@/server/schedule";
 import { getWorkWeek } from "@/lib/prefs";
 
 type Result = { error?: string; message?: string } | undefined;
@@ -58,12 +58,14 @@ const lastDay = (end: Date) => dateWord(new Date(end.getTime() - 1));
 /**
  * Puts a work order on a line from a start date. The end is worked out from the lot's running time on that line, on
  * working days (Phase 81); `days` — working days — is only for a planner who wants to set the length by hand.
- * No line or no date takes the job off the schedule.
+ * No line or no date takes the job off the schedule; a line kept with no date is asked the same rule as a scheduled
+ * one (a leaded or class 3 job keeps only a line marked "yes" for it), and nothing is written when it is refused.
  */
 export async function scheduleWo(id: string, input: { lineId: string | null; plannedStart: string | null; days?: number | null }): Promise<Result> {
   const user = await requireUser("workorder.write");
   if (!input.lineId || !input.plannedStart) {
-    await db.workOrder.update({ where: { id }, data: { lineId: input.lineId || null, plannedStart: null, plannedEnd: null } });
+    const r = await unscheduleJob(id, input.lineId || null).catch((e: unknown) => ({ error: e instanceof Error ? e.message : "Something went wrong." }));
+    if ("error" in r) return { error: r.error };
     revalidatePath("/operations", "layout");
     return { message: "Taken off the schedule" };
   }
@@ -90,11 +92,14 @@ export async function autoScheduleWos(id?: string): Promise<Result> {
   const user = await requireUser("workorder.write");
   try {
     const r = await autoSchedule(await getWorkWeek(), id ? [id] : undefined);
-    if (!r.placed.length) return r.skipped.length ? { error: `No line could be chosen for ${r.skipped.join(", ")} — pick one on the work order.` } : { message: "Nothing needs a date" };
+    // Each work order left off, in a sentence of its own with its reason (src/server/schedule.ts, heldSentences).
+    const held = heldSentences(r.held);
+    if (!r.placed.length) return r.held.length ? { error: held } : { message: "Nothing needs a date" };
     await db.auditLog.create({ data: { userId: user.id, action: "wo.autoSchedule", entity: "WorkOrder", entityId: id ?? "all", data: { placed: r.placed.map((p) => ({ number: p.number, line: p.lineCode, start: p.start.toISOString(), end: p.end.toISOString() })) } } });
     revalidatePath("/operations", "layout");
     const first = r.placed[0];
-    return { message: r.placed.length === 1 ? `${first.number} on ${first.lineCode}: ${dateWord(first.start)} to ${lastDay(first.end)}` : `${r.placed.length} work orders scheduled${r.skipped.length ? ` · no line for ${r.skipped.join(", ")}` : ""}` };
+    const done = r.placed.length === 1 ? `${first.number} on ${first.lineCode}: ${dateWord(first.start)} to ${lastDay(first.end)}` : `${r.placed.length} work orders scheduled`;
+    return { message: held ? `${done}. ${held}` : done };
   } catch (e) {
     return fail(e);
   }
@@ -126,7 +131,11 @@ export async function reserveWo(id: string): Promise<Result> {
     const r = await reserveForWorkOrder(id, user.id);
     revalidatePath("/operations", "layout");
     revalidatePath("/inventory");
-    return { message: `Reserved stock for ${r.reservedLines} lines` };
+    // A pick of a batch the BoM blocks is put back and another lot taken; a line with only blocked stock is left short.
+    const parts = [`Reserved stock for ${r.reservedLines} ${r.reservedLines === 1 ? "line" : "lines"}`];
+    if (r.replaced) parts.push(`${r.replaced} blocked ${r.replaced === 1 ? "pick" : "picks"} put back`);
+    if (r.heldLines) parts.push(`${r.heldLines} ${r.heldLines === 1 ? "line has" : "lines have"} only a blocked batch in stores — buy the gap`);
+    return { message: parts.join(" · ") };
   } catch (e) {
     return fail(e);
   }
@@ -142,10 +151,16 @@ export async function releaseWo(id: string): Promise<Result> {
 
 export async function issueWo(id: string): Promise<Result> {
   const user = await requireUser("inventory.write");
-  const r = await issueToLine(id, user.id);
-  revalidatePath("/operations", "layout");
-  revalidatePath("/inventory");
-  return { message: `Issued ${r.issued} picks to the line` };
+  try {
+    const r = await issueToLine(id, user.id);
+    revalidatePath("/operations", "layout");
+    revalidatePath("/inventory");
+    // A pick of a blocked batch is held back, not issued: say so, or "Issued 0 picks" reads like a fault.
+    const issued = `Issued ${r.issued} ${r.issued === 1 ? "pick" : "picks"} to the line`;
+    return { message: r.held ? `${issued} · ${r.held} held back: a blocked batch — reserve stock again` : issued };
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 export async function recalcCtb(id: string): Promise<Result> {

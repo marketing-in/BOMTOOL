@@ -40,7 +40,7 @@ export type ScrubbedLine = {
 
 const EMPTY_MPN = /^(n\/?a|none|tbd|tba|-+|\?+|x+|0|null|generic|any)$/i;
 const DNP_VALUE = /^(dnp|dnf|dni|nf|nc|no|n|false|0|not fitted|not placed|do not (place|populate|fit|install)|no ?pop|no ?stuff)$/i;
-// "NOT INSTALLED COMPONENTS", "OPEN JUMPER": nothing is fitted at those designators.
+// "PARTS NOT INSTALLED", "OPEN JUMPERS": nothing is fitted at those designators.
 const DNP_TEXT = /\b(DNP|DNF|DNI|NOT ?FITTED|NOT ?INSTALLED|NOT ?MOUNTED|NOT ?LOADED|NOT ?POPULATED|UNPOPULATED|NO ?POP(ULATE)?|DO NOT (PLACE|POPULATE|FIT|INSTALL|MOUNT|LOAD)|OPEN JUMPERS?)\b/i;
 
 export function cleanMpn(raw: string | null | undefined): string | null {
@@ -67,7 +67,7 @@ export function splitMpns(raw: string | null | undefined): string[] {
     .map((p) => cleanMpn(p))
     .filter((p): p is string => !!p);
   const seen = new Set<string>();
-  // "Maker / PART" ("Samwha / SD1E108M10016PA100"): a first entry with no figure, before one with figures, is the
+  // "Maker / PART" ("Nichicon / UVR1E102MPD"): a first entry with no figure, before one with figures, is the
   // maker, not a part number.
   if (parts.length > 1 && !/\d/.test(parts[0]) && /\d/.test(parts[1])) parts.shift();
   // After the first, only what looks like a part number counts ("… / TI" names the maker, not a second part).
@@ -78,8 +78,8 @@ export function splitMpns(raw: string | null | undefined): string[] {
 const normaliseMaker = (m: string) => m.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
- * The maker written before the part number in one cell — "Samwha / SD1E108M10016PA100", "IR(Infineon) / IRLML6302",
- * "Onsemi, MPN: LM339DR2G" — or null.
+ * The maker written before the part number in one cell — "Nichicon / UVR1E102MPD", "Diodes(Zetex) / ZXMN3A01F",
+ * "Rohm, MPN: BA10358F-E2" — or null.
  */
 export function makerInMpnCell(raw: string | null | undefined): string | null {
   const m = (raw ?? "").match(/^\s*([A-Za-z][A-Za-z&.()\- ]{1,30}?)\s*(?:\/|,\s*M(?:FR)?\.?\s?P\.?\s?N\.?\s*[:=])\s*(?=\S*\d)/i);
@@ -156,11 +156,21 @@ function pick(row: string[], mapping: ColumnMapping, field: BomField): string | 
  * ("Power", "MCU section") are section titles; rows with nothing are spacers.
  */
 function isContentRow(row: string[], mapping: ColumnMapping): boolean {
-  return (["mpn", "qty", "refDes"] as BomField[]).some((f) => pick(row, mapping, f)) && !isSignOffRow(row);
+  return (["mpn", "qty", "refDes"] as BomField[]).some((f) => pick(row, mapping, f)) && !isSignOffRow(row) && !isTotalRow(row, mapping);
 }
 
 /**
- * The sign-off row under a BoM ("Prepared By :(PRE)   Approved By :(MANAGER)   Released By :(PSP)"): who made and
+ * The total under the quantity column ("647.5" with every other cell of the row empty): the sum of the lines above,
+ * not a line of its own. A line that is only a quantity names no part, no place and no description, so there is
+ * nothing to buy or fit; counted as a line it made the BoM one line longer than the customer's (Phase 85, D-31).
+ */
+export function isTotalRow(row: string[], mapping: ColumnMapping): boolean {
+  const filled = row.map((c, i) => (String(c ?? "").trim() ? i : -1)).filter((i) => i >= 0);
+  return filled.length === 1 && mapping[filled[0]] === "qty" && /^[\d.,\s]+$/.test(String(row[filled[0]]).trim());
+}
+
+/**
+ * The sign-off row under a BoM ("Prepared By :(ENG)   Checked By :(QA)   Released By :(PPC)"): who made and
  * passed the document, in whatever columns the cells fell into — not a line of parts.
  */
 export function isSignOffRow(row: string[]): boolean {
@@ -203,7 +213,7 @@ function supplierOf(pn: string | null, header: string | undefined): string | nul
 /**
  * Raise when a line check is added or changed (here or in src/lib/bom/line-checks.ts): saved BoMs are then read
  * again once and their lines' checks replaced (src/server/up-to-date.ts). 4: not-fitted words read since Phase 78
- * ("NOT INSTALLED COMPONENTS") mark saved lines not fitted (Phase 79).
+ * ("PARTS NOT INSTALLED") mark saved lines not fitted (Phase 79).
  */
 export const LINE_CHECKS_VERSION = 4;
 
@@ -228,8 +238,8 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     if (written.mpn && !named.some((m) => normaliseMpn(m) === normaliseMpn(written.mpn!))) altMpns.push(written.mpn);
     const altMakers: (string | null | undefined)[] = altMpns.map(() => undefined);
     // Second sources from a column of their own, each with its own maker when it names one. When the part-number cell
-    // names its own maker ("TEXAS / SN74HC00DRG4") and the maker column another ("Nexperia"), that one is the maker of
-    // the second part number ("74HC00D").
+    // names its own maker ("TEXAS / SN74LVC2G14DBVR") and the maker column another ("Nexperia"), that one is the maker
+    // of the second part number ("74LVC2G14GV").
     const makerColumn = pick(row, mapping, "manufacturer");
     const otherMaker = cellMaker && makerColumn && normaliseMaker(makerColumn) !== normaliseMaker(cellMaker) ? makerColumn : null;
     for (const alt of readAlternates(pick(row, mapping, "alternates"))) {

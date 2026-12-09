@@ -4,6 +4,8 @@ import { AlertTriangle, ArrowRight, ChevronDown, ShieldHalf } from "lucide-react
 import { getDisplayCurrency } from "@/lib/prefs";
 import { getViewerData } from "@/server/board-view";
 import { processCheckFor } from "@/server/lines";
+import { getBuild } from "@/server/build";
+import { IPC_CLASSES, SOLDER_PROCESSES } from "@/knowledge/process-class";
 import type { Level } from "@/lib/ops/machines";
 import { STAGE_LABEL, refList, type RouteStage } from "@/lib/ops/route";
 import { PageHeader } from "@/components/data/page-header";
@@ -24,11 +26,14 @@ const NODE: Record<Level, string> = {
  * opens to why this product needs it, its parts, its checks and its links. Steps with a watch-out are open already.
  */
 export default async function RouteSection({ id }: { id: string }) {
-  const [data, pc] = await Promise.all([getViewerData(id, await getDisplayCurrency()), processCheckFor(id).catch(() => null)]);
+  const [data, pc, build] = await Promise.all([getViewerData(id, await getDisplayCurrency()), processCheckFor(id).catch(() => null), getBuild(id).catch(() => null)]);
   if (!data) notFound();
+  // The BoM's process and IPC class (step 1): what this route is built for.
+  const job = build?.job.now ?? null;
   // The process the board goes through. Preparation (kitting, baking) is the stores' work before the line, not a
-  // step of the route shown here; it still counts in the costing and in the paste and joints figures.
-  const steps = data.route.filter((s) => s.stage !== "prep");
+  // step of the route shown here; it still counts in the costing and in the paste and joints figures. Setting a line
+  // for leaded solder is work on the line, and is shown.
+  const steps = data.route.filter((s) => s.stage !== "prep" || s.key === "leaded-changeover");
   const checked = new Map((pc?.check.steps ?? []).map((s) => [s.key, s]));
   const lines = [...new Set(steps.map((s) => s.where?.line).filter((x): x is string => !!x))];
   const smtPasses = new Set(steps.filter((s) => s.stage === "smt").map((s) => s.side)).size;
@@ -57,6 +62,20 @@ export default async function RouteSection({ id }: { id: string }) {
   return (
     <>
       <PageHeader level={2} title={`Process route${data.product ? ` — ${data.product.name}` : ""}`} />
+
+      {job ? (
+        <p className="mb-4 flex flex-wrap items-center gap-2 text-sm" aria-label="Process and quality class">
+          <span className={cn("rounded-md border px-2.5 py-1 font-medium", job.leaded ? "border-risk-amber/40 bg-risk-amber-soft" : "bg-card")}>
+            {SOLDER_PROCESSES[job.process].label}
+            {job.processSet ? null : <span className="font-normal text-muted-foreground"> · default</span>}
+          </span>
+          <span className={cn("rounded-md border px-2.5 py-1 font-medium", job.class3 ? "border-risk-amber/40 bg-risk-amber-soft" : "bg-card")}>
+            {IPC_CLASSES[job.ipcClass].label}
+            {job.classSet ? null : <span className="font-normal text-muted-foreground"> · default</span>}
+          </span>
+          <Link href={`/boms/${id}`} className="text-xs text-muted-foreground underline decoration-border hover:text-foreground">Set on step 1</Link>
+        </p>
+      ) : null}
 
       <Figures
         className="mb-6"

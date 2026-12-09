@@ -40,6 +40,17 @@ function capChips(cap: EffectiveCapability): { label: string; fromMachines: bool
   ];
 }
 
+/** What a person marked the line for (Phase 85): leaded solder and IPC class 3. Not set is shown, because it decides what the line is offered. */
+function markChips(cap: EffectiveCapability): { label: string; tone: "green" | "red" | "amber"; title: string }[] {
+  const one = (v: boolean | undefined, word: string) =>
+    v === true
+      ? { label: `${word}: yes`, tone: "green" as const, title: `Marked: this line may take ${word.toLowerCase()} jobs.` }
+      : v === false
+        ? { label: `${word}: no`, tone: "red" as const, title: `Marked: no ${word.toLowerCase()} jobs on this line.` }
+        : { label: `${word}: not set`, tone: "amber" as const, title: `Nobody has marked this line. A ${word.toLowerCase()} job is not planned here until somebody does — Edit line.` };
+  return [one(cap.leaded, "Leaded solder"), one(cap.ipcClass3, "IPC Class 3")];
+}
+
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
 
 /** ?line=factory: every line together in one hall. Lower case, so it cannot be a line's code. */
@@ -141,6 +152,13 @@ export default async function LinesPage({ searchParams }: { searchParams: Promis
                       {c.label}
                     </li>
                   ))}
+                  {line.type !== "BOX_BUILD"
+                    ? markChips(line.effective).map((c) => (
+                        <li key={c.label} title={c.title} className={cn("rounded-md border px-2.5 py-1 text-[13px]", c.tone === "green" ? "border-risk-green/40 bg-risk-green-soft" : c.tone === "red" ? "border-risk-red/30 bg-risk-red-soft" : "border-dashed border-risk-amber/60 text-muted-foreground")}>
+                          {c.label}
+                        </li>
+                      ))
+                    : null}
                   {!line.active ? <li className="rounded-md bg-muted px-2.5 py-1 text-[13px] font-medium">Retired</li> : null}
                 </ul>
               </div>

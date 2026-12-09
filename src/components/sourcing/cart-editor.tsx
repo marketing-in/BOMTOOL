@@ -7,6 +7,7 @@ import { Loader2, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { createRfq, removeCartItem, updateCartItem } from "@/app/(app)/sourcing/actions";
 import { formatMoney, type Currency } from "@/lib/currency";
+import { factsWithSource } from "@/lib/price-source";
 import { SUPPLIER_KIND_LABEL, SUPPLIER_TIER } from "@/lib/risk";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -130,10 +131,7 @@ export function CartEditor({
                             <option value="">Let the RFQ decide</option>
                             {r.choices.map((c) => (
                               <option key={c.id} value={c.id}>
-                                {c.name}
-                                {c.unit !== null ? ` · ${formatMoney(c.unit, currency, { unit: true })}` : ""}
-                                {c.stock ? ` · ${c.stock.toLocaleString("en-IN")} in stock` : " · no stock"}
-                                {c.mock ? " · mock" : ""}
+                                {factsWithSource([c.name, c.unit !== null && formatMoney(c.unit, currency, { unit: true }), c.stock ? `${c.stock.toLocaleString("en-IN")} in stock` : "no stock"], c.mock)}
                               </option>
                             ))}
                           </select>

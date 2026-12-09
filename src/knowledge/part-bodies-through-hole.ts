@@ -1,8 +1,8 @@
 /**
  * Bodies of the through-hole and industrial parts an older board is full of (Phase 78): what a line names that is no
  * part at all (a test point, a solder jumper, a cut-lead wire link), DIP opto-couplers, friction-lock wire-to-board
- * headers by their words, and bodies whose size the line itself writes ("14.7MM X 4.3MM (L X D)", "(OD)7 x (H)10mm",
- * "FERRITE BEAD 6 X 4mm"). Figures from makers' drawings are cited in each `source`; a size the line writes is the
+ * headers by their words, and bodies whose size the line itself writes ("12.5MM X 3.6MM (L X D)", "(OD)9 x (H)12mm",
+ * "FERRITE BEAD 5 X 3mm"). Figures from makers' drawings are cited in each `source`; a size the line writes is the
  * line's own. Merged into PART_BODIES (src/knowledge/part-bodies.ts).
  */
 import type { BodySpec, BodyShape } from "@/lib/board/bodies";
@@ -92,13 +92,13 @@ function optoPins(l: BodyLine): number {
 
 // ---- Sizes the line writes ----
 
-/** "14.7MM X 4.3MM (L X D)": an axial body, length and diameter as written. */
+/** "12.5MM X 3.6MM (L X D)": an axial body, length and diameter as written. */
 const LENGTH_BY_DIAMETER = /(\d{1,2}(?:\.\d+)?)\s?MM\s?[X×]\s?(\d{1,2}(?:\.\d+)?)\s?MM\s?\(?\s?L\s?[X×]\s?D\b/;
-/** "(OD)7 x (H)10mm": a part standing on its end (a drum choke); "(OD)4 x (L)6": one lying on its leads. */
+/** "(OD)9 x (H)12mm": a part standing on its end (a drum choke); "(OD)5 x (L)9": one lying on its leads. */
 const OUTER_DIAMETER = /\(?\bOD\)?\s?(\d{1,2}(?:\.\d+)?)\s?(?:MM)?\s?[X×]\s?\(?\b([HL])\)?\s?(\d{1,2}(?:\.\d+)?)/;
-/** "PITCH: 3MM", "PITCH 5.0 MM": the lead spacing the line writes. */
+/** "PITCH: 5MM", "PITCH 7.5 MM": the lead spacing the line writes. */
 const PITCH_WRITTEN = /PITCH\s?:?\s?(\d{1,2}(?:\.\d+)?)\s?MM/;
-/** "FERRITE BEAD 6 X 4mm (OR) 5 X 4mm": a bead on a wire, the first size the line gives. */
+/** "FERRITE BEAD 5 X 3mm (OR) 4 X 3mm": a bead on a wire, the first size the line gives. */
 const BEAD_SIZE = /\bBEADS?\b.*?(\d{1,2}(?:\.\d+)?)\s?[X×]\s?(\d{1,2}(?:\.\d+)?)\s?MM/;
 
 /** Is the line a diode's? Then the axial body is black with a band. */

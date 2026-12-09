@@ -92,7 +92,8 @@ export default async function BareBoardSection({ id }: { id: string }) {
               [Weight, "Copper", `${f.copperOz ?? 1} oz`],
               [Sparkles, "Finish", String(f.finish)],
               [Paintbrush, "Mask / silk", `${f.mask} / ${f.silk}`],
-              [BadgeCheck, "IPC class", `${f.ipcClass ?? 2}${f.ipcClass ? "" : " (assumed)"}`],
+              // The BoM's own class (step 1), not a default of this step's own.
+              [BadgeCheck, "IPC class", `${f.ipcClass ?? 2}${f.ipcClassSet ? "" : " (default)"}`],
             ] as [LucideIcon, string, string][]
           ).map(([Icon, k, v]) => (
             <div key={k} className="bg-card px-4 py-3.5">
@@ -106,7 +107,8 @@ export default async function BareBoardSection({ id }: { id: string }) {
         </dl>
         <p className="mt-2 text-xs text-muted-foreground">
           {f.source === "gerber" ? "From the Gerbers" : "From the project spec"} ·{" "}
-          <Link href={`/boms/${id}/board`} className="underline decoration-border hover:decoration-foreground">Gerbers &amp; centroid</Link>
+          <Link href={`/boms/${id}/board`} className="underline decoration-border hover:decoration-foreground">Gerbers &amp; centroid</Link>{" "}
+          · IPC class from <Link href={`/boms/${id}`} className="underline decoration-border hover:decoration-foreground">step 1, the BoM</Link>
         </p>
       </section>
 

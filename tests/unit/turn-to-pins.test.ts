@@ -112,7 +112,7 @@ describe("the body the viewer draws, and what the aligner turns (Phase 80)", () 
   const draw = (ref: string, l: ReturnType<typeof line> | null, cu: ReturnType<typeof copper> | null, file: { pins?: number; mount?: string } | null = null) => drawnBody({ ref, pkg: null, line: l, footprint: null, copper: cu, packages, file });
 
   it("draws the described part on a land that can be its own", () => {
-    const b = draw("Q1", line("ABC530", "ABC 530N N-CHANNEL MOSFET TO 220"), copper("1×3 through-hole, 2.54 mm", 6.9, 1.8, 3), { pins: 3, mount: "THT" });
+    const b = draw("Q1", line("ABC44N", "ABC 44N N-CH POWER MOSFET TO 220"), copper("1×3 through-hole, 2.54 mm", 6.9, 1.8, 3), { pins: 3, mount: "THT" });
     expect([b.shape, b.pins, b.pitch]).toEqual(["to220", 3, 2.54]);
     expect(pinsOf(b).map((q) => q.x)).toEqual([-2.54, 0, 2.54]);
   });
@@ -142,7 +142,7 @@ describe("the body the viewer draws, and what the aligner turns (Phase 80)", () 
   });
 
   it("bends a TO-92's middle lead out where the holes are a triangle", () => {
-    const words = line("ABC336", "ABC336 2.5V REFERENCE DIODE TO 92");
+    const words = line("ABC431", "ABC431 1.2V SHUNT REFERENCE TO 92");
     // Read along its outer two leads: 5.08 mm apart, the middle one 2.54 mm out of the row, 1.65 mm pads.
     const bent = draw("D7", words, copper("3 through-hole pads, 5.08 mm", 6.73, 4.19, 3), { pins: 3, mount: "THT" });
     expect(bent).toMatchObject({ shape: "to92", pitch: 2.54, bend: 2.54 });
@@ -161,7 +161,7 @@ describe("the body the viewer draws, and what the aligner turns (Phase 80)", () 
   });
 
   it("stands a two-lead TO-220 on its outer leads and widens a TO-247", () => {
-    const words = line("ABC530", "ABC 530N N-CHANNEL MOSFET TO 220");
+    const words = line("ABC44N", "ABC 44N N-CH POWER MOSFET TO 220");
     const two = draw("D3", words, copper("1×2 through-hole, 5.08 mm", 6.9, 1.8, 2), { pins: 2, mount: "THT" });
     expect([two.shape, two.pins, two.pitch]).toEqual(["to220", 2, 5.08]);
     expect(pinsOf(two).map((q) => q.x)).toEqual([-2.54, 2.54]);

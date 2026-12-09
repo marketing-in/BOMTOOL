@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { getActiveFx } from "@/lib/currency";
+import { fxSaid, getActiveFx } from "@/lib/currency";
 import { ensureFx } from "@/server/fx";
 import { loadDutyRates } from "@/server/bom-pipeline";
 import { PageHeader, Section } from "@/components/data/page-header";
@@ -41,7 +41,7 @@ export default async function LandedCostPage() {
             </tbody>
           </table>
           <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-            SWS = 10 % of BCD. Indicative — confirm with your customs broker. FX: {fx.source}, {fx.asOf}.
+            SWS = 10 % of BCD. Indicative — confirm with your customs broker. FX: {fxSaid(fx)}.
           </p>
         </Section>
       </div>

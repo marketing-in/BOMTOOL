@@ -1,6 +1,6 @@
 import "server-only";
 import * as XLSX from "xlsx";
-import { getActiveFx, type Currency } from "@/lib/currency";
+import { fxSaid, getActiveFx, type Currency } from "@/lib/currency";
 import { SCORE_KEYS, SCORE_LABEL } from "@/lib/bom/scores";
 import { LIFECYCLE_LABEL, SUPPLIER_KIND_LABEL } from "@/lib/risk";
 import { db } from "@/lib/db";
@@ -32,7 +32,7 @@ export async function bomWorkbook(revisionId: string, currency: Currency) {
         ["Project", rev.bom.project.name],
         ["Build quantity", rev.buildQty],
         ["Currency", currency],
-        ["FX (INR per unit)", `USD ${r2(fx.rates.USD, 2)} · EUR ${r2(fx.rates.EUR, 2)} (${fx.source}, ${fx.asOf})`],
+        ["FX (INR per unit)", `USD ${r2(fx.rates.USD, 2)} · EUR ${r2(fx.rates.EUR, 2)} (${fxSaid(fx)})`],
         ["Generated", new Date().toISOString().slice(0, 16).replace("T", " ")],
         [],
         ["Material to buy (goods)", r2(a.totals.toBuy, 2)],

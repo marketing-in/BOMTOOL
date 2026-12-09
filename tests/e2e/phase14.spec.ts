@@ -35,9 +35,9 @@ test("Gerbers without a BoM: components read off the board, a BoM from them, a p
   // A fresh revision each run, so the spec also passes on a database it has run on before.
   await page.getByLabel("Revision").fill(`E2E-${Date.now().toString(36).slice(-5)}`);
   await page.getByRole("button", { name: "Create the BoM and estimate it" }).click();
-  // A new BoM opens on step 3, footprint & mismatch: made from the board, every footprint agrees.
+  // A new BoM opens on step 3, footprint & mismatch: made from the board, so there is nothing to check it against.
   await expect(page).toHaveURL(/\/match$/, { timeout: 180_000 });
-  await expect(page.getByRole("heading", { name: "BoM and board match" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Read from the board; no BoM supplied to check against" })).toBeVisible();
 
   // 3 · Components: the 44 two-pad 0603 places need a part; give 20 of them one that fits the footprint.
   await page.getByRole("navigation", { name: /^Process for/ }).getByRole("link", { name: /Components/ }).click();

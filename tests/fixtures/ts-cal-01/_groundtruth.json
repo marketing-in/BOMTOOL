@@ -1,0 +1,50 @@
+{
+ "placements": 55,
+ "top": 41,
+ "bottom": 14,
+ "smd": 52,
+ "tht": 3,
+ "layers": 4,
+ "board_mm": [
+  100.0,
+  60.0
+ ],
+ "bom_lines": 18,
+ "bom_designators": 47,
+ "on_board_not_in_bom": [
+  "C9",
+  "FID1",
+  "FID2",
+  "FID3",
+  "FID4",
+  "R11",
+  "TP1",
+  "TP2",
+  "TP3",
+  "TP4"
+ ],
+ "in_bom_not_on_board": [
+  "C50",
+  "R50"
+ ],
+ "fiducials": [
+  "FID1",
+  "FID2",
+  "FID3",
+  "FID4"
+ ],
+ "testpoints": [
+  "TP1",
+  "TP2",
+  "TP3",
+  "TP4"
+ ],
+ "dnp": [
+  "C30",
+  "R30",
+  "R31"
+ ],
+ "true_placeable": 41,
+ "true_placeable_top": 29,
+ "true_placeable_bottom": 12
+}

@@ -12,6 +12,7 @@ import { STRATEGY, type OrderKey } from "@/lib/costing/strategy";
 import { expandRefDes } from "@/lib/refdes";
 import { STRATEGY_FIELD, ensureDraft, type BoardChoice, type BoxChoice } from "@/server/build";
 import { importMarketResult } from "@/server/sourcing/market";
+import { choiceCheck } from "@/server/found-parts";
 
 export type BuildResult = { error?: string; message?: string } | undefined;
 
@@ -53,8 +54,12 @@ export async function saveFabQuote(revisionId: string, supplierId: string, q: { 
 /**
  * Takes a part for a line that has none (or another): for all its places, or only for the designators given — the line
  * is then split, the chosen places becoming a new line with the part and the rest staying to be chosen.
+ *
+ * A part that is not what the line asks for (another value, a lower rating, another technology or lands, or a check
+ * that could not run) is never written with one call (fix workbook RC-3): the caller has to send `deviation`, and
+ * the line is then marked for review with the reasons on record.
  */
-export async function choosePart(revisionId: string, lineId: string, partId: string, refs: string[] | null): Promise<BuildResult & { lineId?: string }> {
+export async function choosePart(revisionId: string, lineId: string, partId: string, refs: string[] | null, deviation = false): Promise<BuildResult & { lineId?: string; needsDeviation?: boolean }> {
   const user = await requireUser("bom.write");
   const line = await db.bomLine.findUnique({ where: { id: lineId } });
   if (!line || line.revisionId !== revisionId) return { error: "Line not found." };
@@ -63,7 +68,11 @@ export async function choosePart(revisionId: string, lineId: string, partId: str
   const all = expandRefDes(line.refDes);
   const pick = refs?.length ? [...new Set(refs)] : all;
   if (refs?.length && !pick.every((r) => all.includes(r))) return { error: "Those designators aren't on this line." };
-  const reason = `Chosen in Components by ${user.name ?? user.email}`;
+  const check = await choiceCheck(lineId, partId);
+  if (!check.direct && !deviation) return { error: `${part.mpn} is not the part line ${line.lineNo} asks for (${check.why.join("; ")}). Confirm it as a deviation.`, needsDeviation: true };
+  const deviates = !check.direct;
+  const by = user.name ?? user.email;
+  const reason = deviates ? `Deviation from ${check.asked ?? "the BoM's part"}: ${check.why.join("; ")} — taken in Components by ${by}, needs engineering approval` : `Chosen in Components by ${by}`;
   let target = lineId;
   if (all.length && pick.length < all.length) {
     const rest = all.filter((r) => !pick.includes(r));
@@ -85,7 +94,7 @@ export async function choosePart(revisionId: string, lineId: string, partId: str
           customerPartNumber: line.customerPartNumber,
           issues: line.issues,
           partId: part.id,
-          needsReview: false,
+          needsReview: deviates,
         },
       });
       await tx.bomLineMatch.create({ data: { bomLineId: created.id, partId: part.id, method: "MANUAL", confidence: 100, reason, selected: true } });
@@ -102,24 +111,25 @@ export async function choosePart(revisionId: string, lineId: string, partId: str
       }),
       db.bomLineMatch.updateMany({ where: { bomLineId: lineId }, data: { selected: false } }),
       db.bomLineMatch.updateMany({ where: { bomLineId: lineId, partId: part.id }, data: { selected: true } }),
-      db.bomLine.update({ where: { id: lineId }, data: { partId: part.id, needsReview: false } }),
+      db.bomLine.update({ where: { id: lineId }, data: { partId: part.id, needsReview: deviates } }),
     ]);
   }
   await scoreRevision(db, revisionId);
-  await db.auditLog.create({ data: { userId: user.id, action: "bom.choosePart", entity: "BomLine", entityId: target, data: { from: lineId, partId: part.id, refs: pick } } });
+  await db.auditLog.create({ data: { userId: user.id, action: "bom.choosePart", entity: "BomLine", entityId: target, data: { from: lineId, partId: part.id, refs: pick, ...(deviates ? { deviation: check.why } : {}) } } });
   revalidatePath(`/boms/${revisionId}`);
   const split = target !== lineId;
-  return { ...done(revisionId, split ? `${part.mpn} on ${pick.length} of ${all.length} places — a new line` : `${part.mpn} chosen for line ${line.lineNo}`), lineId: target };
+  const said = split ? `${part.mpn} on ${pick.length} of ${all.length} places — a new line` : `${part.mpn} chosen for line ${line.lineNo}`;
+  return { ...done(revisionId, deviates ? `${said} as a deviation — marked for engineering review` : said), lineId: target };
 }
 
 /** Takes a part found at the distributors for a line: it is added to our catalogue with its offers, then chosen. */
-export async function chooseMarketPart(revisionId: string, lineId: string, query: string, key: string, refs: string[] | null): Promise<BuildResult & { lineId?: string }> {
+export async function chooseMarketPart(revisionId: string, lineId: string, query: string, key: string, refs: string[] | null, deviation = false): Promise<BuildResult & { lineId?: string; needsDeviation?: boolean }> {
   const user = await requireUser("bom.write");
   const line = await db.bomLine.findUnique({ where: { id: lineId }, select: { revisionId: true } });
   if (!line || line.revisionId !== revisionId) return { error: "Line not found." };
   const res = await importMarketResult(query, key, user.id);
   if ("error" in res) return res;
-  return choosePart(revisionId, lineId, res.partId, refs);
+  return choosePart(revisionId, lineId, res.partId, refs, deviation);
 }
 
 export async function pinLine(revisionId: string, lineId: string, pin: LinePin | null): Promise<BuildResult> {

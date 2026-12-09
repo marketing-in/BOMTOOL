@@ -181,6 +181,7 @@ export function LineDialog({ line, trigger }: { line?: LineDraft; trigger: React
                         </select>
                       )}
                       {hint ? <p className="mt-1 text-[11px] text-primary">{hint}</p> : null}
+                      {f.help ? <p className="mt-1 text-[11px] text-muted-foreground">{f.help}</p> : null}
                     </div>
                   );
                 })}

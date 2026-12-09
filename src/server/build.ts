@@ -8,9 +8,10 @@ import { landedCost, type DutyRate } from "@/lib/landed-cost";
 import { normaliseMpn } from "@/lib/normalise";
 import { DEFAULT_RATES, PCB_COST, BOX_COST } from "@/data/costing";
 import { estimatePcb, type PcbFacts } from "@/lib/costing/pcb";
-import { processCosts, type NreItem, type ProcessCost } from "@/lib/costing/process";
+import { priceLines, processCosts, type NreItem, type ProcessCost } from "@/lib/costing/process";
 import { customBoxSpec, estimateCustomBox, machiningCost, type MakerStyle } from "@/lib/costing/box";
 import { componentsCost, type LineCost } from "@/lib/costing/components";
+import { lineWait, materialFor, type LineWait, type WaitIn } from "@/lib/costing/lead";
 import { defaultQuantities, quoteForQty, readRates, type QtyQuote, quantitiesWith } from "@/lib/costing/quote";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
 import { analyseBox, boxVerdict, type KitLine } from "@/lib/board/box";
@@ -25,7 +26,10 @@ import type { PartRisk } from "@/lib/part-risk";
 import type { ViewerData } from "@/components/viewer/types";
 import { asmParts } from "@/lib/feasibility/parts";
 import { estimatePaste } from "@/lib/feasibility/paste";
-import { compareStrategies, isStrategy, type OrderKey } from "@/lib/costing/strategy";
+import { STRATEGY, fixedWait, isStrategy, summarisePlan, type OrderKey, type PlanLine } from "@/lib/costing/strategy";
+import { blockedByLine, jobInEffect, readJobSpec, type BlockFlag } from "@/lib/bom/job-spec";
+import type { LineCapability } from "@/lib/ops/planning";
+import { routeLineAnswers } from "@/lib/ops/route";
 
 /**
  * The build (Phase 13; the customer quotation was removed in Phase 53): everything the build steps show for one BoM revision — the bare-board options and their
@@ -36,7 +40,8 @@ import { compareStrategies, isStrategy, type OrderKey } from "@/lib/costing/stra
 export type BoardChoice = { supplierId?: string; stockPartId?: string; quotedUnit?: number; quotedNre?: number; quotedLeadDays?: number };
 export type BoxChoice = { kind: "catalogue"; mpn: string } | { kind: "custom"; style: MakerStyle; supplierId: string } | { kind: "none" };
 
-export type PricePoint = { qty: number; unit: number | null; nre: number };
+/** `class3Extra`: the part of `unit` that is there because the board is IPC class 3 (an estimate; 0 on a fab's own quote). */
+export type PricePoint = { qty: number; unit: number | null; nre: number; class3Extra?: number };
 
 export type FabOption = {
   id: string;
@@ -98,13 +103,21 @@ export type LineRow = {
   pin: LinePin | null;
   /** How the waterfall covers this line at the reference quantity (landed INR for bought parts). */
   plan: { tier: number; kind: string; source: string; qty: number; orderQty: number; unit: number | null; offerId: string | null; excessListingId: string | null }[];
-  /** Weeks until the whole line is here from the sources the quote uses: 0 when all of it is on a shelf, null when unknown. */
+  /**
+   * Weeks until the whole line is here from the sources the quote uses (src/lib/costing/lead.ts): 0 on our shelf,
+   * about a week from a seller's stock, the factory's lead for parts nobody holds; null when that lead is not on file.
+   */
   leadWeeks: number | null;
+  /** The same, with where it comes from — and whether this line sets the BoM's longest wait. */
+  wait: LineWait | null;
+  drivesWait: boolean;
   risk: Pick<PartRisk, "score" | "level" | "summary"> | null;
   riskFactors: PartRisk["factors"];
   /** Detail fields the catalogue still lacks. */
   missing: string[];
   stock: { ours: number; partners: number; distributors: number; market: number };
+  /** Batches of this line's part that must not be used (a date code, lot code or top marking), with the designators concerned (src/lib/bom/job-spec.ts). */
+  blocked: BlockFlag[];
 };
 
 const TIER_LABEL: Record<number, string> = { 1: "Our stores", 2: "Consigned", 3: "Partner / excess", 4: "Distributor", 5: "Broker" };
@@ -112,16 +125,16 @@ const isEnclosure = (l: AnalysedLine) => l.part?.category.slug === "enclosure";
 const isBareBoard = (l: AnalysedLine) =>
   l.part?.category.slug === "pcb" || (!l.part && /\b(bare\s+)?pcb\b|printed circuit board|bare board/i.test(`${l.rawDescription ?? ""} ${l.rawValue ?? ""}`) && !/pcba|assembly/i.test(l.rawDescription ?? ""));
 
-/**
- * How long the line takes to arrive as the quote sources it. Stock is taken off a shelf (ours or a seller's), a
- * partner or excess listing quotes its own lead, and anything nobody has waits for the factory.
- */
-function lineLead(l: AnalysedLine): number | null {
-  if (!l.part || l.dnp) return null;
-  if (l.shortfall > 0) return l.factoryLeadWeeks;
-  if (!l.allocations.length) return null;
-  return Math.max(0, ...l.allocations.map((a) => (a.excessListingId ? (a.leadWeeks ?? 0) : 0)));
-}
+const labelOf = (l: AnalysedLine) => `${l.refDes?.split(/[,\s]+/)[0] || `line ${l.lineNo}`} ${l.part?.mpn ?? l.rawMpn ?? ""}`.trim();
+/** A line as the one rule for material waits reads it (src/lib/costing/lead.ts). */
+const waitIn = (l: AnalysedLine): WaitIn => ({
+  id: l.id,
+  label: labelOf(l),
+  shortfall: l.shortfall,
+  factoryLeadWeeks: l.factoryLeadWeeks,
+  mfrLeadWeeks: l.part?.mfrLeadTimeWeeks ?? null,
+  allocations: l.allocations.map((a) => ({ tier: a.tier, offerId: a.offerId, leadWeeks: a.leadWeeks, qty: a.qty })),
+});
 
 export async function loadDraft(revisionId: string) {
   return db.customerQuote.findFirst({ where: { revisionId, status: "DRAFT" }, orderBy: { createdAt: "desc" } });
@@ -182,7 +195,10 @@ function fabOptionsFor(facts: PcbFacts, quantities: number[], refQty: number, pr
     const prices = quantities.map((q) => {
       if (quoted) return { qty: q, unit: quoted.unit, nre: quoted.nre };
       const e = estimatePcb(facts, q, caps.pricing ?? { factor: 1 });
-      return { qty: q, unit: Math.round(landed(e.unit, q, v.country, Number(v.freightPct), PCB_COST.hsn, dutyRates) * 100) / 100, nre: e.tooling };
+      const unit = Math.round(landed(e.unit, q, v.country, Number(v.freightPct), PCB_COST.hsn, dutyRates) * 100) / 100;
+      // What class 3 adds: the same board, same fab, same quantity, estimated at class 2 (0 where the minimum lot sets both).
+      const class3Extra = facts.ipcClass === 3 ? Math.max(0, unit - Math.round(landed(estimatePcb({ ...facts, ipcClass: 2 }, q, caps.pricing ?? { factor: 1 }).unit, q, v.country, Number(v.freightPct), PCB_COST.hsn, dutyRates) * 100) / 100) : 0;
+      return { qty: q, unit, nre: e.tooling, class3Extra };
     });
     return {
       id: f.id,
@@ -211,7 +227,7 @@ export const getBuild = cache(async (revisionId: string) => {
   // Live exchange rates before any price is converted (a fresh server starts on the offline table).
   await ensureFx();
   const draft = await loadDraft(revisionId);
-  const rev = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { buildQty: true, bom: { select: { project: { select: { boardSpec: true, stage: true } } } } } });
+  const rev = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { buildQty: true, pack: true, bom: { select: { project: { select: { boardSpec: true, stage: true } } } } } });
   if (!rev) return null;
   const rates = readRates(draft?.rates, DEFAULT_RATES);
   // One build quantity for the whole BoM (BomRevision.buildQty): every step prices at it, so it is always among the
@@ -223,12 +239,16 @@ export const getBuild = cache(async (revisionId: string) => {
   const strategyRaw = (draft?.lines as Record<string, unknown> | null | undefined)?.[STRATEGY_FIELD];
   const strategy: OrderKey = isStrategy(strategyRaw) ? strategyRaw : "order";
   const boardChoice = readBoardChoice(draft?.board);
-  const spec = (rev.bom.project.boardSpec ?? {}) as { copperOz?: number; material?: string; enclosure?: string; ipcClass?: 2 | 3 };
+  const spec = (rev.bom.project.boardSpec ?? {}) as { copperOz?: number; material?: string; enclosure?: string; coating?: string; ipcClass?: 2 | 3 };
+  // The BoM's process and IPC class (src/lib/bom/job-spec.ts): one class for the bare board, the route and the price.
+  const jobSpec = readJobSpec(rev.pack);
+  const jobNow = jobInEffect(jobSpec, spec.ipcClass);
 
   const [vendors, dutyRates, smtLines, enclosureParts] = await Promise.all([
     db.supplier.findMany({ where: { active: true, OR: [{ supplies: { has: "pcb-fab" } }, { supplies: { has: "enclosure" } }] }, orderBy: { name: "asc" } }),
     loadDutyRates(db),
-    db.line.findMany({ where: { active: true }, select: { code: true, capacityCph: true } }),
+    // With each line's machines: the price times placement at the rate measured on the line, as steps 4 and 7 do.
+    db.line.findMany({ where: { active: true }, select: { code: true, capacityCph: true, type: true, capability: true, machines: { select: { type: true, specs: true } } } }),
     db.part.findMany({
       where: { mpnNormalised: { in: Object.keys(ENCLOSURES).map(normaliseMpn) }, category: { slug: "enclosure" } },
       include: {
@@ -255,11 +275,11 @@ export const getBuild = cache(async (revisionId: string) => {
   if (!viewer) return null;
   const { data, analysis, riskByLine } = viewer;
 
-  const at = await analyseRevisionAt(db, revisionId, "INR", quantities, pins, undefined, strategy === "order" ? undefined : strategy);
+  const at = await analyseRevisionAt(db, revisionId, "INR", quantities, pins, undefined, strategy === "order" ? undefined : strategy, refQty);
   if (!at) return null;
 
   // ── Step 1: the bare board
-  const facts: PcbFacts & { mask: string; silk: string; source: "gerber" | "spec" } = {
+  const facts: PcbFacts & { mask: string; silk: string; source: "gerber" | "spec"; /** False: nobody set the class — it is the default. */ ipcClassSet: boolean } = {
     widthMm: data.board.width,
     heightMm: data.board.height,
     layers: data.board.layerCount,
@@ -267,7 +287,9 @@ export const getBuild = cache(async (revisionId: string) => {
     finish: data.board.finish,
     copperOz: spec.copperOz ?? 1,
     material: spec.material ?? null,
-    ipcClass: spec.ipcClass ?? 2,
+    // The BoM's class drives the bare board: not a second default of its own.
+    ipcClass: jobNow.ipcClass,
+    ipcClassSet: jobNow.classSet,
     mask: data.board.maskColor,
     silk: data.board.silkColor,
     source: data.board.source,
@@ -288,15 +310,16 @@ export const getBuild = cache(async (revisionId: string) => {
   const chosenFab = fabOptions.find((o) => o.id === boardChoice.supplierId) ?? null;
   const useStock = !!boardChoice.stockPartId && bareStock?.partId === boardChoice.stockPartId;
   const boardFab = chosenFab ?? cheapest;
-  const boardAt = (q: number): { unit: number; nre: number } | null => {
+  const boardAt = (q: number): { unit: number; nre: number; class3Extra: number } | null => {
     const fab = boardFab?.prices.find((x) => x.qty === q) ?? null;
     if (useStock && bareStock) {
       const take = Math.min(bareStock.qty, q);
       const stockUnit = bareStock.unit ?? fab?.unit ?? 0;
       const rest = q - take;
-      return { unit: (take * stockUnit + rest * (fab?.unit ?? stockUnit)) / q, nre: rest > 0 ? (fab?.nre ?? 0) : 0 };
+      // Boards from our own stock carry no class 3 estimate: only the ones still to be bought do.
+      return { unit: (take * stockUnit + rest * (fab?.unit ?? stockUnit)) / q, nre: rest > 0 ? (fab?.nre ?? 0) : 0, class3Extra: (rest * (fab?.class3Extra ?? 0)) / q };
     }
-    return fab?.unit === null || !fab ? null : { unit: fab.unit, nre: fab.nre };
+    return fab?.unit === null || !fab ? null : { unit: fab.unit, nre: fab.nre, class3Extra: fab.class3Extra ?? 0 };
   };
   const board = {
     facts,
@@ -307,7 +330,8 @@ export const getBuild = cache(async (revisionId: string) => {
     stock: bareStock,
     chosen: useStock ? { kind: "stock" as const, id: bareStock!.partId, auto: false } : boardFab ? { kind: "fab" as const, id: boardFab.id, auto: !chosenFab } : null,
     chosenName: useStock ? `Our stock (${bareStock!.mpn})` : (boardFab?.name ?? null),
-    leadDays: useStock ? 0 : (boardFab?.leadDays ?? null),
+    /** Days until the bare boards are here: none from our stock when it covers the lot, else the fab's lead; null with no source. */
+    leadDays: useStock && bareStock && bareStock.qty >= refQty ? 0 : (boardFab?.leadDays ?? null),
   };
 
   // ── Step 2: the components, at the reference quantity
@@ -333,6 +357,14 @@ export const getBuild = cache(async (revisionId: string) => {
   const costsByQty = new Map(quantities.map((q) => [q, componentsCost(at.byQty.get(q)!.map(costIn), q)]));
   const refLines = at.byQty.get(refQty)!;
   const refCosts = costsByQty.get(refQty)!;
+  // The wait for material: one rule, for the lines the quote buys (src/lib/costing/lead.ts). A line with no catalogue
+  // part has no wait anyone checked: it is counted as not known, never as on the shelf.
+  const isSourced = (l: AnalysedLine) => !l.dnp && !!l.part && !isEnclosure(l) && !isBareBoard(l);
+  const waits = new Map(refLines.filter(isSourced).map((l) => [l.id, lineWait(waitIn(l))]));
+  const unknownLines = refLines.filter((l) => !l.dnp && !l.part && !isBareBoard(l)).length;
+  // Batches that must not be used, against the lines that carry their designators or their part.
+  // The catalogue part goes with each line, so a place that changed part is told from one whose number is only written differently.
+  const blocks = blockedByLine(refLines.map((l) => ({ id: l.id, lineNo: l.lineNo, refDes: l.refDes, mpn: l.part?.mpn ?? l.rawMpn ?? null, dnp: l.dnp, partId: l.partId })), jobSpec.blockedLots);
   const lines: LineRow[] = refLines.map((l) => {
     const p = l.part;
     const c = refCosts.byLine.get(l.id)!;
@@ -369,29 +401,52 @@ export const getBuild = cache(async (revisionId: string) => {
       pinned: pins.has(l.id),
       pin: pins.get(l.id) ?? null,
       plan: l.allocations.map((a) => ({ tier: a.tier, kind: a.kind, source: a.source, qty: a.qty, orderQty: a.orderQty, unit: a.tier <= 2 ? a.unit : (a.landedUnit ?? a.unit), offerId: a.offerId, excessListingId: a.excessListingId })),
-      leadWeeks: lineLead(l),
+      leadWeeks: waits.has(l.id) && !waits.get(l.id)!.assumed ? waits.get(l.id)!.weeks : null,
+      wait: waits.get(l.id) ?? null,
+      // Set with the material wait below, once the box is known.
+      drivesWait: false,
       risk: risk ? { score: risk.score, level: risk.level, summary: risk.summary } : null,
       riskFactors: risk?.factors ?? [],
       missing,
       stock: { ours: l.internalQty, partners: l.partnerQty, distributors: l.authorisedStock, market: l.excessQty + l.brokerStock },
+      blocked: blocks.byLine.get(l.id) ?? [],
     };
   });
 
-  // The ways to source the same lines, side by side, and what the quote uses now.
-  const sourced = refLines.filter((l) => !l.dnp && l.part && !isEnclosure(l) && !isBareBoard(l));
+  // The ways to source the same lines, side by side, and what the quote uses now. Each way is the quote's own plan
+  // for it (bom-pipeline) costed by the quote's own rule (componentsCost): one source, so the card of the way in use
+  // and the figure the Estimate bills are the same number.
+  const sourced = refLines.filter(isSourced);
   const mainOf = (l: AnalysedLine) => [...l.allocations].sort((a, b) => b.qty - a.qty)[0] ?? null;
+  const currentMain = new Map(sourced.map((l) => [l.id, mainOf(l)]));
+  const strategies = (Object.keys(STRATEGY) as OrderKey[]).map((key) => {
+    const plan = at.byStrategy!.get(key)!;
+    const cost = componentsCost(plan.map(costIn), refQty);
+    const planLines: PlanLine[] = plan.filter(isSourced).map((l) => ({
+      id: l.id,
+      label: labelOf(l),
+      cost: cost.byLine.get(l.id)!,
+      used: l.allocations.map((a) => ({ tier: a.tier, kind: a.kind, source: a.tier === 1 ? "Our stores" : a.source, coc: a.coc, condition: a.condition, offerId: a.offerId, excessListingId: a.excessListingId, qty: a.qty })),
+      wait: lineWait(waitIn(l)),
+      current: currentMain.get(l.id) ?? null,
+    }));
+    return summarisePlan(key, planLines, refQty);
+  });
   const sourcing = {
     qty: refQty,
     lines: sourced.length,
     /** The strategy the quote is on, and lines given a source by hand on top of it. */
     active: strategy,
     pinned: sourced.filter((l) => pins.has(l.id)).length,
-    /** What the quote really costs for components now, per board. */
-    perBoardNow: sourced.reduce((s, l) => s + (refCosts.byLine.get(l.id)?.cost ?? 0), 0) / refQty,
-    strategies: compareStrategies(
-      sourced.map((l) => ({ id: l.id, label: `${l.refDes?.split(/[,\s]+/)[0] || `line ${l.lineNo}`} ${l.part!.mpn}`, required: l.required, candidates: l.candidates, current: mainOf(l) })),
-      refQty,
-    ),
+    /** What the quote really costs for components now, per board — the Estimate's Components row. */
+    perBoardNow: refCosts.perBoard,
+    /** What that figure covers and is made of: lines priced, parts in stock, parts on order. */
+    coverage: refCosts.coverage,
+    strategies,
+    /** The wait no way of sourcing changes: the longest one is for a part nobody holds. */
+    fixedWait: fixedWait(strategies),
+    /** Lines with no catalogue part: in no card's cost or wait. */
+    waitNotKnown: unknownLines,
   };
 
   // ── Step 3: boxes
@@ -513,14 +568,30 @@ export const getBuild = cache(async (revisionId: string) => {
   };
 
   // ── Step 4: process cost and the quote per quantity
-  // Paste per side goes on the printing steps, so the quote carries it.
+  // Paste per side goes on the printing steps, so the quote carries it. It is weighed as the alloy of the job's
+  // process (fix workbook RC-12): a leaded job prints Sn63Pb37, and every figure downstream follows this estimate.
   const assembly = asmParts(data.parts, data.route);
-  const paste = estimatePaste(assembly.parts, data.board.fab ?? null, undefined, assembly.dnp);
+  const paste = estimatePaste(assembly.parts, data.board.fab ?? null, undefined, assembly.dnp, jobNow.process);
   const process: { steps: ProcessCost[]; nre: NreItem[] } = processCosts(
-    data.route.map((s) => ({ key: s.key, stage: s.stage, title: s.title, side: s.side, refs: s.refs.length, line: s.where?.line ?? null, pasteGrams: s.key.startsWith("print-") ? paste.sides.find((p) => p.side === s.side)?.grams : undefined })),
-    smtLines,
+    data.route.map((s) => ({ key: s.key, stage: s.stage, title: s.title, side: s.side, refs: s.refs.length, line: s.where?.line ?? null, pasteGrams: s.key.startsWith("print-") ? paste.sides.find((p) => p.side === s.side)?.grams : undefined, units: s.units })),
+    // Each line's measured rate where its placers state one, else rated × efficiency: one placement time for the
+    // price and for steps 4 and 7 (src/lib/ops/line-time.ts).
+    priceLines(smtLines),
     rates,
+    // What the job itself put on the route, so the Estimate can list it: the board spec's own coating is not the job's.
+    { process: jobNow.process, manualOps: jobSpec.manualOps.map((o) => o.key), specCoating: !!spec.coating },
   );
+  // Lines the route builds on that nobody has marked for what the job asks of them (leaded solder, IPC class 3): the
+  // price is worked out on them all the same, and every step that shows it says the line is not confirmed. Each line
+  // is asked only what it does for this board (routeLineAnswers): one that only washes or tests is not asked for the
+  // leaded mark. The route never plans on a line marked "no", so the answers here are the open questions.
+  const unconfirmedLines = routeLineAnswers(
+    data.route,
+    smtLines.map((l) => ({ code: l.code, type: l.type, capability: (l.capability ?? {}) as LineCapability })),
+    { leaded: jobNow.leaded, class3: jobNow.class3 },
+  )
+    .filter((a) => a.take.answer === "not-confirmed")
+    .map((a) => a.code);
   const quotes: QtyQuote[] = quantities.map((q) => {
     const c = costsByQty.get(q)!;
     const b = chosenBox?.prices.find((x) => x.qty === q);
@@ -528,32 +599,28 @@ export const getBuild = cache(async (revisionId: string) => {
       {
         qty: q,
         board: boardAt(q),
-        components: { perBoard: c.perBoard, moqExcess: c.moqExcess, unpriced: c.unpriced },
+        components: { perBoard: c.perBoard, moqExcess: c.moqExcess, unpriced: c.unpriced, coverage: c.coverage },
         box: chosenBox && b ? { unit: b.unit ?? 0, nre: chosenBox.kind === "custom" ? b.nre - machiningCost(chosenBox.cutouts).nre : 0, machiningPerUnit: 0, machiningNre: machiningCost(chosenBox.cutouts).nre } : null,
       },
       process,
       rates,
     );
   });
-  // Delivery: the longest of bare board, box and parts on order, plus a week on our lines. A part short everywhere waits
-  // for the factory; one in stock at a distributor or partner ships in its own lead.
-  const partLeads = refLines
-    .filter((l) => !l.dnp && l.part && !isEnclosure(l) && !isBareBoard(l))
-    .map((l) => {
-      const short = l.shortfall > 0;
-      // Distributor stock ships in about a week whatever its factory lead; partners and excess quote their own days.
-      const bought = l.allocations.filter((a) => a.tier >= 3);
-      const days = short ? (l.factoryLeadWeeks ?? l.part!.mfrLeadTimeWeeks ?? 12) * 7 : bought.length ? Math.max(7, ...bought.map((a) => (a.offerId ? 1 : (a.leadWeeks ?? 1)) * 7)) : 0;
-      return { days, label: `${l.refDes?.split(/[,\s]+/)[0] || `line ${l.lineNo}`} ${l.part!.mpn} — ${short ? `${l.shortfall.toLocaleString("en-IN")} pcs from the factory, ${Math.round(days / 7)} wk` : `${Math.round(days / 7)} wk`}` };
-    })
-    .sort((a, b) => b.days - a.days);
-  const leads = [
-    { days: board.leadDays ?? 0, label: `bare board from ${board.chosenName ?? "the fab"} — ${board.leadDays ?? 0} d` },
-    { days: chosenBox?.leadDays ?? 0, label: `box ${chosenBox?.spec.mpn ?? ""} — ${chosenBox?.leadDays ?? 0} d` },
-    ...(partLeads[0] ? [partLeads[0]] : []),
-  ].sort((a, b) => b.days - a.days);
-  const leadDays = (leads[0]?.days ?? 0) + 7;
-  const leadDriver = leads[0]?.days ? leads[0].label : null;
+  /**
+   * The wait for material, apart from the time on our lines (fix workbook RC-7): the longest of the bare board, the
+   * box and the parts, what drives it (every line tied at it), whether that is a part nobody holds — which no way of
+   * sourcing shortens — and what no wait is known for.
+   */
+  const material = materialFor({
+    parts: [...waits.values()],
+    board: { days: board.leadDays, name: board.chosenName ?? "the fab" },
+    box: chosenBox ? { days: chosenBox.leadDays, name: `box ${chosenBox.spec.mpn}` } : null,
+    unknownLines,
+  });
+  for (const l of lines) l.drivesWait = material.drivers.includes(l.id);
+  /** The old single figure — the longest wait plus a week on our lines — kept for callers that still read it; no page shows it. */
+  const leadDays = material.days + 7;
+  const leadDriver = material.driver?.text ?? null;
   const largest = quantities[quantities.length - 1];
   const shortAtLargest = at.byQty.get(largest)!.filter((l) => !l.dnp && l.part && l.shortfall > 0 && !isEnclosure(l) && !isBareBoard(l)).length;
 
@@ -564,6 +631,7 @@ export const getBuild = cache(async (revisionId: string) => {
     ...(!board.chosen ? ["No PCB fabricator on file — add one, or type in a fab's quote."] : []),
     ...(chosenBox && chosenBox.prices.some((p) => p.unit === null) ? [`${chosenBox.spec.mpn} has no price yet — refresh its offers or choose another box.`] : []),
     ...(chosenBox && !chosenBox.fits ? [`${chosenBox.spec.label}: ${chosenBox.fitText}`] : []),
+    ...(jobSpec.blockedLots.length ? [`${jobSpec.blockedLots.length} blocked lot${jobSpec.blockedLots.length === 1 ? "" : "s"} on this BoM — see the Components step before kitting.`] : []),
   ];
 
   return {
@@ -580,6 +648,8 @@ export const getBuild = cache(async (revisionId: string) => {
     board,
     boardAt,
     lines,
+    /** The BoM's process, IPC class, blocked lots and manual operations: as stored, as in effect, and blocks no line carries any more. */
+    job: { spec: jobSpec, now: jobNow, orphanBlocks: blocks.orphans, unconfirmedLines },
     sourcing,
     box,
     process,
@@ -588,6 +658,7 @@ export const getBuild = cache(async (revisionId: string) => {
     quotes,
     leadDays,
     leadDriver,
+    material,
     warnings,
     fx: getActiveFx(),
   };

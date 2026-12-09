@@ -44,6 +44,15 @@ export type ViewerPart = {
   bestUnit: number | null;
   landedUnit: number | null;
   dnp: boolean;
+  /**
+   * What the placement is by its own data when it is no part (src/lib/board/placement-class.ts): a fiducial, a test
+   * point or a bare pad. Nothing is fitted there, so it is drawn as not fitted — but it is not a do-not-populate part.
+   */
+  mark?: "fiducial" | "test-point" | "pad";
+  /** A component the board places that no BoM line lists: still placed, and a shortage until the BoM lists it. */
+  noLine?: boolean;
+  /** How it goes on the board, as the route plans it (SMD, THT, PRESS_FIT, CHASSIS …): known for parts left off too. */
+  mount?: string | null;
   alternates: { partId: string; mpn: string; type: string }[];
   imageUrl: string | null;
   datasheetUrl: string | null;

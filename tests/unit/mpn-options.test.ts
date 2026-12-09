@@ -31,11 +31,11 @@ describe("the part numbers a BoM line offers for its places", () => {
 describe("the maker of each option", () => {
   it("gives the part-number cell's own maker to the first, the maker column's other maker to the second", () => {
     const m = ["refDes", "mpn", "manufacturer", "alternates"] as unknown as ColumnMapping;
-    const row = ["U23", "TEXAS / SN74HC00DRG4", "Nexperia", "74HC00D"];
-    const opts = lineMpnOptions({ rawMpn: "SN74HC00DRG4", rawDescription: "IC 74HC00", rawRow: row }, m);
+    const row = ["U14", "TEXAS / SN74LVC2G14DBVR", "Nexperia", "74LVC2G14GV"];
+    const opts = lineMpnOptions({ rawMpn: "SN74LVC2G14DBVR", rawDescription: "IC DUAL SCHMITT INVERTER", rawRow: row }, m);
     expect(opts.map((o) => [o.mpn, o.maker])).toEqual([
-      ["SN74HC00DRG4", "TEXAS"],
-      ["74HC00D", "Nexperia"],
+      ["SN74LVC2G14DBVR", "TEXAS"],
+      ["74LVC2G14GV", "Nexperia"],
     ]);
   });
 });

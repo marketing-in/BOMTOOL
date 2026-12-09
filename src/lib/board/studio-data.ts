@@ -17,6 +17,10 @@ function slim(p: ViewerPart): ViewerPart {
     value: p.value,
     mpn: p.mpn,
     dnp: p.dnp,
+    // A fiducial, test point or bare pad is drawn and counted as what it is, not as a do-not-populate part (Phase 85).
+    ...(p.mark ? { mark: p.mark } : {}),
+    // A part on the board with no BoM line is placed and flagged, not left out (Phase 85, RC-1).
+    ...(p.noLine ? { noLine: p.noLine } : {}),
     lineId: null,
     lineNo: null,
     partId: null,

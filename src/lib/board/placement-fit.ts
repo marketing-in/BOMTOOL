@@ -4,8 +4,8 @@
  * reach of where it sits, cannot be built as drawn — and when most of them are like that the Gerbers belong to
  * another board (or the placement file to another revision, panel or origin). Pure.
  *
- * Everything is in the Gerbers' own millimetres: the placements as the CAD tool wrote them, the board box and the pad
- * flashes as they were read off the copper layers.
+ * Everything is in the Gerbers' own millimetres: the placements as lined up with them, the board box and the pad
+ * flashes as they were read off the copper layers. What is said to a person is not: see positionSaid.
  */
 
 export type FitPoint = { x: number; y: number };
@@ -19,6 +19,12 @@ export type FitPlacement = {
   reach: number;
   /** A part whose leads go through the board: its pads are on both copper layers. */
   tht?: boolean;
+  /**
+   * Where the placement file itself puts the part, mm, before it was lined up with the Gerbers: the numbers a
+   * person finds in their own file. `x` / `y` are in the Gerbers' frame, whose origin can be anywhere.
+   */
+  fileX?: number | null;
+  fileY?: number | null;
 };
 export type FitPads = { top: FitPoint[]; bottom: FitPoint[] };
 
@@ -42,7 +48,31 @@ export type BoardFit = {
 
 const MARGIN = 1;
 const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en-IN")} ${k === 1 ? one : many}`;
-const mm = (v: number) => (Math.abs(v) >= 10 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString("en-IN");
+const mm = (v: number) => (Math.round(v * 10) / 10).toLocaleString("en-IN");
+
+/**
+ * Where a placement is, in words a person can check (Phase 85). The Gerbers' own coordinates mean nothing to a
+ * reader: their origin can lie far off the board, so a part 11 mm from the board's corner read "382, 482 mm". A
+ * position is given as the placement file writes it when that lies within the board's size (the number to look up
+ * in the file), else measured from the board outline's bottom-left corner — the frame the board's size is given in.
+ * A point that lies outside the outline either way is not given at all: null.
+ */
+export function positionSaid(p: Pick<FitPlacement, "x" | "y" | "fileX" | "fileY">, box: FitBox | null): string | null {
+  const inside = (x: number, y: number, w: number, h: number) => x >= 0 && x <= w && y >= 0 && y <= h;
+  if (!box) return typeof p.fileX === "number" && typeof p.fileY === "number" ? `${mm(p.fileX)}, ${mm(p.fileY)} mm in the placement file` : null;
+  if (typeof p.fileX === "number" && typeof p.fileY === "number" && inside(p.fileX, p.fileY, box.w, box.h)) return `${mm(p.fileX)}, ${mm(p.fileY)} mm in the placement file`;
+  const [bx, by] = [p.x - box.x, p.y - box.y];
+  return inside(bx, by, box.w, box.h) ? `${mm(bx)}, ${mm(by)} mm from the board's bottom-left corner` : null;
+}
+
+/** How far outside the outline a point lies, by the edge it is beyond: "12.4 mm beyond the right edge". */
+function beyond(p: Pick<FitPlacement, "x" | "y">, box: FitBox): string {
+  const out = [
+    p.x < box.x ? `${mm(box.x - p.x)} mm beyond the left edge` : p.x > box.x + box.w ? `${mm(p.x - box.x - box.w)} mm beyond the right edge` : null,
+    p.y < box.y ? `${mm(box.y - p.y)} mm beyond the bottom edge` : p.y > box.y + box.h ? `${mm(p.y - box.y - box.h)} mm beyond the top edge` : null,
+  ].filter(Boolean);
+  return out.join(", ");
+}
 
 /**
  * The pad flashes of one copper layer as drawn by gerber-to-svg (the layer drawings kept with the board): every
@@ -102,7 +132,7 @@ export function placementFit({ placements, box, pads }: { placements: FitPlaceme
     const ref = p.refDes.toUpperCase();
     if (box && (p.x < box.x - MARGIN || p.x > box.x + box.w + MARGIN || p.y < box.y - MARGIN || p.y > box.y + box.h + MARGIN)) {
       outside.push(p.refDes);
-      why[ref] = `placed at ${mm(p.x)}, ${mm(p.y)} mm, outside the Gerber board (${mm(box.x)}–${mm(box.x + box.w)} × ${mm(box.y)}–${mm(box.y + box.h)} mm)`;
+      why[ref] = `placed outside the Gerber board outline (${beyond(p, box)}; the board is ${mm(box.w)} × ${mm(box.h)} mm)`;
       continue;
     }
     if (!near) continue;
@@ -115,7 +145,8 @@ export function placementFit({ placements, box, pads }: { placements: FitPlaceme
     const d = Math.min(own ? (bottom ? near.bottom : near.top)(p.x, p.y, reach) : Infinity, p.tht && other ? (bottom ? near.top : near.bottom)(p.x, p.y, reach) : Infinity);
     if (d > reach) {
       offPad.push(p.refDes);
-      why[ref] = `no copper pad on the ${bottom ? "bottom" : "top"} of the Gerbers where it is placed (${mm(p.x)}, ${mm(p.y)} mm)`;
+      const at = positionSaid(p, box);
+      why[ref] = `no copper pad on the ${bottom ? "bottom" : "top"} of the Gerbers where it is placed${at ? ` (${at})` : ""}`;
     }
   }
   const checked = placements.length;

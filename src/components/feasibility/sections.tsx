@@ -4,6 +4,9 @@ import type { Feasibility } from "@/server/feasibility";
 import { calendarDays, weekLabel, type WorkWeek } from "@/lib/ops/work-calendar";
 import { WorkWeekPicker } from "@/components/ops/work-week-picker";
 import { GROUP_LABEL, type CostGroup } from "@/lib/costing/quote";
+import { coverageLabel, priceShown, type Coverage } from "@/lib/costing/components";
+import { materialText } from "@/lib/costing/lead";
+import type { Currency } from "@/lib/currency";
 import { PASTE_SOURCE_LABEL } from "@/lib/feasibility/paste";
 import type { Level } from "@/lib/feasibility/smt-line";
 import { EXPENSE_KIND_LABEL, type ExpenseKind } from "@/lib/costing/expenses";
@@ -13,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { Fold } from "@/components/viz/fold";
 import { SegBar, type Seg } from "@/components/viz/seg-bar";
 import { amount, grams, mg, n0, n1, p1 } from "./format";
+import { pasteSum } from "./paste-sum";
 
 /**
  * The figures of a build (Phase 25): each a folded bar with its headline number and a small chart — joints and paste
@@ -23,6 +27,8 @@ import { amount, grams, mg, n0, n1, p1 } from "./format";
 type Money = ReturnType<typeof moneyIn>;
 
 type P = { f: Feasibility; m: Money; id: string; /** Shown opened. */ open?: boolean };
+/** Folds that show a price: the display currency too, so a floor is cut in the currency it is shown in. */
+type Priced = P & { currency: Currency };
 
 const GROUP_ORDER: CostGroup[] = ["board", "components", "box", "assembly", "test", "finish", "handling", "margin"];
 const TONE: Record<Level, { text: string; dot: string }> = {
@@ -128,14 +134,16 @@ export function PasteFold({ f, m, open }: P) {
     ...(rest > 0 ? [{ key: "rest", label: "Other packages", value: rest, color: "var(--risk-grey)", text: mg(rest) }] : []),
   ];
   const has = f.paste.sides.length > 0;
+  // The lot's paste as one equation whose figures add up as shown; a board's paste in milligrams beside it (finding 71).
+  const lot = pasteSum(f.pasteLot.printedG, f.pasteLot.allowanceG);
   return (
     <Fold
       id="paste"
       open={open}
       icon={Droplet}
       title="Solder paste and solder"
-      note={has ? `${grams(f.pasteLot.issueG)} to issue for the lot · ${f.pasteLot.jars} × ${ASSEMBLY.paste.jarG} g jar${f.pasteLot.jars === 1 ? "" : "s"}` : "No surface-mount parts, so no paste"}
-      figure={has ? `${grams(f.paste.gramsPerBoard)} a board` : "—"}
+      note={has ? `${lot.printed} on ${qtyLabel(f.qty)} + ${lot.allowance} stencil allowance = ${lot.issue} · ${f.pasteLot.jars} × ${ASSEMBLY.paste.jarG} g jar${f.pasteLot.jars === 1 ? "" : "s"}` : "No surface-mount parts, so no paste"}
+      figure={has ? `${mg(f.paste.gramsPerBoard)} a board` : "—"}
       visual={segs.length ? <SegBar segs={segs} label="Where the paste goes, by package" legend={false} /> : undefined}
     >
       {has ? (
@@ -168,21 +176,21 @@ export function PasteFold({ f, m, open }: P) {
                     <td className="num px-4 py-1.5 text-right">{n1(s.areaMm2)}</td>
                     <td className="num px-4 py-1.5 text-right">{s.stencilUm} µm</td>
                     <td className="num px-4 py-1.5 text-right">{n1(s.volumeMm3)}</td>
-                    <td className="num px-4 py-1.5 text-right font-medium">{grams(s.grams)}</td>
+                    <td className="num px-4 py-1.5 text-right font-medium">{mg(s.grams)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <dl className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
-            <Fact label="Paste on one board" value={grams(f.paste.gramsPerBoard)} />
-            <Fact label={`Paste on one panel of ${f.panel.boards}`} value={grams(f.paste.gramsPerBoard * f.panel.boards)} />
+            <Fact label="Paste on one board" value={mg(f.paste.gramsPerBoard)} />
+            <Fact label={`Paste on one panel of ${f.panel.boards}`} value={mg(f.paste.gramsPerBoard * f.panel.boards)} />
             <Fact label={`Panel ${f.panel.cols} × ${f.panel.rows}${f.panel.rotated ? ", board turned" : ""}`} value={`${f.panel.lengthMm} × ${f.panel.widthMm} mm · ${n0(f.panels)} panels`} />
             <Fact label="Double paste: inductors, connectors" value={heavy.parts ? `${n0(heavy.parts)} parts · +${mg(heavy.grams)}` : "None on this board"} />
-            <Fact label={`Printed on ${qtyLabel(f.qty)}`} value={grams(f.pasteLot.printedG)} />
-            <Fact label={`Wipes and misprints, ${ASSEMBLY.paste.wipeLossPct} %`} value={grams(f.pasteLot.wipeG)} />
-            <Fact label="Left on the stencils" value={grams(f.pasteLot.beadG)} />
-            <Fact label="To issue from stores" value={`${grams(f.pasteLot.issueG)} · ${m.whole(f.pasteLot.cost)}`} />
+            <Fact label={`Printed on ${qtyLabel(f.qty)}: a board × the boards`} value={lot.printed} />
+            <Fact label={`Allowance: wipes and misprints, ${ASSEMBLY.paste.wipeLossPct} %`} value={grams(f.pasteLot.wipeG)} />
+            <Fact label={`Allowance: bead left on the stencil${f.pasteLot.stencils.length === 1 ? "" : "s"}`} value={grams(f.pasteLot.beadG)} />
+            <Fact label={`To issue · ${f.pasteLot.jars} × ${ASSEMBLY.paste.jarG} g jar${f.pasteLot.jars === 1 ? "" : "s"}`} value={`${lot.issue} · ${m.whole(f.pasteLot.cost)}`} />
           </dl>
         </>
       ) : (
@@ -235,7 +243,7 @@ export function PasteFold({ f, m, open }: P) {
         </p>
       ) : null}
       <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-        Aperture area × stencil thickness × {Math.round(ASSEMBLY.paste.transfer * 100)} % transfer × {ASSEMBLY.paste.densityGPerCm3} g/cm³
+        Aperture area × stencil thickness × {Math.round(ASSEMBLY.paste.transfer * 100)} % transfer × {f.solderAlloy.pasteDensityGPerCm3.toFixed(2)} g/cm³ ({f.solderAlloy.paste})
       </p>
     </Fold>
   );
@@ -250,7 +258,7 @@ export function ShiftsFold({ f, week }: P & { week?: WorkWeek }) {
   const days = Math.max(1, Math.ceil(cap.days));
   const segs: Seg[] = cap.stages.map((s, i) => ({ key: s.key, label: s.label, value: s.hours, color: PALETTE[i % PALETTE.length], text: `${n1(s.hours)} h` }));
   return (
-    <Fold id="capacity" icon={Clock} title={`Shifts — ${qtyLabel(f.qty)} through our lines`} note={`${n1(cap.totalHours)} h of line time · ${days} working day${days === 1 ? "" : "s"}`} figure={`${n1(cap.totalShifts)} shifts`} visual={<SegBar segs={segs} label="Line time by stage" legend={false} />}>
+    <Fold id="capacity" icon={Clock} title={`Shifts — ${qtyLabel(f.qty)} through our lines`} note={`${n1(cap.totalHours)} h of line time${f.smtLine ? `, SMT on ${f.smtLine.code}` : ""} · ${days} working day${days === 1 ? "" : "s"}`} figure={`${n1(cap.totalShifts)} shifts`} visual={<SegBar segs={segs} label="Line time by stage" legend={false} />}>
       <p className="px-4 py-2 text-xs text-muted-foreground">
         {n0(j.placements + j.tht.parts + j.pressFit.parts)} components a board{f.smtLine ? ` · SMT on ${f.smtLine.code} (${f.smtLine.name})` : ""} · {ASSEMBLY.shift.hours} h shift, {Math.round(ASSEMBLY.shift.productive * 100)} % productive
       </p>
@@ -285,31 +293,46 @@ export function ShiftsFold({ f, week }: P & { week?: WorkWeek }) {
         </div>
       ) : null}
       <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-        Material first: about {Math.ceil(f.materialLeadDays / 7)} week{Math.ceil(f.materialLeadDays / 7) === 1 ? "" : "s"}{f.build.leadDriver ? ` (${f.build.leadDriver})` : ""}.
+        {/* The same words as the Estimate's headline: "on the shelf" only when every line, the board and the box were checked. */}
+        {capital(materialText(f.build.material))}.{f.build.material.driver ? " These shifts start when it is in." : ""}
       </p>
     </Fold>
   );
 }
 
-export function CostFold({ f, m, open }: P) {
+export function CostFold({ f, m, open, currency }: Priced) {
   const consumables = f.pastePerBoard;
   const groups = GROUP_ORDER.filter((g) => f.quote.byGroup[g] > 0);
   const segs: Seg[] = groups.map((g) => ({ key: g, label: GROUP_LABEL[g], value: f.quote.byGroup[g], color: `var(--cost-${GROUP_ORDER.indexOf(g) + 1})`, text: m.unit(f.quote.byGroup[g]) }));
+  // What the price stands on (fix workbook RC-6): with lines unpriced it is a floor, shown to the figures that hold.
+  const cov = f.quote.coverage;
+  // Left-overs from minimum orders are charged in the Components group here; the Components step shows the cost without them.
+  const leftOvers = f.quote.rows.find((r) => r.key === "moq")?.perBoard ?? 0;
+  const shown = (v: number, exact: (x: number) => string) => priceShown(v, cov, currency, exact);
   return (
-    <Fold id="cost" open={open} icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${m.whole(f.quote.lotPrice)} the lot + ${m.whole(f.quote.nreTotal)} one-off, ex-GST`} figure={m.unit(f.quote.unitPrice)} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
+    <Fold id="cost" open={open} icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${shown(f.quote.lotPrice, m.whole)} the lot + ${m.whole(f.quote.nreTotal)} one-off, ex-GST`} figure={shown(f.quote.unitPrice, m.unit)} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
       <div className="px-4 py-3">
         <SegBar segs={segs} label="Cost of one board by group" thick />
         {consumables > 0 ? <p className="mt-2 text-xs text-muted-foreground">Assembly includes solder paste {m.unit(consumables)}.</p> : null}
+        {cov ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Components {m.unit(f.quote.byGroup.components)} = <span className="num text-foreground">{m.unit(cov.inStock)}</span> in stock
+            {cov.onOrder > 0 ? <> + <span className="num text-foreground">{m.unit(cov.onOrder)}</span> on order at the best known price</> : null}
+            {leftOvers > 0 ? <> + <span className="num text-foreground">{m.unit(leftOvers)}</span> MOQ / reel left-overs</> : null} ·{" "}
+            <span className={cn("num", cov.unpriced ? "font-medium text-risk-amber" : "text-foreground")}>{coverageLabel(cov)}</span>
+            {cov.unpriced ? " — the rest is not in this price" : ""}.
+          </p>
+        ) : null}
       </div>
       <div className="flex items-center justify-between gap-3 border-t px-4 py-2 text-sm font-medium">
         <span>Price a board, ex-GST</span>
-        <span className="num">{m.unit(f.quote.unitPrice)}</span>
+        <span className="num">{shown(f.quote.unitPrice, m.unit)}</span>
       </div>
       <dl className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
-        <Fact label="Lot" value={m.whole(f.quote.lotPrice)} />
+        <Fact label="Lot" value={shown(f.quote.lotPrice, m.whole)} />
         <Fact label="One-off (NRE)" value={m.whole(f.quote.nreTotal)} />
-        <Fact label={`GST ${f.build.rates.gstPct} %`} value={m.whole(f.quote.gst)} />
-        <Fact label="Total to the client" value={m.whole(f.quote.total)} />
+        <Fact label={`GST ${f.build.rates.gstPct} %`} value={shown(f.quote.gst, m.whole)} />
+        <Fact label="Total to the client" value={shown(f.quote.total, m.whole)} />
       </dl>
     </Fold>
   );
@@ -416,8 +439,8 @@ export function ConsumablesFold({ f, m }: P) {
                   {c.label}
                   <span className="block text-xs text-muted-foreground">{c.note}</span>
                 </td>
-                <td className="num px-4 py-1.5 text-right">{amount(c.perBoard, c.unit)}</td>
-                <td className="num px-4 py-1.5 text-right">{amount(c.perBoard * f.panel.boards, c.unit)}</td>
+                <td className="num px-4 py-1.5 text-right">{c.perBoard === null ? "—" : amount(c.perBoard, c.unit)}</td>
+                <td className="num px-4 py-1.5 text-right">{c.perBoard === null ? "—" : amount(c.perBoard * f.panel.boards, c.unit)}</td>
                 <td className="num px-4 py-1.5 text-right font-medium">{amount(c.lot, c.unit)}</td>
                 <td className="num px-4 py-1.5 text-right">{c.cost === null ? <span className="text-muted-foreground">no rate on file</span> : m.whole(c.cost)}</td>
               </tr>
@@ -430,9 +453,16 @@ export function ConsumablesFold({ f, m }: P) {
   );
 }
 
-export function ExpensesFold({ f, m }: P) {
+export function ExpensesFold({ f, m, currency }: Priced) {
   const x = f.expenses.find((e) => e.qty === f.qty) ?? f.expenses[0];
   if (!x) return null;
+  // With lines unpriced, what we spend and what we charge are short by their cost: floors, as on the tiles above
+  // (fix workbook D-16) — each quantity with its own coverage. What is left is a difference of two floors: it stays a
+  // figure, and the coverage is said beside it.
+  const covAt = (qty: number): Coverage | null => f.build.quotes.find((q) => q.qty === qty)?.coverage ?? null;
+  const cov = covAt(x.qty);
+  const at = (qty: number) => (v: number, exact: (x: number) => string) => priceShown(v, covAt(qty), currency, exact);
+  const shown = at(x.qty);
   const pctOf = (perBoard: number) => (x.perBoard.price > 0 ? (perBoard / x.perBoard.price) * 100 : 0);
   const work = pctOf(x.perBoard.consumables + x.perBoard.process);
   const segs: Seg[] = [
@@ -447,13 +477,13 @@ export function ExpensesFold({ f, m }: P) {
       id="expenses"
       icon={Wallet}
       title={`What we spend and what we charge — ${qtyLabel(f.qty)}`}
-      note={`Spend ${m.whole(x.lot.spend + x.unchargedLot)} · charge ${m.whole(x.lot.price)}, ex-GST`}
+      note={`Spend ${shown(x.lot.spend + x.unchargedLot, m.whole)} · charge ${shown(x.lot.price, m.whole)}, ex-GST${cov?.unpriced ? ` · ${coverageLabel(cov)}` : ""}`}
       figure={<span className={TONE[keptTone].text}>{p1(x.keptPct)} left</span>}
       visual={<SegBar segs={segs} label="Of the price" legend={false} />}
     >
       <dl className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
-        <MoneyTile label="We spend on the lot" value={m.whole(x.lot.spend + x.unchargedLot)} hint={`${m.unit(x.perBoard.spend + x.unchargedLot / x.qty)} a board — material ${p1(x.materialPctOfPrice)} of the price`} />
-        <MoneyTile label="We charge for the lot" value={m.whole(x.lot.price)} hint={`${m.unit(x.perBoard.price)} a board, plus ${m.whole(x.nre)} one-off at cost`} />
+        <MoneyTile label="We spend on the lot" value={shown(x.lot.spend + x.unchargedLot, m.whole)} hint={`${shown(x.perBoard.spend + x.unchargedLot / x.qty, m.unit)} a board — material ${p1(x.materialPctOfPrice)} of the price`} />
+        <MoneyTile label="We charge for the lot" value={shown(x.lot.price, m.whole)} hint={`${shown(x.perBoard.price, m.unit)} a board, plus ${m.whole(x.nre)} one-off at cost`} />
         <MoneyTile label="Left after expenses" value={m.whole(x.keptLot)} hint={`${p1(x.keptPct)} of the price: margin ${m.whole(x.lot.margin)} + handling allowance ${m.whole(x.lot.handling)}${x.unchargedLot ? ` − ${m.whole(x.unchargedLot)} not charged` : ""}`} tone={keptTone} />
         <MoneyTile label="Paid out before we are paid" value={m.whole(x.cashOut)} hint="Material and one-off tooling bought ahead of delivery" />
       </dl>
@@ -516,16 +546,16 @@ export function ExpensesFold({ f, m }: P) {
             </tr>
             <tr className="font-medium">
               <td className="px-4 py-2">Price to the customer, ex-GST</td>
-              <td className="num px-4 py-2 text-right">{m.unit(x.perBoard.price)}</td>
-              <td className="num px-4 py-2 text-right">{m.whole(x.lot.price)}</td>
+              <td className="num px-4 py-2 text-right">{shown(x.perBoard.price, m.unit)}</td>
+              <td className="num px-4 py-2 text-right">{shown(x.lot.price, m.whole)}</td>
               <td className="num px-4 py-2 text-right">100 %</td>
             </tr>
           </tbody>
         </table>
       </div>
       <dl className="grid grid-cols-2 gap-px border-t bg-border lg:grid-cols-4">
-        <Fact label="Invoice: lot + one-off" value={m.whole(x.invoice)} />
-        <Fact label={`With GST ${f.build.rates.gstPct} %`} value={m.whole(x.total)} />
+        <Fact label="Invoice: lot + one-off" value={shown(x.invoice, m.whole)} />
+        <Fact label={`With GST ${f.build.rates.gstPct} %`} value={shown(x.total, m.whole)} />
         {x.whatIf.map((w) => (
           <Fact key={w.materialUpPct} label={`Left if material costs ${w.materialUpPct} % more`} value={`${m.whole(w.keptLot)} · ${p1(w.keptPct)}`} />
         ))}
@@ -548,8 +578,8 @@ export function ExpensesFold({ f, m }: P) {
               {f.expenses.map((e) => (
                 <tr key={e.qty} className={cn(e.qty === f.qty && "bg-muted/40 font-medium")}>
                   <td className="num px-4 py-1.5">{qtyLabel(e.qty)}</td>
-                  <td className="num px-4 py-1.5 text-right">{m.unit(e.perBoard.spend + e.unchargedLot / e.qty)}</td>
-                  <td className="num px-4 py-1.5 text-right">{m.unit(e.perBoard.price)}</td>
+                  <td className="num px-4 py-1.5 text-right">{at(e.qty)(e.perBoard.spend + e.unchargedLot / e.qty, m.unit)}</td>
+                  <td className="num px-4 py-1.5 text-right">{at(e.qty)(e.perBoard.price, m.unit)}</td>
                   <td className="num px-4 py-1.5 text-right">{m.unit(e.keptLot / e.qty)}</td>
                   <td className="num px-4 py-1.5 text-right">{m.whole(e.keptLot)}</td>
                   <td className="num px-4 py-1.5 text-right">{p1(e.keptPct)}</td>
@@ -561,9 +591,11 @@ export function ExpensesFold({ f, m }: P) {
       ) : null}
       <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
         {x.breakEvenMaterialUpPct !== null ? `Material would have to cost ${p1(x.breakEvenMaterialUpPct)} more before this lot makes nothing. ` : ""}
-        {x.unpriced ? `${x.unpriced} line${x.unpriced === 1 ? " has" : "s have"} no price, so the real spend is higher. ` : ""}
+        {x.unpriced ? `${x.unpriced} line${x.unpriced === 1 ? " has" : "s have"} no price, so the real spend and price are higher: both are shown as floors. ` : ""}
         Line rates are plant estimates.
       </p>
     </Fold>
   );
 }
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

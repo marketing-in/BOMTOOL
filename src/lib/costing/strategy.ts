@@ -4,6 +4,8 @@
  * supply risk — and the line is then filled from the top of that order until its need is covered. The quote's
  * analysis (src/server/bom-pipeline.ts) and the comparison shown before choosing use the same order. Pure.
  */
+import type { LineCost } from "./components";
+import { materialWait, sourceWeeks, type LineWait } from "./lead";
 
 export type StrategyKey = "price" | "lead" | "risk";
 export type OrderKey = StrategyKey | "order";
@@ -31,7 +33,11 @@ export type Candidate = {
    * are compared on this; `unit` is what the seller charges a part.
    */
   outlay?: number | null;
-  /** Weeks until the build's need is here from this source: 0 when it covers the need from stock, else its quoted or factory lead. */
+  /**
+   * The source's own lead, weeks: a partner or excess listing's quoted lead; for a seller, 0 when it holds the whole
+   * need, else its factory lead (shown on the line page). "Shortest lead time" does not rank by this alone: it ranks by
+   * the wait rule (`sourceWeeks`, src/lib/costing/lead.ts), where a seller's stock ships in about a week.
+   */
   leadWeeks: number | null;
   coc: boolean;
   condition: string;
@@ -65,7 +71,10 @@ export function sourceRisk(c: Pick<Candidate, "tier" | "kind" | "coc" | "conditi
 export type Band = "ours" | "authorised" | "open" | "broker";
 export const RISK_BAND = (r: number): Band => (r === 0 ? "ours" : r < 2 ? "authorised" : r < 5 ? "open" : "broker");
 
-const lead = (c: Candidate) => (c.tier <= 2 ? 0 : (c.leadWeeks ?? Infinity));
+// Ranked by the rule the wait is measured by (fix workbook RC-7): what is taken from a seller's stock ships in about a
+// week whether or not that seller holds the whole need — the rest comes from the next source — so "Shortest lead
+// time" never shows a longer wait than another way of sourcing the same lines.
+const lead = (c: Candidate) => sourceWeeks(c);
 const price = (c: Candidate) => c.outlay ?? c.unit ?? Infinity;
 const tier = (c: Candidate) => c.tier;
 
@@ -105,15 +114,31 @@ export function fill(key: OrderKey, line: Pick<StrategyLine, "required" | "candi
 
 const same = (a: SourceRef | null, b: SourceRef) => !!a && (b.offerId ? a.offerId === b.offerId : b.excessListingId ? a.excessListingId === b.excessListingId : a.tier <= 2 && !a.offerId && !a.excessListingId);
 
+export type FactoryWait = { label: string; weeks: number; qty: number; held: number; assumed: boolean };
+
 export type StrategyResult = {
   key: OrderKey;
   label: string;
   picks: string;
-  /** Components for one board, landed. An estimate: left-overs from minimum order quantities are not in it. */
+  /**
+   * Components for one board, landed — the same figure the quote carries once this way of sourcing is chosen
+   * (src/lib/costing/components.ts): `inStock` + `onOrder`.
+   */
   perBoard: number;
-  /** The slowest source used sets the wait, weeks. */
+  /** Of it: parts a source holds today. */
+  inStock: number;
+  /** Of it: parts nobody holds, at the best known price — the same under every way of sourcing. */
+  onOrder: number;
+  /** Lines that need a price, and how many have one. */
+  lines: number;
+  priced: number;
+  /** The longest wait over every line, weeks: stock on its way or the factory, whichever is longer. */
   leadWeeks: number;
+  /** The longest wait for what sources hold — the part a way of sourcing can change. */
+  stockWeeks: number;
   slowest: { label: string; source: string } | null;
+  /** The longest wait for the factory, for parts nobody holds — no way of sourcing changes it. `held`: parts of that line sources do hold. */
+  factory: FactoryWait | null;
   /** Lines by where most of their parts come from. */
   mix: Record<Band, number>;
   /** Lines that need more than one source. */
@@ -124,28 +149,71 @@ export type StrategyResult = {
   changes: number;
 };
 
-export function compareStrategies(lines: StrategyLine[], buildQty: number): StrategyResult[] {
+/** One line as a way of sourcing fills it: the pipeline's own plan, its cost and its wait. */
+export type PlanLine = {
+  id: string;
+  label: string;
+  cost: Pick<LineCost, "stock" | "onOrder" | "priced" | "shortQty">;
+  /** The sources the plan takes parts from. */
+  used: (Pick<Candidate, "tier" | "kind" | "source" | "coc" | "condition" | "offerId" | "excessListingId"> & { qty: number })[];
+  wait: LineWait;
+  /** The source the current quote takes most of this line from, if any. */
+  current: SourceRef | null;
+};
+
+/**
+ * One way of sourcing over a BoM, summed from the plan the quote itself would use (fix workbook RC-6, RC-7): the
+ * cost is the quote's component cost for that plan, split into what sources hold and what is on order; the wait is
+ * the longest line, with the factory's part of it kept apart because no way of sourcing can shorten that.
+ */
+export function summarisePlan(key: OrderKey, lines: PlanLine[], buildQty: number): StrategyResult {
   const boards = Math.max(1, buildQty);
-  return (Object.keys(STRATEGY) as OrderKey[]).map((key) => {
-    const r: StrategyResult = { key, ...STRATEGY[key], perBoard: 0, leadWeeks: 0, slowest: null, mix: { ours: 0, authorised: 0, open: 0, broker: 0 }, split: 0, short: 0, changes: 0 };
-    for (const l of lines) {
-      const f = fill(key, l);
-      // The need includes attrition, so it is spread over the boards rather than taken as quantity per board.
-      r.perBoard += f.cost / boards;
-      if (f.short > 0) r.short++;
-      if (!f.used.length) continue;
-      if (f.used.length > 1) r.split++;
-      for (const u of f.used) {
-        const w = lead(u.c);
-        if (Number.isFinite(w) && w > r.leadWeeks) {
-          r.leadWeeks = w;
-          r.slowest = { label: l.label, source: u.c.source };
-        }
-      }
-      const main = [...f.used].sort((a, b) => b.qty - a.qty)[0].c;
-      r.mix[RISK_BAND(sourceRisk(main))]++;
-      if (!same(l.current, main)) r.changes++;
-    }
-    return r;
-  });
+  const wait = materialWait(lines.map((l) => l.wait));
+  const r: StrategyResult = {
+    key,
+    ...STRATEGY[key],
+    perBoard: 0,
+    inStock: lines.reduce((s, l) => s + l.cost.stock, 0) / boards,
+    onOrder: lines.reduce((s, l) => s + l.cost.onOrder, 0) / boards,
+    lines: lines.length,
+    priced: lines.filter((l) => l.cost.priced).length,
+    leadWeeks: wait.weeks,
+    stockWeeks: wait.stockWeeks,
+    slowest: null,
+    factory: wait.factory ? { label: wait.factory.label, weeks: wait.factory.weeks, qty: wait.factory.shortQty, held: wait.factory.heldQty, assumed: wait.factory.assumed } : null,
+    mix: { ours: 0, authorised: 0, open: 0, broker: 0 },
+    split: 0,
+    short: 0,
+    changes: 0,
+  };
+  r.perBoard = r.inStock + r.onOrder;
+  for (const l of lines) {
+    if (l.cost.shortQty > 0) r.short++;
+    if (!l.used.length) continue;
+    if (l.used.length > 1) r.split++;
+    const main = [...l.used].sort((a, b) => b.qty - a.qty)[0];
+    r.mix[RISK_BAND(sourceRisk(main))]++;
+    if (!same(l.current, main)) r.changes++;
+    if (wait.stockDriver?.id === l.id) r.slowest = { label: l.label, source: [...l.used].filter((u) => u.tier >= 3).sort((a, b) => b.qty - a.qty)[0]?.source ?? main.source };
+  }
+  return r;
+}
+
+/**
+ * What the four ways of sourcing cannot change: when the longest wait is for a part nobody holds, every one of them
+ * waits the same weeks for it. The page then says so once, instead of showing the same number four times with a
+ * higher price on some (fix workbook D-18).
+ */
+export function fixedWait(results: StrategyResult[]): FactoryWait | null {
+  const f = results[0]?.factory;
+  if (!f || !results.every((r) => r.factory && r.factory.weeks >= r.stockWeeks && r.factory.weeks === f.weeks)) return null;
+  return f;
+}
+
+/**
+ * "Shortest lead time" that costs more than our own order and brings the material no sooner: said on its card. Only
+ * that card — the others are chosen for their price or their risk, not for time.
+ */
+export function savesNoTime(s: StrategyResult, base: StrategyResult): boolean {
+  return s.key === "lead" && s.perBoard > base.perBoard + 0.005 && s.leadWeeks >= base.leadWeeks && s.stockWeeks >= base.stockWeeks;
 }

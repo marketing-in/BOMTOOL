@@ -27,9 +27,12 @@ test("Upload BoM or Gerbers: Gerbers alone start the BoM, match the footprints a
   await page.getByLabel("Revision").fill(`G-${Date.now().toString(36).slice(-5)}`);
   await page.getByRole("button", { name: "Read the board and check the process" }).click();
 
-  // Step 3, footprint & mismatch: the board's components are the BoM, so everything agrees…
+  // Step 3, footprint & mismatch: the BoM was made from the board, so there is nothing to check it against — the
+  // page says so, with no match percentage and no pass (Phase 85, RC-5)…
   await expect(page).toHaveURL(/\/boms\/[a-z0-9]+\/match$/, { timeout: 180_000 });
-  await expect(page.getByRole("heading", { name: "BoM and board match" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Read from the board; no BoM supplied to check against" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "BoM and board match" })).toHaveCount(0);
+  await expect(page.getByText(/\b100\s?%/)).toHaveCount(0);
   // …and Next goes on to step 4, "Line possible": can our machines build it?
   await page.getByRole("link", { name: /^Next: 4\. Line possible/ }).click();
   await expect(page).toHaveURL(/\/lines$/);

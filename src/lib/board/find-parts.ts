@@ -5,8 +5,9 @@
  */
 import { kicadFootprint } from "@/knowledge/kicad-footprints";
 import { kicadBody } from "./kicad-body";
-import { buildGerberBoard, classifyPads, inferType, packageSize, TYPE_LABELS, type CfType } from "@/vendor/circuitflow/gerber-entry";
+import { buildGerberBoard, classifyPads, inferType, kindSize, sizeFromName, TYPE_LABELS, type CfType } from "@/vendor/circuitflow/gerber-entry";
 import { familyPitch, type BodySpec } from "./bodies";
+import { byIpcName } from "@/lib/ops/chip-size";
 import type { ColumnMapping } from "@/lib/bom/fields";
 
 export type FoundSource = "component-layer" | "placement" | "pad-designators" | "silkscreen" | "guessed" | "none";
@@ -34,10 +35,39 @@ export type FoundPart = {
 };
 
 /**
+ * A fiducial, a test point or a bare pad found on a board by its silkscreen and pads (Phase 85): on the board, but no
+ * part — nothing is fitted there and no BoM line is made for it. `ref` is the name printed at it ("FID2", "TP14") or,
+ * with none printed (`named` false), a name the reader made up, written as no designator is ("FID(3)", "PAD(1)":
+ * src/lib/board/place-from-silk.ts `madeUpMarkName`). Position as a part's: Gerber millimetres, Y up.
+ * `pad`: one pad the board draws on its own and does not name; what it is for is not known.
+ */
+export type FoundMark = { ref: string; kind: "fiducial" | "test-point" | "pad"; x: number; y: number; side: "TOP" | "BOTTOM"; named: boolean };
+
+/** What a mark's placement carries where a part's carries its footprint. */
+export const MARK_FOOTPRINT: Record<FoundMark["kind"], string> = { fiducial: "Fiducial", "test-point": "Test point", pad: "Bare pad" };
+
+/**
+ * A mark as the placement it is saved as, wherever the reading came from (a board read on its own, or with its BoM).
+ * What it is goes where a part carries its footprint, so it is told from a part wherever placements are classified
+ * (src/lib/board/placement-class.ts reads these words: a fiducial, a test point, and "bare pad" for a pad nothing
+ * names). No pin count is written: it would say the file gives pin counts, and the parts beside it carry none.
+ * No BoM line: none is owed.
+ */
+export function markPlacement(m: Pick<FoundMark, "ref" | "kind" | "x" | "y" | "side">, opts: { onPads?: boolean } = {}) {
+  return { refDes: m.ref, x: m.x, y: m.y, rotation: 0, side: m.side, footprint: MARK_FOOTPRINT[m.kind], value: null, ...(opts.onPads ? { snap: "silk", padCount: 1 } : {}) };
+}
+
+/** Whether a stored placement is a mark the board reader made (`markPlacement`): read off the board, a mark's word as its footprint, on no BoM line. */
+export const isReaderMark = (p: { snap?: string | null; footprint?: string | null; bomLineId?: string | null }): boolean => p.snap === "silk" && !p.bomLineId && Object.values(MARK_FOOTPRINT).includes(p.footprint ?? "");
+
+/**
  * `reader`: "silk" when the board's silkscreen and pads were read for the parts (src/lib/board/place-from-silk.ts) —
  * also when that reading found nothing better than the guess, so a stored board is not read again.
+ * `marks`: the board's fiducials, test points and bare pads, beside its parts (that reader gives them).
+ * `readerVersion`: which reader it was (SILK_READER, src/server/placement-silk.ts); absent on readings kept before
+ * the version was written down — a stored quick look read by an older reader can then be read once more.
  */
-export type FoundParts = { source: FoundSource; parts: FoundPart[]; notes: string[]; reader?: "silk" };
+export type FoundParts = { source: FoundSource; parts: FoundPart[]; notes: string[]; reader?: "silk"; readerVersion?: number; marks?: FoundMark[] };
 
 export const SOURCE_LABEL: Record<FoundSource, string> = {
   "component-layer": "the component layer in the Gerbers",
@@ -204,6 +234,13 @@ export function kindLabel(g: Pick<FoundGroup, "kind" | "passive">): string {
 /** Marks generated rows the guesser made, so the components step can say so (and never reads it as a value). */
 export const GUESSED_MARK = "guessed from the Gerber pads";
 
+/**
+ * How the upload names a BoM it made from the board's own parts, when no BoM file was supplied (Gerbers only, or a
+ * quick look's components). Such a BoM agrees with its board by construction: step 3 says so in place of a match.
+ */
+export const FROM_GERBERS = "components from the Gerbers";
+export const madeFromBoard = (sourceFileName: string | null | undefined): boolean => !!sourceFileName?.trim().endsWith(FROM_GERBERS);
+
 export const FOUND_BOM_HEADER = ["Designator", "Qty", "Value", "MPN", "Manufacturer", "Package", "Description", "Kind"];
 /** "Kind" stays unmapped: the matcher would read "Resistor 0603" as 603 Ω. */
 export const FOUND_BOM_MAPPING: ColumnMapping = ["refDes", "qty", "value", "mpn", "manufacturer", "package", "description", null];
@@ -255,7 +292,11 @@ export function mountFromFootprint(footprint: string | null | undefined): "THT" 
  */
 export function bodyFromFootprint(footprint: string, kind: CfType = "other"): BodySpec {
   // A name from KiCad's own library is read off the library: its real body, pin count, pitch and land pattern.
-  return kicadBody(footprint, kind) ?? refineFromName(footprint, bodyFromFootprintName(footprint, kind));
+  const kicad = kicadBody(footprint, kind);
+  if (kicad) return kicad;
+  // An IPC-7351 chip land name states the chip's size: "CAPC1005X55N" is a 1.0 × 0.5 mm chip, an 0402.
+  const ipc = byIpcName(footprint);
+  return ipc ? bodyFromFootprintName(ipc, kind) : refineFromName(footprint, bodyFromFootprintName(footprint, kind));
 }
 
 /**
@@ -278,6 +319,8 @@ function refineFromName(footprint: string, b: BodySpec): BodySpec {
     if (L > 0 && W > 0 && L < 120 && W < 120) {
       out.length = Math.max(L, W);
       out.width = Math.min(L, W);
+      // The name gave the size: no longer the kind's usual one.
+      delete out.assumed;
     }
   }
   const pitch = f.match(/[_-]P(\d+(?:\.\d+)?)(?=[-_]|$)/);
@@ -349,7 +392,10 @@ function bodyFromFootprintName(footprint: string, kind: CfType = "other"): BodyS
   // Family and pad count run together ("LGA24", "QFN32", "SOIC8"): read them as "QFN-24". An LGA sits like a QFN.
   const run = footprint.match(/^(LGA|QFN|DFN|QFP|LQFP|TQFP|TSSOP|SSOP|MSOP|SOIC|SOP)[_ ]?(\d{1,3})(?![0-9.])/i);
   if (run) footprint = `${run[1].toUpperCase() === "LGA" ? "QFN" : run[1].toUpperCase()}-${run[2]}`;
-  const [w, d, h, leads, shape] = packageSize(footprint.replace(/×/g, "x"), kind);
+  // A name that gives no size ("C", "R_SMD", "CAP") is drawn at its kind's usual size, marked as a guess: it says
+  // nothing of the part's size (a chip on an 0402 land is no 0603 for it).
+  const read = sizeFromName(footprint.replace(/×/g, "x"), kind);
+  const [w, d, h, leads, shape] = read ?? kindSize(kind);
   // "SR_1PIN", "BERG_4PIN_1_27MM": a CAD library's own way of saying the pin count.
   const named = footprint.match(/(?:^|[^0-9])(\d{1,3})[ _-]?PINS?(?![A-Z])/i);
   // "-1" after a library name is a variant, not a pin count (SOIC-8 is).
@@ -362,7 +408,7 @@ function bodyFromFootprintName(footprint: string, kind: CfType = "other"): BodyS
   const color = kindOf === "connector" && !/header/i.test(footprint) ? "#ececec" : kindOf === "can" ? "#1f3a6e" : kindOf === "chip" && kind === "capacitor" ? "#b89466" : "#1f1f22";
   // A footprint name rarely states its pitch; fine-pitch families don't use the 1.27 mm default.
   const fine = /mm/i.test(footprint) ? null : familyPitch(footprint);
-  return { kind: kindOf, length, width, height: h, color, pins, pitch: fine ?? pitch };
+  return { kind: kindOf, length, width, height: h, color, pins, pitch: fine ?? pitch, ...(read ? {} : { assumed: true as const }) };
 }
 
 /** A rotation worked out from pad positions lands a few degrees off square; parts sit at right angles. */

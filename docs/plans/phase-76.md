@@ -1,7 +1,7 @@
 # Phase 76 — An old PADS set that would not read: the drill file by its fit, and a BoM the board contradicts
 
-Asked on 4 Dec 2026: "Old DG400 MB Gerber is not working in the tool … make it by its own knowledge and rules, not AI;
-then I check the second one myself."
+Asked on 4 Dec 2026, of a customer's production board (board B of Phase 71): "… Gerber is not working in the tool …
+make it by its own knowledge and rules, not AI; then I check the second one myself."
 
 ## What was wrong (the customer's files were read locally; nothing of theirs is kept)
 
@@ -10,7 +10,7 @@ then I check the second one myself."
 | Board 659 × 504 mm for a 305 × 175 mm board; 1674 "footprints"; no hole under any pad | The NC drill file has no header: inches in 3.3 digits with trailing zeros left out, plotted from another origin than the artwork. Read by the usual 2.4 default its holes were a tenth as far apart, off the board | `drill-fit.ts`: a drill file whose holes do not stand on the copper's pads is read in each format such files come in; the one reading and shift that puts nearly every hole on a pad centre is the file's. The set is rewritten with a note |
 | Radial cans and other two-lead parts not placed | Pin 1 square, pin 2 round: the round rings were dropped as open vias | A ring one lead pitch from a square pad of its own hole and size is a pin |
 | ICs and resistors "missing" beside their own free lands | The BoM's descriptions are a row out of step with its part numbers over a block of lines | `wordsOfAnother`: a line whose description names a neighbouring line's part (or stands in a run of such lines, or is a passive described as a power part) is tied by its part number and letters, and reported as "the description is another line's". A looser rule (any line the land contradicts) was tried and withdrawn: it put 8 names on wrong lands across the corpus |
-| "(", "IS", "BY", "&", ":(PSP)" as designators | Remarks in the designator cell; the sign-off row | Brackets are remarks, "&" joins; the sign-off row is no line |
+| "(", "IS", "BY", "&", ":(QA)" as designators | Remarks in the designator cell; the sign-off row | Brackets are remarks, "&" joins; the sign-off row is no line |
 
 ## Result on that board
 
@@ -41,10 +41,10 @@ column and the XY file no footprints, so nothing was compared by name, and 310 o
 
 Asked: "check the given files, there are two; make the placement, check it, report".
 
-- More remarks in designator cells: a lone dash sets a remark off ("Q1 - Additional"), a designator starts with a
+- More remarks in designator cells: a lone dash sets a remark off ("Q9 - Extra"), a designator starts with a
   letter ("20mm" is a length), a cell with a plain word of five letters or more is a remark, "to" joins a cable's ends.
 - A position file that gives pin 1, not the middle, for through-hole parts: where the file's point stands on a pin of
   the land the silkscreen prints that designator at, the part is centred on that land (ALIGNER 5).
 - The two sources of a placement — the position file and the silkscreen reading — are compared land by land
-  (a throwaway script): 95.2 % agree on the mother board, 90.4 % on the HV board. Where they differ on chips the file
+  (a throwaway script): 95.2 % agree on board B, 90.4 % on board A. Where they differ on chips the file
   is right (the silkscreen reading swaps neighbours in dense blocks); the app uses the file there.

@@ -28,6 +28,7 @@ import { BoardStudio, type StudioMode } from "@/vendor/circuitflow/studio/entry"
 import { useBoardTextures, useStudioBoard } from "./board-textures";
 import { BareFlat } from "./bare-flat";
 import { stackGap } from "@/lib/board/stack-view";
+import { PLACEMENT_KIND_LABEL, notFittedCounts, type MarkKind } from "@/lib/board/placement-class";
 
 /** bare: the finished board with nothing on it · pcb: its layers pulled apart · pcba: assembled · box: in its enclosure. */
 export type Mode = "bare" | "pcb" | "pcba" | "box";
@@ -452,27 +453,45 @@ function Footprint({ w, h, color, dashed = false }: { w: number; h: number; colo
   return <Line points={pts} color={color} lineWidth={dashed ? 1.2 : 2} dashed={dashed} dashSize={0.5} gapSize={0.35} />;
 }
 
+/** "Fiducial", "Test point", "Bare pad or hole": what a placement that is no part is. */
+const markName = (mark: MarkKind) => {
+  const s = PLACEMENT_KIND_LABEL[mark].one;
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+/**
+ * What is drawn dashed, in words: "3 do not populate · 4 fiducials · 2 test points". Marks of the board (nothing is
+ * ever fitted there) are counted by their kind, apart from parts whose BoM line says do not populate.
+ */
+function notFittedLine(c: ReturnType<typeof notFittedCounts>): string {
+  const marks = (["fiducial", "test-point", "pad"] as const).filter((k) => c.marks[k]).map((k) => `${c.marks[k].toLocaleString("en-IN")} ${PLACEMENT_KIND_LABEL[k][c.marks[k] === 1 ? "one" : "many"]}`);
+  return [c.dnp ? `${c.dnp.toLocaleString("en-IN")} do not populate` : null, ...marks].filter(Boolean).join(" · ");
+}
+
 /** The card beside the part under the cursor: what it is and whether we hold it. */
 function HoverCard({ part: p, quick, className = "ml-4 w-56 -translate-y-1/2" }: { part: ViewerPart; quick: boolean; className?: string }) {
   const ours = p.supply?.ours ?? 0;
-  const stock = p.dnp
-    ? { dot: "bg-muted-foreground", text: "Not fitted (DNP)" }
-    : quick
-      ? null
-      : !p.partId
-        ? { dot: "bg-risk-red", text: "No part chosen yet" }
-        : ours >= p.required && ours > 0
-          ? { dot: "bg-risk-green", text: `In stock · ${ours.toLocaleString("en-IN")} pcs` }
-          : ours > 0
-            ? { dot: "bg-risk-amber", text: `${ours.toLocaleString("en-IN")} in stock · need ${p.required.toLocaleString("en-IN")}` }
-            : { dot: "bg-risk-amber", text: "Not in our stock" };
+  // A mark of the board (a fiducial, a test point, a bare pad) is drawn not fitted too, but is no do-not-populate part.
+  const stock = p.mark
+    ? { dot: "bg-muted-foreground", text: "Nothing to fit · no BoM line needed" }
+    : p.dnp
+      ? { dot: "bg-muted-foreground", text: "Not fitted (DNP)" }
+      : quick
+        ? null
+        : !p.partId
+          ? { dot: "bg-risk-red", text: "No part chosen yet" }
+          : ours >= p.required && ours > 0
+            ? { dot: "bg-risk-green", text: `In stock · ${ours.toLocaleString("en-IN")} pcs` }
+            : ours > 0
+              ? { dot: "bg-risk-amber", text: `${ours.toLocaleString("en-IN")} in stock · need ${p.required.toLocaleString("en-IN")}` }
+              : { dot: "bg-risk-amber", text: "Not in our stock" };
   return (
     <div className={cn("rounded-lg border bg-card/95 p-2.5 text-xs backdrop-blur", className)}>
       <div className="flex items-center gap-1.5">
         <span className="num rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-semibold">{p.refDes}</span>
-        <span className="truncate text-muted-foreground">{p.kind?.name ?? p.pkg ?? "Component"}</span>
+        <span className="truncate text-muted-foreground">{p.mark ? markName(p.mark) : (p.kind?.name ?? p.pkg ?? "Component")}</span>
       </div>
-      <div className="num mt-1.5 truncate text-sm font-semibold">{p.mpn ?? p.value ?? p.pkg ?? "Not matched"}</div>
+      <div className="num mt-1.5 truncate text-sm font-semibold">{p.mpn ?? p.value ?? p.pkg ?? (p.mark ? "Mark of the board" : "Not matched")}</div>
       <div className="truncate text-muted-foreground">{[p.manufacturer, p.pkg].filter(Boolean).join(" · ") || p.description}</div>
       {stock ? (
         <div className="mt-1.5 flex items-center gap-1.5">
@@ -603,7 +622,8 @@ export default function BoardViewer({
     () => ({
       top: data.parts.filter((p) => !p.dnp && p.side !== "BOTTOM").length,
       bottom: data.parts.filter((p) => !p.dnp && p.side === "BOTTOM").length,
-      dnp: data.parts.filter((p) => p.dnp).length,
+      // Drawn dashed: do-not-populate parts, and apart from them the marks of the board by kind.
+      notFitted: notFittedLine(notFittedCounts(data.parts)),
     }),
     [data.parts],
   );
@@ -762,11 +782,11 @@ export default function BoardViewer({
         </div>
 
         {/* Where the parts are: the top shows only the top side's fitted parts, so say how many sit underneath or are not fitted. */}
-        {usesStudio && (sides.bottom || sides.dnp) ? (
+        {usesStudio && (sides.bottom || sides.notFitted) ? (
           <p className="pointer-events-none absolute top-14 left-3 inline-flex flex-wrap items-center gap-x-2 rounded-md border bg-card/95 px-2.5 py-1 text-xs backdrop-blur">
             <span><b className="font-semibold tabular-nums">{sides.top}</b> on top</span>
             {sides.bottom ? <span>· <b className="font-semibold tabular-nums">{sides.bottom}</b> underneath — flip to see</span> : null}
-            {sides.dnp ? <span className="text-muted-foreground">· {sides.dnp} not fitted (dashed)</span> : null}
+            {sides.notFitted ? <span className="text-muted-foreground">· {sides.notFitted} (dashed)</span> : null}
           </p>
         ) : null}
 
@@ -922,7 +942,7 @@ export default function BoardViewer({
                   {sel.partId ? (
                     <Link href={`/parts/${sel.partId}`} className="num block truncate text-lg font-semibold hover:underline">{sel.mpn}</Link>
                   ) : (
-                    <div className="num truncate text-lg font-semibold">{sel.mpn ?? (data.revisionId ? "Not matched" : (sel.value ?? sel.pkg ?? "Component"))}</div>
+                    <div className="num truncate text-lg font-semibold">{sel.mpn ?? (sel.mark ? markName(sel.mark) : data.revisionId ? "Not matched" : (sel.value ?? sel.pkg ?? "Component"))}</div>
                   )}
                   <div className="truncate text-sm text-muted-foreground">{sel.manufacturer}</div>
                 </div>
@@ -945,7 +965,7 @@ export default function BoardViewer({
               ) : null}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                 {sel.lifecycle ? <LifecycleBadge lifecycle={sel.lifecycle} /> : null}
-                {sel.dnp ? <span className="rounded-md bg-muted px-1.5 py-0.5">DNP</span> : null}
+                {sel.mark ? <span className="rounded-md bg-muted px-1.5 py-0.5">Nothing to fit</span> : sel.dnp ? <span className="rounded-md bg-muted px-1.5 py-0.5">DNP</span> : null}
                 {sel.kind ? (
                   <Link href={`/knowledge/dictionary/${sel.kind.slug}`} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
                     <BookOpen className="size-3.5" aria-hidden /> {sel.kind.name}

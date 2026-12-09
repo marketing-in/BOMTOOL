@@ -8,7 +8,7 @@ import { SUPPLIER_TIER } from "@/lib/risk";
 import { getPart } from "@/server/catalogue";
 import { db } from "@/lib/db";
 import { PageHeader, Section, EmptyState } from "@/components/data/page-header";
-import { LifecycleBadge, RiskDot, SupplierTierBadge } from "@/components/data/badges";
+import { LifecycleBadge, RiskDot, SimulatedTag, SupplierTierBadge } from "@/components/data/badges";
 import type { PriceSeries } from "@/components/data/price-history-chart";
 import { PriceHistoryChartLoader } from "@/components/data/price-history-chart-loader";
 import { RefreshButton } from "@/components/sourcing/refresh-button";
@@ -446,7 +446,7 @@ export default async function PartPage({ params }: { params: Promise<{ id: strin
                         <td className="px-4 py-2.5">
                           <span className="text-sm">
                             {x.url ? <a href={x.url} target="_blank" rel="noreferrer" className="hover:underline">{x.name}</a> : x.name}
-                            {x.mock ? <span className="ml-1 rounded bg-muted px-1 text-[10px] text-muted-foreground" title="Simulated market data">mock</span> : null}
+                            {x.mock ? <SimulatedTag /> : null}
                           </span>
                           <span className="block text-xs text-muted-foreground">{x.detail}</span>
                         </td>

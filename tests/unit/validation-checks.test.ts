@@ -59,6 +59,8 @@ describe("validating a BoM", () => {
         placements: [
           { refDes: "U1", footprint: null, copper: "SOIC-14 1.27 mm", padCount: 14, snap: "silk" },
           { refDes: "R1", footprint: null, copper: "0805", padCount: 2, snap: "silk" },
+          { refDes: "D9", footprint: null, copper: "SOD-123", padCount: 2, snap: "silk" },
+          // A test point needs no BoM line: it is not a part missing from the BoM (Phase 85).
           { refDes: "TP9", footprint: null, copper: "1 pads", padCount: 1, snap: "silk" },
           // A standoff marked by hand is not a stray part on the board.
           { refDes: "MP1", footprint: "Standoff M3 × 10 mm hex nylon", copper: null, padCount: null, snap: "manual" },
@@ -66,7 +68,7 @@ describe("validating a BoM", () => {
         footprint: { hasBoard: true, refs: [{ ref: "U1", status: "mismatch", why: "BoM SOIC-8, board SOIC-14", lineNo: 1, mpn: null, bomPkg: "SOIC-8", footprint: null, x: 0, y: 0, side: "TOP" }] },
       }),
     );
-    expect(v.flags.map((f) => `${f.key} ${f.level}`)).toEqual(["footprint:U1 red", "placement:R2 red", "placement:TP9 amber", "pins:U1 red"]);
+    expect(v.flags.map((f) => `${f.key} ${f.level}`)).toEqual(["footprint:U1 red", "placement:R2 red", "placement:D9 amber", "pins:U1 red"]);
     expect(v.flags.find((f) => f.key === "pins:U1")?.text).toBe("8 pins by package SOIC-8, 14 pads on the board");
     expect(v.ready).toBe(false);
   });

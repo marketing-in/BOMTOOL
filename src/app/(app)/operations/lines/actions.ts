@@ -6,7 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { TokenBucket } from "@/lib/rate-limit";
-import { CHIP_ORDER, MACHINE_KINDS, mergeCapability, readSpecs, writeSpecs, type SpecSource } from "@/lib/ops/machines";
+import { CHIP_ORDER, MACHINE_KINDS, hasLineMarks, mergeCapability, readSpecs, withoutLineMarks, writeSpecs, type SpecSource } from "@/lib/ops/machines";
 import { AssistantError } from "@/lib/assistant/types";
 import type { LookupResult } from "@/lib/assistant/machine-lookup";
 import { lookupMachine } from "@/server/assistant/machine-lookup";
@@ -76,7 +76,11 @@ async function nextCode(): Promise<string> {
   return `L${n}`;
 }
 
-/** A copy of a line with all its machines and their limits, under the next free code — the quick start for a similar line. */
+/**
+ * A copy of a line with all its machines and their limits, under the next free code — the quick start for a similar
+ * line. The marks a person set on the source (leaded solder, IPC class 3) are not copied: they are said of one line
+ * on the floor, so the copy starts "not set" until somebody marks it.
+ */
 export async function duplicateLine(id: string): Promise<Result & { id?: string }> {
   const user = await requireUser("lines.write");
   const src = await db.line.findUnique({ where: { id }, include: { machines: { orderBy: { position: "asc" } } } });
@@ -89,7 +93,7 @@ export async function duplicateLine(id: string): Promise<Result & { id?: string 
       name: `${src.name.replace(/^.*—\s*/, "")} (copy of ${src.code})`,
       type: src.type,
       description: src.description,
-      capability: (src.capability ?? {}) as Prisma.InputJsonValue,
+      capability: withoutLineMarks(src.capability) as Prisma.InputJsonValue,
       capacityCph: src.capacityCph,
       feederSlots: src.feederSlots,
       shiftsPerDay: src.shiftsPerDay,
@@ -100,7 +104,7 @@ export async function duplicateLine(id: string): Promise<Result & { id?: string 
   });
   await audit(user.id, "line.duplicate", "Line", copy.id);
   refresh();
-  return { message: `${code} made as a copy of ${src.code} — rename it and change what differs`, id: copy.id };
+  return { message: `${code} made as a copy of ${src.code} — rename it and change what differs${hasLineMarks(src.capability) ? `. Leaded solder and IPC Class 3 are not copied: mark them for ${code}` : ""}`, id: copy.id };
 }
 
 /** A line with work orders keeps its history: it is retired instead of deleted. */

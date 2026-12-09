@@ -7,7 +7,7 @@ import { buildGerberBoard as buildImpl, parseGerber as parseGerberImpl, parseExc
 // @ts-ignore -- vendored JS without types; typed below
 import { classify as classifyImpl, rasterise as rasteriseImpl, blobs as blobsImpl } from "./gerberInfer.js";
 // @ts-ignore -- vendored JS without types; typed below
-import { inferType as inferTypeImpl, packageSize as packageSizeImpl, TYPE_LABELS as TYPE_LABELS_IMPL } from "./blueprint.js";
+import { inferType as inferTypeImpl, packageSize as packageSizeImpl, sizeFromName as sizeFromNameImpl, kindSize as kindSizeImpl, TYPE_LABELS as TYPE_LABELS_IMPL } from "./blueprint.js";
 
 export type CfType = "chip" | "transistor" | "diode" | "led" | "capacitor" | "resistor" | "inductor" | "connector" | "crystal" | "switch" | "fuse" | "module" | "other";
 
@@ -62,6 +62,12 @@ export const inferType = inferTypeImpl as (ref?: string, pkg?: string, value?: s
 
 /** Nominal body [w, d, h, leads, shape] for a package or footprint name. */
 export const packageSize = packageSizeImpl as (pkg?: string, type?: string) => [number, number, number, string, string];
+
+/** The same, read from the name alone: null when the name gives no size (packageSize then gives the kind's usual body). */
+export const sizeFromName = sizeFromNameImpl as (pkg?: string, type?: string) => [number, number, number, string, string] | null;
+
+/** The usual body of a kind of part, [w, d, h, leads, shape]: a guess, not a size anything gave. */
+export const kindSize = kindSizeImpl as (type?: string) => [number, number, number, string, string];
 
 export const TYPE_LABELS = TYPE_LABELS_IMPL as Record<CfType, string>;
 

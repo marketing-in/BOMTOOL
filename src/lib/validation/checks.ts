@@ -12,6 +12,7 @@ import { normaliseMpn } from "@/lib/normalise";
 import { readIssue } from "@/lib/bom/issues";
 import { checkSupplierPn, type Distributor } from "@/knowledge/distributor-pns";
 import type { FootprintMatch } from "@/lib/board/footprint-match";
+import { classifyPlacements, isMark } from "@/lib/board/placement-class";
 
 export type Check = "part" | "footprint" | "pins" | "placement" | "availability" | "visibility" | "distributor" | "competitor";
 export type Level = "red" | "amber";
@@ -52,7 +53,7 @@ export type VLine = {
   supplier?: string | null;
 };
 
-export type VPlacement = { refDes: string; footprint: string | null; copper: string | null; padCount: number | null; snap: string | null };
+export type VPlacement = { refDes: string; footprint: string | null; copper: string | null; padCount: number | null; snap: string | null; /** The placement file's own pin count and SMD / THT column, when it gives them. */ pins?: number | null; mount?: string | null };
 
 export type Competitor = { name: string; aliases: string[] };
 export type Call = { key: string; status: "ACCEPTED" | "PROHIBITED"; reason: string | null; decidedAt?: Date | string | null };
@@ -277,9 +278,11 @@ export function validate(input: ValidationInput): Validation {
         if (!p) flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "in the BoM, not on the board or in the placement file" });
         else if (p.snap === "off-copper") flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "placed where the board has no copper pad" });
       }
+    // What each placement is by its own data: a fiducial, a test point or a bare pad needs no BoM line.
+    const kinds = classifyPlacements(input.placements.filter((p) => p.snap !== "manual"));
     for (const p of input.placements)
       // A part marked by hand ("MP3", a standoff) was put there by a person for a line or as hardware: not a stray part.
-      if (p.snap !== "manual" && !lineOf.has(p.refDes.toUpperCase()))
+      if (p.snap !== "manual" && !lineOf.has(p.refDes.toUpperCase()) && !isMark(kinds.get(p.refDes.toUpperCase()) ?? "component"))
         flags.push({ key: `placement:${p.refDes}`, check: "placement", level: "amber", subject: p.refDes, lineNo: null, refs: [p.refDes], text: "on the board, not in the BoM: a part missing from the BoM, or a footprint left empty on purpose" });
 
     for (const l of fitted) {

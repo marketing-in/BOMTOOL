@@ -7,6 +7,7 @@ import { ASSEMBLY, type AssemblyConfig } from "@/data/assembly";
 import { isHidden, jointsOf, type AsmPart } from "./joints";
 import { padsOf, type PasteSide } from "./paste";
 import type { Panel } from "./panel";
+import { chipSizeOf } from "@/lib/ops/chip-size";
 
 /** How a station stands: fine, to watch, or not possible. */
 export type Level = "green" | "amber" | "red";
@@ -66,13 +67,15 @@ export type SmtLineInput = {
   feeders: { needed: number; slots: number | null; setups: number } | null;
   moistureSensitive: number;
   board: { layers: number; thicknessMm: number };
+  /** A leaded (Non-RoHS) job: tin-lead paste and its own oven profile (Phase 85; the BoM's process, step 1). */
+  leaded?: boolean;
 };
 
 const n0 = (v: number) => Math.round(v).toLocaleString("en-IN");
 const r1 = (v: number) => (Math.round(v * 10) / 10).toString();
 const g = (v: number) => (v >= 1 ? `${v.toFixed(2)} g` : `${(v * 1000).toFixed(0)} mg`);
 const range = (r: readonly number[], unit: string) => `${r[0]}–${r[1]} ${unit}`;
-const CHIP = (p: AsmPart, names: string[]) => p.kind === "chip" && !!p.pkg && names.some((n) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(p.pkg!));
+const CHIP = (p: AsmPart, names: string[]) => names.includes(chipSizeOf(p) ?? "");
 
 /** Area ratio of a part's typical aperture: opening area ÷ aperture wall area. Leads are long slots, the rest near square. */
 export function apertureAreaRatio(p: AsmPart, stencilUm: number, cfg: AssemblyConfig = ASSEMBLY): number | null {
@@ -157,7 +160,7 @@ export function smtLineSheet(input: SmtLineInput, cfg: AssemblyConfig = ASSEMBLY
         `Squeegee ${fine ? "25–40" : "30–60"} mm/s, metal blade at 60°`,
         `Separation ${fine ? "0.5–1" : "1–3"} mm/s`,
         `Under-stencil wipe every ${fine ? Math.max(2, Math.round(cfg.consumables.printsPerWipe / 2)) : cfg.consumables.printsPerWipe} prints`,
-        `Paste on the stencil no longer than ${s.pasteStencilLifeH} h; SAC305 type ${tiny.length || (finest !== null && finest <= 0.4) ? "5" : "4"}`,
+        `Paste on the stencil no longer than ${s.pasteStencilLifeH} h; ${input.leaded ? "Sn63Pb37 (leaded)" : "SAC305"} type ${tiny.length || (finest !== null && finest <= 0.4) ? "5" : "4"}`,
       ],
       watch: [
         ...(tightRelease ? [`Area ratio ${areaRatio!.value.toFixed(2)} is under ${s.minAreaRatio}: paste will not release cleanly at ${areaRatio!.ref}. Use a thinner or stepped-down foil, or a nano-coated stencil.`] : []),
@@ -211,7 +214,7 @@ export function smtLineSheet(input: SmtLineInput, cfg: AssemblyConfig = ASSEMBLY
 
     const oven = s.oven;
     const speedMmPerSec = (oven.conveyorMPerMin * 1000) / 60;
-    const p = s.profile;
+    const p = input.leaded ? s.profileLeaded : s.profile;
     const hanging = !first && twoSided ? input.parts.filter((x) => x.mount === "SMT" && x.side === input.passes[0].side && (x.kind === "can" || x.kind === "module" || x.kind === "power" || Math.max(x.lengthMm, x.widthMm) >= 15)) : [];
     stations.push({
       key: "reflow",

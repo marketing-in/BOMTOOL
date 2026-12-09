@@ -6,7 +6,7 @@ describe("reading a footprint name", () => {
   it("finds chip sizes in plain, KiCad and IPC-7351 names", () => {
     expect(signature("0603")).toEqual({ kind: "chip", size: "0603" });
     // A power transistor whose number names the board's package: the BoM's column is what is wrong.
-    expect(copperCheck({ pkg: "TO-252-3", catalogPkg: null, mpn: "IRF540NSTRLPBF", catalogConfirmed: true }, "TO-263")?.text).toBe("the pads are TO-263, BoM says TO-252-3 — the part number is a D2PAK: the BoM's package is wrong, the board is right");
+    expect(copperCheck({ pkg: "TO-252-3", catalogPkg: null, mpn: "IRF540NSTRLPBF", catalogConfirmed: true }, "TO-263")?.text).toBe("the pads are TO-263, BoM says TO-252-3 — the part number IRF540NSTRLPBF is a D2PAK: the BoM's package is wrong, the board is right");
     expect(copperCheck({ pkg: "TO-252-3", catalogPkg: null, mpn: "HOUSE-1", catalogConfirmed: true }, "TO-263")?.text).toBe("the pads are TO-263, BoM says TO-252-3");
     // A hyphen typed as a space.
     expect(signature("SOD -123")).toEqual({ kind: "named", name: "SOD-123" });
@@ -167,7 +167,8 @@ describe("values: a wrong value on the board is a mismatch, like a wrong footpri
   });
 
   it("says that values are what is wrong", () => {
-    expect(m.summary).toBe("10 of 14 designators match. 2 values differ between the BoM and the board · 2 to check by eye. 12 of the 14 values both name agree.");
+    // The two do-not-populate parts on the board are left out of the check, and the summary says so (Phase 85).
+    expect(m.summary).toBe("10 of 14 designators match. 2 values differ between the BoM and the board · 2 to check by eye. 12 of the 14 values both name agree. 2 excluded — do not populate.");
     expect(matchNote(m)).toBe("2 values do not match the board");
     expect(matchHeldNote(m)).toBe("Fix the values first");
   });
@@ -335,8 +336,10 @@ describe("the catalogue's package against the board, on its own", () => {
   it("stops when the matched part's package disagrees with the footprint, even if the BoM column agrees", () => {
     const m = matchFootprints([line(1, "L4", "C_1210", { mpn: "1143AA-722J", catalogPkg: "SMD 11.5x3.5 (2-pad)" }), line(2, "C1", "C_1210", { mpn: "GRM32ER71H106KA12L", catalogPkg: "0603" })], [at("L4", "C_1210"), at("C1", "C_1210")]);
     expect(m.refs[0].status).toBe("check");
-    expect(m.refs[1]).toMatchObject({ status: "mismatch", why: "footprint 1210, catalogue part GRM32ER71H106KA12L is 0603" });
-    expect(findMismatches(m, []).groups[0]).toMatchObject({ key: "footprint", items: [{ ref: "C1", detail: "board 1210 · catalogue part GRM32ER71H106KA12L is 0603" }] });
+    // The part number itself carries the size (GRM32 is a 1210): it says which side of the conflict is wrong (Phase 85).
+    const ruled = " — the part number GRM32ER71H106KA12L is a 1210: the catalogue's package is wrong, the board is right";
+    expect(m.refs[1]).toMatchObject({ status: "mismatch", why: `footprint 1210, catalogue part GRM32ER71H106KA12L is 0603${ruled}` });
+    expect(findMismatches(m, []).groups[0]).toMatchObject({ key: "footprint", items: [{ ref: "C1", detail: `board 1210 · catalogue part GRM32ER71H106KA12L is 0603${ruled}` }] });
   });
 
   it("only asks to confirm when the catalogue match is still our own guess", () => {
@@ -393,20 +396,20 @@ describe("no footprint named by the BoM or the board files (Phase 76)", () => {
   const placed = (copper: string | null) => ({ footprint: null, value: null, copper });
 
   it("the pads and the package the description names agree: a match", () => {
-    const j = judgeRef("C2", line({ description: "0.1UF ML CAP. 0805 25V X7R 10%", rawMpn: "HOUSE-C-1" }), placed("0805"));
+    const j = judgeRef("C12", line({ description: "47NF CER CAP. 0805 100V C0G 5%", rawMpn: "HOUSE-C-1" }), placed("0805"));
     expect(j.status).toBe("match");
     expect(j.why).toBe("the pads are 0805, as the line describes");
   });
 
   it("a part known by its number, on pads of a chip size a little longer than its body: a match", () => {
-    expect(judgeRef("C3", line({ description: "10MFD/16V TANT CAP, SIZE A", rawMpn: "TAJA106K016RNJ" }), placed("1206")).status).toBe("match");
+    expect(judgeRef("C13", line({ description: "TANTALUM 4.7UF 10V, CASE A", rawMpn: "TAJA475K010RNJ" }), placed("1206")).status).toBe("match");
     // The same part on pads far too long for it is still for a person to look at.
-    expect(judgeRef("C3", line({ description: "10MFD/16V TANT CAP, SIZE A", rawMpn: "TAJA106K016RNJ" }), placed("2512")).status).toBe("check");
+    expect(judgeRef("C13", line({ description: "TANTALUM 4.7UF 10V, CASE A", rawMpn: "TAJA475K010RNJ" }), placed("2512")).status).toBe("check");
   });
 
   it("the pads and the description disagree: a mismatch; nothing readable: to check", () => {
-    expect(judgeRef("U4", line({ description: "CD 4051, SO16, 150mil", rawMpn: "HOUSE-IC-1" }), placed("SOIC-14 1.27 mm")).status).toBe("mismatch");
-    expect(judgeRef("J9", line({ description: "3 PIN MALE CONNECTOR", rawMpn: "HOUSE-J-1" }), placed("1×3 through-hole, 2.54 mm")).status).toBe("check");
-    expect(judgeRef("C2", line({ description: "0.1UF ML CAP. 0805", rawMpn: "HOUSE-C-1" }), placed(null)).status).toBe("check");
+    expect(judgeRef("U17", line({ description: "SHIFT REG 4094, SO16, 150mil", rawMpn: "HOUSE-IC-1" }), placed("SOIC-14 1.27 mm")).status).toBe("mismatch");
+    expect(judgeRef("J14", line({ description: "3 PIN MALE CONNECTOR", rawMpn: "HOUSE-J-1" }), placed("1×3 through-hole, 2.54 mm")).status).toBe("check");
+    expect(judgeRef("C12", line({ description: "47NF CER CAP. 0805", rawMpn: "HOUSE-C-1" }), placed(null)).status).toBe("check");
   });
 });

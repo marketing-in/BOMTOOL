@@ -5,14 +5,14 @@ import { sectionStates, type StepFacts } from "@/lib/bom/workflow";
 import { matchFootprints, matchHeldNote, matchNote, waiveRefs, type FootprintMatch } from "@/lib/board/footprint-match";
 import { placementFit, type BoardFit } from "@/lib/board/placement-fit";
 import { copperPads, type CopperPads } from "@/lib/board/copper-pads";
-import { bodyFromFootprint, mountFromFootprint } from "@/lib/board/find-parts";
+import { bodyFromFootprint, madeFromBoard, mountFromFootprint } from "@/lib/board/find-parts";
 import { findMismatches, mismatchNote, type MismatchLineIn, type Mismatches } from "@/lib/bom/mismatch";
 import { SILK_READER, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
 import { getCache } from "@/server/sourcing/cache";
 import { boardHead, fullArtwork, slimArtwork } from "@/server/board-art";
 import { ensureAligned } from "@/server/placement-align";
 import { MANUAL, NOT_MANUAL } from "@/lib/board/manual-snap";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 
 /**
  * The board's file-placed parts on their pads by the current aligner, once per request: asked before anything reads
@@ -24,8 +24,10 @@ export const alignedOnce = cache(async (revisionId: string): Promise<void> => {
 });
 
 /**
- * A board whose parts were placed off its silkscreen by an older reader is read once more by the current one (the
- * reader's version is kept with the reading), so a saved BoM gets the better placing without being uploaded again.
+ * A board uploaded with its own BoM file whose parts were placed off its silkscreen by an older reader is read once
+ * more by the current one (the reader's version is kept with the reading), so a saved BoM gets the better placing
+ * without being uploaded again. A BoM made from the board itself only gets its marks (fiducials, test points) added:
+ * its lines came from that reading (src/server/up-to-date.ts, marksFromBoard).
  * Placements a file gave are never touched, and a board that failed to read is left alone.
  */
 async function silkReadAgain(revisionId: string): Promise<void> {
@@ -92,7 +94,7 @@ async function boardPads(revisionId: string): Promise<{ box: { x: number; y: num
 export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | null> => {
   await alignedOnce(revisionId);
   // Parts marked by hand stand on no pads of their own: a screw or a module is not checked against the copper.
-  const placements = await db.placement.findMany({ where: { revisionId, ...NOT_MANUAL }, select: { refDes: true, footprint: true, x: true, y: true, side: true, padLength: true, padWidth: true, copper: true } });
+  const placements = await db.placement.findMany({ where: { revisionId, ...NOT_MANUAL }, select: { refDes: true, footprint: true, x: true, y: true, cadX: true, cadY: true, side: true, padLength: true, padWidth: true, copper: true } });
   if (!placements.length) return null;
   const b = await boardPads(revisionId);
   if (!b) return null;
@@ -110,7 +112,8 @@ export const boardFitFor = cache(async (revisionId: string): Promise<BoardFit | 
       // A land read off the copper says how far its own pads reach: a transformer's pins sit far from its centre.
       const land = p.padLength && p.padWidth ? Math.hypot(p.padLength, p.padWidth) / 2 + 1 : 0;
       const reach = Math.max(land, unknown ? 12 : Math.hypot(body.length, body.width) / 2 + 1);
-      return { refDes: p.refDes, x: p.x, y: p.y, side: p.side, reach, tht: mountFromFootprint(p.footprint) === "THT" || /through-hole/.test(p.copper ?? "") };
+      // The file's own coordinates too: a miss is reported where the person finds it in their file, not in the Gerbers' frame.
+      return { refDes: p.refDes, x: p.x, y: p.y, fileX: p.cadX, fileY: p.cadY, side: p.side, reach, tht: mountFromFootprint(p.footprint) === "THT" || /through-hole/.test(p.copper ?? "") };
     }),
   });
 });
@@ -130,22 +133,25 @@ export const notProblemsFor = cache(async (revisionId: string): Promise<Map<stri
  */
 export const footprintMatchRawFor = cache(async (revisionId: string): Promise<FootprintMatch> => {
   await alignedOnce(revisionId);
-  const [lines, placements] = await Promise.all([
-    db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, refDes: true, rawPackage: true, rawMpn: true, rawValue: true, rawDescription: true, customerPartNumber: true, dnp: true, needsReview: true, partId: true, part: { select: { mpn: true, package: { select: { name: true } } } } } }),
+  const [lines, placements, rev] = await Promise.all([
+    db.bomLine.findMany({ where: { revisionId }, orderBy: { lineNo: "asc" }, select: { id: true, lineNo: true, refDes: true, rawPackage: true, rawMpn: true, rawValue: true, rawDescription: true, rawManufacturer: true, customerPartNumber: true, dnp: true, needsReview: true, partId: true, part: { select: { mpn: true, package: { select: { name: true } }, manufacturer: { select: { name: true } } } } } }),
     db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, x: true, y: true, side: true, value: true, copper: true, snap: true, pins: true, mount: true, padCount: true } }),
+    db.bomRevision.findUnique({ where: { id: revisionId }, select: { sourceFileName: true } }),
   ]);
   const fit = await boardFitFor(revisionId).catch(() => null);
   // Parts placed from the silkscreen and the pads: what that reading found for each, kept on the board.
   const silk = placements.some((p) => p.snap === "silk") ? silkRunOf((await db.boardModel.findUnique({ where: { revisionId }, select: { alignment: true } }))?.alignment) : null;
   const differs = new Set(silk?.mismatches.map((m) => m.refDes) ?? []);
   const unchecked = new Set(silk?.unchecked ?? []);
-  const designators = new Set(lines.flatMap((l) => expandRefDes(l.refDes).map((r) => r.toUpperCase())));
+  const designators = new Set(lines.flatMap((l) => boardRefs(l.refDes).map((r) => r.toUpperCase())));
   const match = matchFootprints(
     lines.map((l) => ({
       id: l.id,
       lineNo: l.lineNo,
       refDes: l.refDes,
       pkg: l.rawPackage?.trim() || l.part?.package?.name || null,
+      // The BoM's own package cell, apart from a catalogue package: a BoM with none says so on the step (Phase 85).
+      ownPkg: l.rawPackage,
       mpn: l.part?.mpn ?? l.rawMpn,
       dnp: l.dnp,
       value: l.rawValue,
@@ -156,6 +162,9 @@ export const footprintMatchRawFor = cache(async (revisionId: string): Promise<Fo
       catalogPkg: l.part?.package?.name ?? null,
       // An exact part number, or one a person chose, is confirmed; a fuzzy or parametric guess still needs review.
       catalogConfirmed: !!l.partId && !l.needsReview,
+      // Who makes it, for a part number whose case letter depends on the maker: the catalogue part's maker when the
+      // match is confirmed, else what the customer wrote.
+      maker: l.partId && !l.needsReview ? (l.part?.manufacturer?.name ?? l.rawManufacturer) : l.rawManufacturer,
       customerPn: l.customerPartNumber,
     })),
     placements
@@ -165,6 +174,8 @@ export const footprintMatchRawFor = cache(async (revisionId: string): Promise<Fo
       .map(({ snap, ...p }) => (snap === MANUAL ? { ...p, manual: true } : snap === "silk" ? { ...p, onPads: true, fits: differs.has(p.refDes) ? false : unchecked.has(p.refDes) || !silk ? null : true } : p)),
     fit,
     silk?.unlisted,
+    // A BoM the upload made from the board's own parts (Gerbers only): agreeing with it proves nothing.
+    { ownBom: madeFromBoard(rev?.sourceFileName) },
   );
   return match;
 });
@@ -195,12 +206,13 @@ export const mismatchesFor = cache(async (revisionId: string): Promise<Mismatche
  * every page of the BoM. Null when the revision does not exist.
  */
 export const workflowFor = cache(async (revisionId: string) => {
-  const [rev, unmatched, drafts, match] = await Promise.all([
+  const [rev, unmatched, dnpLines, drafts, match] = await Promise.all([
     db.bomRevision.findUnique({
       where: { id: revisionId },
-      select: { status: true, revision: true, bom: { select: { name: true } }, board: { select: { source: true } }, _count: { select: { lines: { where: { dnp: false } }, placements: true } } },
+      select: { status: true, revision: true, bom: { select: { name: true } }, board: { select: { source: true } }, _count: { select: { lines: true, placements: true } } },
     }),
     db.bomLine.count({ where: { revisionId, dnp: false, partId: null } }),
+    db.bomLine.count({ where: { revisionId, dnp: true } }),
     db.customerQuote.findMany({ where: { revisionId }, orderBy: { createdAt: "desc" }, select: { status: true, board: true, box: true } }),
     footprintMatchFor(revisionId),
   ]);
@@ -210,11 +222,13 @@ export const workflowFor = cache(async (revisionId: string) => {
   const facts: StepFacts = {
     mapped: rev.status !== "DRAFT",
     lines: rev._count.lines,
+    dnpLines,
     unmatched,
     gerbers: rev.board?.source === "gerber",
     placements: rev._count.placements,
-    match: rev.status === "DRAFT" ? null : { level: match.level, hasBoard: match.hasBoard, note: matchNote(match) },
-    mismatch: mm ? { level: mm.level, total: mm.total, note: mismatchNote(mm) } : null,
+    // A BoM read off the board with nothing found: neither done nor to do — there was nothing to check it against.
+    match: rev.status === "DRAFT" || match.level === "none" ? null : { level: match.level, hasBoard: match.hasBoard, note: matchNote(match) },
+    mismatch: mm && !(mm.ownBom && !mm.total) ? { level: mm.level, total: mm.total, note: mismatchNote(mm) } : null,
     draft: { board: !!draft?.board, box: !!draft?.box },
   };
   // Red: the BoM and the board disagree (a footprint or a value), so the machine check should wait.

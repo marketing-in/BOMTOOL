@@ -44,7 +44,8 @@ function contradicts(body: BodySpec, file: FiledPart | null | undefined): boolea
 /**
  * The part's package; else what the BoM line's own words describe (an aluminium can, a finned heatsink, a Mini-Fit
  * header — src/knowledge/part-bodies.ts); else what the copper under it reads as (a known package, or sized from its
- * pads); else the footprint's name. A footprint name we cannot size is a 3 × 3 mm guess the copper beats.
+ * pads); else the footprint's name. A footprint name we cannot size is a guess the copper beats: a 3 × 3 mm block, or
+ * the usual size of its kind (`assumed`).
  *
  * The land is what is built. A line the board contradicts is drawn from its land, not from its words: `offBom` — the
  * reading of the board reported the line (a description that slipped a row, a package from an older issue); or
@@ -82,9 +83,14 @@ export function drawnBody(a: { ref: string; pkg: Pkg; line: DrawnLine | null; fo
   const onLand = copper ? bodyOnLand(ref, copper) : null;
   if (onLand) return onLand;
   const fromName = footprint ? bodyFromFootprint(footprint, footprintKind(ref, footprint)) : null;
-  if (fromName && !(fromName.kind === "generic" && fromName.length === 3 && fromName.width === 3)) return fromName;
+  const block = !!fromName && fromName.kind === "generic" && fromName.length === 3 && fromName.width === 3;
+  if (fromName && !block && !fromName.assumed) return fromName;
+  // A name that gives no size ("C", "R_SMD") is drawn at its kind's usual size: the land under the part, when it reads
+  // as a package, is what is built, and the aligner sets the part's pins on that land's pads.
   const read = fromCopper();
   if (read) return read;
+  // Read from nothing else, the usual size stays — marked, so it is never taken for the part's size.
+  if (fromName && !block) return fromName;
   // A catalogue part with no package: its category says what it looks like (a connector, a relay, a can).
   if (p) return bodyFor(null, { category: p.category.slug, mpn: p.mpn });
   // Nothing describes it (a custom inductor on four holes, a designator the BoM does not list): a guessed 3 × 3 mm

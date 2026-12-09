@@ -10,7 +10,9 @@ export async function getReverse(revisionId: string) {
   const joints = countJoints(b.assembly.parts);
   // A line made from the Gerbers alone carries a placeholder description until someone chooses its part.
   const isGuess = (p: (typeof b.viewer.parts)[number]) => !p.partId && !p.mpn && (!p.description || /guessed from the gerber|not in the files/i.test(p.description));
-  const parts: RePart[] = b.viewer.parts.map((p) => ({
+  // A fiducial, a test point or a bare pad is no part of the product: neither fitted nor "not populated". Only the
+  // parts go in, so the do-not-populate count is the parts whose BoM line says so (Phase 85).
+  const parts: RePart[] = b.viewer.parts.filter((p) => !p.mark).map((p) => ({
     refDes: p.refDes,
     mpn: p.mpn,
     manufacturer: p.manufacturer,

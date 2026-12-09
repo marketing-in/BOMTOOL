@@ -51,7 +51,15 @@ function pinsFrom(pkg){const m=pkg.match(/(?:SOIC|SO|SOP|SSOP|TSSOP|MSOP|QFN|DFN
 
 // Returns [w,d,h,leads,shape] for a package / footprint name. leads: 'dual' (pins on ±X), 'quad',
 // 'ends' (two terminals along X), 'tht', 'none'. shape: 'box' or 'cyl'.
-export function packageSize(pkg='',type='other'){
+export function packageSize(pkg='',type='other'){return sizeFromName(pkg,type)||kindSize(type)}
+
+// (EMS platform) The usual body of a kind of part, for a name that says nothing of its size ("C", "R_SMD"): a guess,
+// which callers mark as one (src/lib/board/find-parts.ts) so it is never read as the part's size.
+const KIND_SIZES={chip:[5,5,1.2,'dual','box'],transistor:[1.3,2.9,1,'dual','box'],diode:[2.7,1.6,1.1,'ends','box'],led:[1.6,.8,.6,'ends','box'],capacitor:[1.6,.8,.8,'ends','box'],resistor:[1.6,.8,.45,'ends','box'],inductor:[3,3,1.5,'ends','box'],connector:[6,4,5,'none','box'],crystal:[5,3.2,1,'none','box'],switch:[6,6,3.5,'none','box'],fuse:[3.2,1.6,.6,'ends','box'],module:[16,20,3,'none','box'],other:[3,3,1.5,'none','box']};
+export function kindSize(type='other'){return [...(KIND_SIZES[type]||KIND_SIZES.other)]}
+
+// (EMS platform) packageSize's reading of the name alone: null when the name gives no size.
+export function sizeFromName(pkg='',type='other'){
  // Library prefixes ("Package_SO:") are dropped and separators become spaces so \b matches.
  const p=String(pkg).toUpperCase().replace(/^.*?:/,'').replace(/[_:,]/g,' ').trim();
  const dims=p.match(/(?:^|[^0-9.])(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)(?:X(\d+(?:\.\d+)?))?\s?MM/);
@@ -75,7 +83,7 @@ export function packageSize(pkg='',type='other'){
  if(radial&&/RADIAL|ELEC|\bCP\b|DISC|CAP|LED|\bL\b|INDUCTOR|BUZZER/.test(p)){const dia=+radial[1];const h=radial[2]?+radial[2]:dia*1.1;return [dia,dia,Math.min(12,h),'none','cyl']}
  const xyz=explicit||(()=>{const m=p.match(/(?:^|[^0-9.])(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)(?![0-9.])/);return m&&+m[1]<=80&&+m[2]<=80?[+m[1],+m[2]]:null})();
  if(xyz){const [w,d]=xyz;const h=dims?.[3]?Math.min(12,+dims[3]):type==='chip'?1.2:Math.max(.4,Math.min(4,Math.min(w,d)*.45));return [w,d,h,type==='chip'?'dual':['capacitor','resistor','diode','inductor','fuse','led','crystal'].includes(type)?'ends':'none','box']}
- return {chip:[5,5,1.2,'dual','box'],transistor:[1.3,2.9,1,'dual','box'],diode:[2.7,1.6,1.1,'ends','box'],led:[1.6,.8,.6,'ends','box'],capacitor:[1.6,.8,.8,'ends','box'],resistor:[1.6,.8,.45,'ends','box'],inductor:[3,3,1.5,'ends','box'],connector:[6,4,5,'none','box'],crystal:[5,3.2,1,'none','box'],switch:[6,6,3.5,'none','box'],fuse:[3.2,1.6,.6,'ends','box'],module:[16,20,3,'none','box'],other:[3,3,1.5,'none','box']}[type]||[3,3,1.5,'none','box'];
+ return null;
 }
 
 // Capacitor bodies at their real size. Ceramic chips keep their case code; electrolytics, tantalums and

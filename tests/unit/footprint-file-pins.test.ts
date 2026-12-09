@@ -12,29 +12,29 @@ const line = (description: string, extra: Partial<MatchLineIn> = {}): MatchLineI
 
 describe("the file's pin count and mount against the part the line describes", () => {
   it("is a match when the pins, the mount and the land all agree", () => {
-    const j = judgeRef("Q1", line("IRF 530N N-CHANNEL MOSFET TO 220"), { footprint: null, copper: "1×3 through-hole, 2.54 mm", pins: 3, mount: "THT", padCount: 3 });
+    const j = judgeRef("Q1", line("MOSFET N-CH 55V 49A TO 220"), { footprint: null, copper: "1×3 through-hole, 2.54 mm", pins: 3, mount: "THT", padCount: 3 });
     expect(j.status).toBe("match");
     expect(j.why).toMatch(/3 pins, through-hole/);
-    const sot = judgeRef("Q2", line("BC 848 NPN SOT 23"), { footprint: null, copper: "SOT-23", pins: 3, mount: "SMD", padCount: 3 });
+    const sot = judgeRef("Q2", line("NPN SWITCHING TRANSISTOR SOT 23"), { footprint: null, copper: "SOT-23", pins: 3, mount: "SMD", padCount: 3 });
     expect(sot.status).toBe("match");
   });
 
   it("stays to check when the file says another mount, or the land has another count of pads", () => {
-    expect(judgeRef("Q1", line("IRF 530N N-CHANNEL MOSFET TO 220"), { footprint: null, copper: "3 pads", pins: 3, mount: "SMD", padCount: 3 }).status).toBe("check");
+    expect(judgeRef("Q1", line("MOSFET N-CH 55V 49A TO 220"), { footprint: null, copper: "3 pads", pins: 3, mount: "SMD", padCount: 3 }).status).toBe("check");
     // The part stands on two pads of a five-pin land: it is not on its own land.
-    expect(fileAgrees(line("IRF 530N N-CHANNEL MOSFET TO 220"), { pins: 3, mount: "THT", copper: "2 through-hole pads", padCount: 2 })).toBeNull();
+    expect(fileAgrees(line("MOSFET N-CH 55V 49A TO 220"), { pins: 3, mount: "THT", copper: "2 through-hole pads", padCount: 2 })).toBeNull();
     // Drilled pads under a part the file calls surface-mount.
-    expect(fileAgrees(line("BC 848 NPN SOT 23"), { pins: 3, mount: "SMD", copper: "3 through-hole pads", padCount: 3 })).toBeNull();
+    expect(fileAgrees(line("NPN SWITCHING TRANSISTOR SOT 23"), { pins: 3, mount: "SMD", copper: "3 through-hole pads", padCount: 3 })).toBeNull();
   });
 
   it("says nothing without the file's pin count, or a land under the part, or a part the rules know", () => {
-    expect(fileAgrees(line("BC 848 NPN SOT 23"), { pins: null, mount: "SMD", copper: "SOT-23", padCount: 3 })).toBeNull();
-    expect(fileAgrees(line("BC 848 NPN SOT 23"), { pins: 3, mount: "SMD", copper: null, padCount: null })).toBeNull();
+    expect(fileAgrees(line("NPN SWITCHING TRANSISTOR SOT 23"), { pins: null, mount: "SMD", copper: "SOT-23", padCount: 3 })).toBeNull();
+    expect(fileAgrees(line("NPN SWITCHING TRANSISTOR SOT 23"), { pins: 3, mount: "SMD", copper: null, padCount: null })).toBeNull();
     expect(fileAgrees(line("CUSTOM ASSEMBLY"), { pins: 3, mount: "SMD", copper: "SOT-23", padCount: 3 })).toBeNull();
   });
 
   it("reads the mount from the line's words when the part rules do not say", () => {
-    expect(lineMount(null, "4.7E 2W TH 5% MFR RESISTOR")).toBe("THT");
+    expect(lineMount(null, "56E 3W TH 5% CFR RESISTOR")).toBe("THT");
     expect(lineMount(null, "SCHOTTKY DIODE 1A SURFACE MOUNT")).toBe("SMD");
     expect(lineMount(null, "FERRITE BEAD")).toBeNull();
   });
@@ -58,15 +58,15 @@ describe("the file's pin count and mount against the part the line describes", (
 
 describe("an electrolytic written maker's word first", () => {
   it("is a radial can on two leads, or an SMD can when the line says so", () => {
-    expect(bodyForLine({ description: "ELECT. CAP (R) 22MFD/35V" })).toMatchObject({ kind: "can", shape: "electrolytic", pins: 2 });
-    expect(bodyForLine({ description: "ELECT. CAP SMD 22MFD/35V" })).toMatchObject({ kind: "can", shape: "smdcan" });
-    expect(judgeRef("C7", line("ELECT. CAP (R) 22MFD/35V"), { footprint: null, copper: "1×2 through-hole, 2.54 mm", pins: 2, mount: "THT", padCount: 2 }).status).toBe("match");
+    expect(bodyForLine({ description: "ELECT. CAP 47MFD/63V" })).toMatchObject({ kind: "can", shape: "electrolytic", pins: 2 });
+    expect(bodyForLine({ description: "ELECT. CAP SMD 47MFD/63V" })).toMatchObject({ kind: "can", shape: "smdcan" });
+    expect(judgeRef("C7", line("ELECT. CAP 47MFD/63V"), { footprint: null, copper: "1×2 through-hole, 2.54 mm", pins: 2, mount: "THT", padCount: 2 }).status).toBe("match");
   });
 });
 
 describe("a package's width in the words", () => {
   it("is not read as its pin count", () => {
-    const s = signature("RS232 DRIVER SOIC 150 mil SOIC 16 PIN");
+    const s = signature("DIGITAL ISOLATOR SOIC 300 mil SOIC 16 PIN");
     expect(s && signatureLabel(s)).toBe("SOIC-16");
     expect(signature("SOIC 300MIL")).toBeNull();
     expect(signatureLabel(signature("SOIC-8 3.9mm")!)).toBe("SOIC-8");

@@ -5,19 +5,20 @@ give a list on the site so the user can select it; only place the default".
 
 ## What the BoMs do
 
-House BoMs such as DG400's give two part numbers on each line: "MFG Part number" (with its maker in the cell, "TEXAS /
-SN74HC00DRG4"), "Make", and a second "MPN" column ("74HC00D", by the maker in the Make column). The second column was
+Some house BoMs (a customer's production boards among them) give two part numbers on each line: "MFG Part number"
+(with its maker in the cell, "TEXAS / SN74LVC2G14DBVR"), "Make", and a second "MPN" column ("74LVC2G14GV", by the maker
+in the Make column). The second column was
 left unread, so there was nothing to choose from.
 
 ## Now
 
 - A second part-number column beside the first is read as the line's alternates (the other part for the same places).
-- The maker the part-number cell names ("TEXAS / …", "IR(Infineon) / …", "Onsemi, MPN: …") is that part's; the maker
+- The maker the part-number cell names ("TEXAS / …", "Diodes(Zetex) / …", "Rohm, MPN: …") is that part's; the maker
   column's, when it is another, is the second part's.
 - One part is placed on each designator: the one chosen, else the first (the default). "Choose the part" on the
   footprint check lists every line that offers more than one, the placed one ticked ("default" until someone chooses),
   searchable by designator or part number, twelve shown until "Show all".
-- On the customer's files: 49 of the HV BoM's 182 lines and 47 of the motherboard's 133 offer a second part number
+- On the customer's files: 49 of board A's 182 lines and 47 of board B's 133 (Phase 71) offer a second part number
   (the rest give the same one twice).
 
 ## Tests

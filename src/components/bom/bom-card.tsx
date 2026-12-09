@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { ArrowRight, CircuitBoard, BadgeCheck, Banknote, Check, Layers, Leaf, PackageCheck, ShieldCheck, type LucideIcon } from "lucide-react";
-import type { BomCardData } from "@/server/bom-cards";
+import { cardProgress, type BomCardData } from "@/server/bom-cards";
 import { SCORE_KEYS, SCORE_LABEL, type ScoreKey, type Scores } from "@/lib/bom/scores";
 import { scoreToRisk } from "@/lib/risk";
 import { RiskDot } from "@/components/data/badges";
-import { BoardIso } from "@/components/viz/board-iso";
+import { BoardIsoLazy } from "@/components/viz/board-iso-lazy";
 import { BomCardDelete } from "@/components/bom/delete-controls";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +81,32 @@ function StepBar({ id, progress, className }: { id: string; progress: NonNullabl
   );
 }
 
+/** The step bar of a card that came without its progress: worked out here, after the card itself is on screen (D-35). */
+async function StepBarLater({ id, stamp, className }: { id: string; stamp: string | null; className?: string }) {
+  const progress = await cardProgress(id, stamp);
+  return progress ? <StepBar id={id} progress={progress} className={className} /> : null;
+}
+
+/** The place the step bar will take, the same height, while it is worked out. */
+function StepBarWaiting({ className }: { className?: string }) {
+  return (
+    <div className={className ?? "mt-4"} role="status" aria-label="Working out the steps">
+      <div className="h-1.5 animate-pulse rounded-full bg-muted motion-reduce:animate-none" />
+      <div className="mt-1.5 h-4 text-xs text-muted-foreground">Checking the steps…</div>
+    </div>
+  );
+}
+
+function Steps({ b, className }: { b: BomCardData; className?: string }) {
+  if (b.progress) return <StepBar id={b.id} progress={b.progress} className={className} />;
+  if (!b.rich) return null;
+  return (
+    <Suspense fallback={<StepBarWaiting className={className} />}>
+      <StepBarLater id={b.id} stamp={b.stamp} className={className} />
+    </Suspense>
+  );
+}
+
 /**
  * One BoM revision as a card (Phase 26), the same on the BoM list and on Home: the board itself drawn from the
  * Gerbers, how far the job has got through its steps and what comes next, the five scores as small bars, and
@@ -92,7 +119,7 @@ export function BomCard({ b, compact, manage }: { b: BomCardData; /** One slim r
       <article className="group relative flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors duration-150 hover:border-primary/40">
         <div className="hidden w-24 shrink-0 rounded-lg bg-muted/60 p-2 sm:block">
           {b.board ? (
-            <BoardIso revisionId={b.id} width={b.board.width} height={b.board.height} thickness={b.board.thickness} artwork={b.board.artwork} maskColor={b.board.maskColor} parts={b.board.parts} label={`${b.name} in 3D`} className="max-h-20" />
+            <BoardIsoLazy revisionId={b.id} width={b.board.width} height={b.board.height} thickness={b.board.thickness} artwork={b.board.artwork} maskColor={b.board.maskColor} parts={b.board.parts} label={`${b.name} in 3D`} className="max-h-20" />
           ) : (
             <CircuitBoard className="mx-auto size-10 text-muted-foreground/60" strokeWidth={1} aria-hidden />
           )}
@@ -112,7 +139,7 @@ export function BomCard({ b, compact, manage }: { b: BomCardData; /** One slim r
             {b.issues ? <li className="inline-flex items-center gap-1.5"><RiskDot level="amber" /><span className="num font-medium text-foreground">{b.issues}</span> to review</li> : null}
             {!b.board ? <li>No Gerbers yet</li> : null}
           </ul>
-          {b.progress ? <StepBar id={b.id} progress={b.progress} className="mt-2" /> : null}
+          <Steps b={b} className="mt-2" />
         </div>
       </article>
     );
@@ -122,7 +149,7 @@ export function BomCard({ b, compact, manage }: { b: BomCardData; /** One slim r
       <div className="flex flex-col gap-4">
         <div className="flex h-36 w-full shrink-0 items-center justify-center rounded-lg bg-muted/60 p-3">
           {b.board ? (
-            <BoardIso revisionId={b.id} width={b.board.width} height={b.board.height} thickness={b.board.thickness} artwork={b.board.artwork} maskColor={b.board.maskColor} parts={b.board.parts} label={`${b.name} in 3D`} className="h-28 w-auto max-w-full" />
+            <BoardIsoLazy revisionId={b.id} width={b.board.width} height={b.board.height} thickness={b.board.thickness} artwork={b.board.artwork} maskColor={b.board.maskColor} parts={b.board.parts} label={`${b.name} in 3D`} className="h-28 w-auto max-w-full" />
           ) : (
             <div className="text-center">
               <CircuitBoard className="mx-auto size-12 text-muted-foreground/50" strokeWidth={1} aria-hidden />
@@ -151,7 +178,7 @@ export function BomCard({ b, compact, manage }: { b: BomCardData; /** One slim r
         </div>
       </div>
 
-      {b.progress ? <StepBar id={b.id} progress={b.progress} /> : null}
+      <Steps b={b} />
 
       <div className="mt-3 flex items-end justify-between gap-3 border-t pt-3">
         {b.scores ? <ScoreBars scores={b.scores} /> : <span className="text-xs text-risk-amber">{draft ? "Columns still to map" : "Not scored yet"}</span>}

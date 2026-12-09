@@ -9,16 +9,19 @@
  */
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { LINES } from "../prisma/seed-data/factory";
+import { keepLineMarks } from "../src/lib/ops/machines";
 
 async function main() {
   const db = new PrismaClient();
   try {
     for (const [i, l] of LINES.entries()) {
+      // The marks a person set on the Lines page (leaded solder, IPC class 3) are not in the plant file: they stay.
+      const before = await db.line.findUnique({ where: { code: l.code }, select: { capability: true } });
       const data = {
         name: l.name,
         type: l.type,
         description: l.description,
-        capability: l.capability as Prisma.InputJsonValue,
+        capability: keepLineMarks(before?.capability, l.capability as Record<string, unknown>) as Prisma.InputJsonValue,
         capacityCph: l.capacityCph ?? null,
         feederSlots: l.feederSlots ?? null,
         shiftsPerDay: l.shiftsPerDay,

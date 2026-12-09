@@ -113,6 +113,11 @@ export type BodySpec = {
    * for it (src/lib/board/drawn-body.ts).
    */
   noPins?: boolean;
+  /**
+   * The size is only the usual one for the part's kind: no library knew the footprint and its name gives no size
+   * ("C", "R_SMD"). Drawn, but never read as the part's size (src/lib/ops/chip-size.ts).
+   */
+  assumed?: true;
 };
 
 /** Shapes that are mechanical parts: no pads, no leads, not soldered, not compared with a land. */
@@ -275,7 +280,7 @@ export function headerOnCopper(body: BodySpec, copper: Pick<CopperFacts, "label"
   if (!grid) return body;
   const [rows, cols, at] = [Number(grid[1]), Number(grid[2]), Number(grid[3])];
   const r2 = (v: number) => Math.round(v * 100) / 100;
-  // A strip sold long to be cut to the board ("1 X 40 BERG STICK", a fraction of a strip per board): as many posts as
+  // A strip sold long to be cut to the board ("1 X 36 BERG STRIP", a fraction of a strip per board): as many posts as
   // the land has holes, in its own rows and at its own pitch. A header of a set count (12 ways) on fewer holes is
   // another matter — left as it is, for the footprint check to report.
   if (body.pins >= 20 && rows === Math.round(body.width / pitch) && rows * cols < body.pins && Math.abs(at - pitch) <= 0.1) return { ...body, length: r2(cols * pitch), width: r2(rows * pitch), pins: rows * cols };

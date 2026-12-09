@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { lineTimeFor } from "@/server/line-time";
+import { chooseLines, lotHoursOn, type LineOffer } from "@/lib/ops/line-time";
 import { getWorkWeek } from "@/lib/prefs";
 import { weekLabel, weekValue } from "@/lib/ops/work-calendar";
 import { WorkWeekPicker } from "@/components/ops/work-week-picker";
@@ -49,10 +50,21 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
   const canEdit = can(user.role, "lines.write");
   const canQty = can(user.role, "bom.write");
   const placements = t.job.sides.reduce((s, x) => s + x.placements, 0);
-  const best = [...t.estimates]
-    .map((e) => ({ e, now: t.now.find((n) => n.lineId === e.lineId)!, fit: t.plant.lines.find((l) => l.lineId === e.lineId)?.level }))
-    .filter((x) => x.fit === "green" || x.fit === "amber")
-    .sort((a, b) => a.now.finishAt.getTime() - b.now.finishAt.getTime())[0];
+  // Two answers, each named (fix workbook D-20): the line the route plans the job on (the price and the shifts follow
+  // it), and the line that would finish this lot first with what the lines are running now. "Planned" is the route's
+  // own line (review finding 64), not the machine check's best fit — the panel names that one apart when it differs.
+  const offers: LineOffer[] = t.estimates.map((e) => {
+    const now = t.now.find((n) => n.lineId === e.lineId)!;
+    const check = t.plant.lines.find((l) => l.lineId === e.lineId);
+    const fit = check?.level;
+    // A line not marked "yes" for what the job asks (leaded solder, IPC class 3) is not offered, however soon it is
+    // free: the one rule's answer (lineMayTake, src/lib/ops/machines.ts), as the schedule goes by.
+    return { lineId: e.lineId, code: e.code, fits: (fit === "green" || fit === "amber") && check?.take.answer === "yes", hours: lotHoursOn(e), freeAt: now.freeAt, finishAt: now.finishAt };
+  });
+  const pick = chooseLines(offers, t.plant.planned.smt);
+  const first = pick.earliest;
+  const firstE = first ? t.estimates.find((e) => e.lineId === first.lineId)! : null;
+  const sooner = first && pick.planned ? (pick.planned.finishAt.getTime() - first.finishAt.getTime()) / 86_400_000 : 0;
 
   return (
     <div className="space-y-5">
@@ -63,16 +75,25 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
         actions={<BuildQtyPicker revisionId={id} quantities={t.quantities} current={t.qty} disabled={!canQty} />}
       />
 
-      {best ? (
-        <Figures
-          label="Earliest finish"
-          items={[
-            { label: "Best line", value: best.e.code },
-            { label: "Running time", value: h1(best.e.fromHistory?.totalHours ?? best.e.totalHours), unit: "h" },
-            { label: "Line free", value: when(best.now.freeAt) },
-            { label: "Lot finishes", value: when(best.now.finishAt) },
-          ]}
-        />
+      {first && firstE ? (
+        <div>
+          {/* Every figure says its line and what it holds, so it is not read against another step's (D-19). */}
+          <Figures
+            label="Earliest finish"
+            items={[
+              { label: "Earliest finish", value: first.code, note: pick.same ? "the planned line" : undefined },
+              { label: `Lot time on ${first.code}`, value: h1(first.hours), unit: "h", note: `SMT ${h1(firstE.smtHours)} h + other stages ${h1(firstE.otherHours)} h`, title: "The whole lot on this line: SMT set-up and running, then through-hole, test and packing." },
+              { label: `${first.code} free`, value: when(first.freeAt) },
+              { label: "Lot finishes", value: when(first.finishAt) },
+            ]}
+          />
+          {pick.planned && !pick.same ? (
+            <p className="mt-3 max-w-prose text-sm text-muted-foreground">
+              The route and the price are planned on <span className="font-medium text-foreground">{pick.planned.code}</span>: <span className="num">{h1(pick.planned.hours)}</span> h, done {when(pick.planned.finishAt)}.{" "}
+              <span className="font-medium text-foreground">{first.code}</span> would finish {sooner >= 1 ? <><span className="num">{h1(sooner)}</span> days</> : "a little"} sooner.
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       {/* The plant's weekly holidays: ticking one moves "line free" and "lot finishes" to working days (Phase 81). */}
@@ -81,7 +102,7 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
         <span className="text-sm text-muted-foreground">{weekLabel(week)} · finish dates count working days only</span>
       </div>
 
-      <LineFitPanel plant={t.plant} canEdit={canEdit} />
+      <LineFitPanel plant={t.plant} canEdit={canEdit} earliest={pick.same ? null : first?.code} />
 
       <Fold title="Machine details" note={canEdit ? <Link href="/operations/lines" className="underline decoration-border hover:decoration-foreground">Edit</Link> : undefined}>
         <div className="overflow-x-auto">
@@ -133,21 +154,24 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
       <Fold
         title="Running time on each line"
         note={`${t.qty.toLocaleString("en-IN")} boards · ${h1(t.rates.hoursPerShift)} h a shift`}
-        hint={`Estimate: placements ÷ (line CPH × ${Math.round(t.rates.smtEfficiency * 100)} % efficiency), at least ${t.rates.smtMinCycleSec} s a side, plus ${t.rates.smtSetupHoursPerSide} h set-up a side and the lot's through-hole, test and box hours. From older jobs: the whole lot at the seconds per placement the line really took on finished work orders.`}
+        hint={`Estimate: placements ÷ the line's placement rate (measured on our floor where it is on file, else rated CPH × ${Math.round(t.rates.smtEfficiency * 100)} % efficiency), at least ${t.rates.smtMinCycleSec} s a side, plus ${t.rates.smtSetupHoursPerSide} h set-up a side and the lot's through-hole, test and packing hours. Days and dates: SMT on the line's shifts, then each other stage on its own line's shifts. Older jobs: the whole lot at the seconds per placement the line took on finished work orders — a comparison, it moves no date.`}
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[56rem] text-sm">
+          <table className="w-full min-w-[68rem] text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
                 <th className="py-2 pr-4 font-medium">Line</th>
                 <th className="py-2 pr-4 font-medium">Fit</th>
+                <th className="py-2 pr-4 text-right font-medium">Placements / h</th>
                 <th className="py-2 pr-4 text-right font-medium">s / board</th>
                 <th className="py-2 pr-4 text-right font-medium">Set-up h</th>
                 <th className="py-2 pr-4 text-right font-medium">SMT h</th>
-                <th className="py-2 pr-4 text-right font-medium">Lot h (estimate)</th>
-                <th className="py-2 pr-4 text-right font-medium">Lot h (from older jobs)</th>
-                <th className="py-2 pr-4 text-right font-medium">Working days</th>
-                <th className="py-2 text-right font-medium">Lot done</th>
+                <th className="py-2 pr-4 text-right font-medium">Other stages h</th>
+                <th className="py-2 pr-4 text-right font-medium">Lot h</th>
+                <th className="py-2 pr-4 text-right font-medium" title="SMT on this line's shifts, then through-hole, test, box build and packing each on its own line's shifts — as step 7 counts them.">Working days</th>
+                <th className="py-2 pr-4 text-right font-medium">Line free</th>
+                <th className="py-2 pr-4 text-right font-medium">Lot done</th>
+                <th className="py-2 text-right font-medium" title="For comparison: it moves no date.">Older jobs, lot h</th>
               </tr>
             </thead>
             <tbody>
@@ -155,23 +179,31 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
                 const fit = t.plant.lines.find((l) => l.lineId === e.lineId)?.level ?? "na";
                 return (
                   <tr key={e.lineId} className="border-b">
-                    <td className="py-2 pr-4 font-medium">{e.code}</td>
+                    <td className="py-2 pr-4 font-medium whitespace-nowrap">
+                      {e.code}
+                      {e.code === pick.planned?.code ? <span className="ml-2 text-xs font-normal text-muted-foreground">planned</span> : null}
+                      {e.lineId === first?.lineId ? <span className="ml-2 text-xs font-normal text-muted-foreground">earliest</span> : null}
+                    </td>
                     <td className={cn("py-2 pr-4 text-xs font-medium", fit === "green" ? "text-risk-green" : fit === "amber" ? "text-risk-amber" : fit === "red" ? "text-risk-red" : "text-muted-foreground")}>
                       {fit === "green" ? "Fits" : fit === "amber" ? "Check" : fit === "red" ? "Does not fit" : "—"}
                     </td>
+                    <td className="num py-2 pr-4 text-right whitespace-nowrap">{e.cph ? <>{e.cph.toLocaleString("en-IN")} <span className="text-xs text-muted-foreground">{e.cphBasis}</span></> : "—"}</td>
                     <td className="num py-2 pr-4 text-right">{h1(e.secondsPerBoard)}</td>
                     <td className="num py-2 pr-4 text-right">{h1(e.setupHours)}</td>
                     <td className="num py-2 pr-4 text-right">{h1(e.smtHours)}</td>
+                    <td className="num py-2 pr-4 text-right">{h1(e.otherHours)}</td>
                     <td className="num py-2 pr-4 text-right font-medium">{h1(e.totalHours)}</td>
-                    <td className="num py-2 pr-4 text-right">{e.fromHistory ? <span title={`${e.fromHistory.jobs} finished job(s) at ${e.fromHistory.secondsPerPlacement} s a placement, whole lot`}>{h1(e.fromHistory.totalHours)}</span> : <span className="text-muted-foreground">no history</span>}</td>
                     <td className="num py-2 pr-4 text-right">{h1(e.days)}</td>
-                    <td className="py-2 text-right whitespace-nowrap">{when(t.now.find((n) => n.lineId === e.lineId)?.finishAt ?? null)}</td>
+                    <td className="py-2 pr-4 text-right whitespace-nowrap">{when(t.now.find((n) => n.lineId === e.lineId)?.freeAt ?? null)}</td>
+                    <td className="py-2 pr-4 text-right whitespace-nowrap">{when(t.now.find((n) => n.lineId === e.lineId)?.finishAt ?? null)}</td>
+                    <td className="num py-2 text-right">{e.fromHistory ? <span title={`${e.fromHistory.jobs} finished job(s) on this line at ${e.fromHistory.secondsPerPlacement} s a placement, whole lot. For comparison: it moves no date.`}>{h1(e.fromHistory.totalHours)}</span> : <span className="text-muted-foreground">none</span>}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
+        <p className="mt-3 text-xs text-muted-foreground">One estimate dates every line, from when the line is free. A later date on a faster line is its queue — see Lines now.</p>
       </Fold>
 
       <Fold title="Older projects" note={<span className="num">{t.history.length}</span>}>

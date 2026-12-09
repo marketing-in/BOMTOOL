@@ -53,7 +53,7 @@ export default async function HomePage() {
     getAlerts(),
     Promise.all(ALL_ADAPTERS.map(async (a) => ({ a, s: await adapterStatus(a) }))),
     db.jobRun.findFirst({ where: { kind: { in: ["refresh.hot", "refresh.full"] }, status: "DONE" }, orderBy: { startedAt: "desc" }, select: { finishedAt: true, startedAt: true } }),
-    bomCards(4),
+    bomCards(4, { progress: "later" }),
   ]);
   const mock = mockEnabled();
   const now = new Date();

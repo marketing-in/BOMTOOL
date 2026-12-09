@@ -122,7 +122,7 @@ function headerGrid(l: BodyLine): { rows: number; cols: number } | null {
  * Pin count written beside a package word: "144LQFP", "LQFP-144", "8-SOIC", "SO8", "SO-N8", "SOIC 16 PIN". A number
  * joined to the word says it surest ("SOP14", "8-SOIC"); one a space away only when nothing joined says otherwise —
  * after the word only when it ends there or "PIN" follows ("SOIC 16 PIN", not "SOIC 150 MIL", not "SOIC 2 CHANNEL"),
- * before it only as the last resort ("IC 74 HC 00 SOP14" is a 14-pin part, not a 0-pin one).
+ * before it only as the last resort ("XOR 74 HC 86 SOP14" is a 14-pin part, not an 86-pin one).
  */
 function pinsBeside(t: string, word: string): number | null {
   const joinedAfter = t.match(new RegExp(`(?:^|[^A-Z])(?:${word})[-_]?[GNW]?[-_]?(\\d{1,3})(?![0-9.]|X|\\s?MIL)`));
@@ -239,7 +239,7 @@ const eia = (code: string): string | null => (CHIP[code] ? code : (METRIC_CHIP[c
  * with a unit after them are a value ("2220PF", "1206 OHM"), and of several sizes the last is the case — the value
  * comes first in a description.
  */
-// A dot after a word is no decimal point: "ML CAP.0805" is an 0805, "1.0805" is not.
+// A dot after a word is no decimal point: "CER CAP.0805" is an 0805, "1.0805" is not.
 const CHIP_SIZE = new RegExp(`(?:^|[^0-9.]|(?<=[A-Z]\\.))(${CHIP_CODES})(?![0-9]|(?:[PNUM\u00B5][FH]|[KM]?HZ|MM|PPM)\\b|\\s?[KMR]?\\s?OHMS?\\b)`, "g");
 const chipCode = (t: string): string | null => [...t.matchAll(CHIP_SIZE)].pop()?.[1] ?? null;
 
@@ -582,21 +582,31 @@ const axialDiode = (pkg: keyof typeof AXIAL_DIODES): BodySpec => {
  * The package a power transistor's part number names. Makers of MOSFETs, IGBTs and Darlingtons put the package in
  * the letters of the number, and a BoM's package column is typed by hand: where the two disagree the number is the
  * part that will be bought. [pattern on the part number, package].
+ *
+ * A pattern follows the maker's transistor numbering, not the prefix alone: the same prefix is on other parts (ST's
+ * STP16… LED drivers come in SO and TSSOP cases), and a number the pattern does not fit names no package here.
  */
+/**
+ * The figures of a plain HEXFET number (IRF540, IRL3705) of the families sold in TO-220: three figures from 5 to 8
+ * (IRF1xx – 4xx are TO-3 cans), four figures 1xxx – 4xxx, 52xx / 53xx and 95xx / 96xx. IRF58xx, IRF93xx, IRF94xx and
+ * IRF99xx are small-outline parts, IRF6… to IRF8… DirectFET and SO-8: none of these.
+ */
+const IR_PLAIN = "(?:[5-8]\\d{2}|[1-4]\\d{3}|5[23]\\d{2}|9[56]\\d{2})";
 const POWER_BY_NUMBER: [RegExp, "D2PAK" | "DPAK" | "TO-220" | "TO-247" | "SOT-223"][] = [
   // Infineon / International Rectifier HEXFETs: IRFR / IRLR DPAK, IRFS / IRLS and a trailing S (IRF540NS) D2PAK,
   // IRFB / IRLB and the plain number TO-220, IRFP TO-247.
   [/^IR[FL]R\d/, "DPAK"],
-  [/^IR[FL]S\d|^IR[FL]Z?(?:\d{3}|[1-59]\d{3})[A-Z]?S(?:TR[LR]?)?(?:PBF)?$/, "D2PAK"],
+  [new RegExp(`^IR[FL]S\\d|^IR[FL]${IR_PLAIN}[A-Z]?S(?:TR[LR]?)?(?:PBF)?$`), "D2PAK"],
   [/^IR[FL]P\d/, "TO-247"],
-  // (IRF6…, IRF7… and IRF8… are DirectFET and SO-8 parts: not these.)
-  [/^IR[FL]B\d|^IR[FL]Z?(?:\d{3}|[1-59]\d{3})[A-Z]?(?:PBF)?$/, "TO-220"],
-  // STMicroelectronics: STD DPAK, STB D2PAK, STP TO-220, STW TO-247, STN SOT-223.
-  [/^STD\d/, "DPAK"],
-  [/^STB\d/, "D2PAK"],
-  [/^STP\d/, "TO-220"],
-  [/^STW\d/, "TO-247"],
-  [/^STN\d/, "SOT-223"],
+  // The plain number, with one grade letter at most (IRF540N; a trailing L is the TO-262 case, so it is left out).
+  [new RegExp(`^IR[FL]B\\d|^IR[FL]${IR_PLAIN}[A-KM-Z]?(?:PBF)?$`), "TO-220"],
+  // STMicroelectronics MOSFETs: STD DPAK, STB D2PAK, STP TO-220, STW TO-247, STN SOT-223 — then the current, the
+  // channel letter (N or P, after H or L in some families) and the voltage: STP55NF06, STN1HNK60, STP10P6F6.
+  [/^STD\d{1,3}[HL]?[NP][A-Z]{0,2}\d/, "DPAK"],
+  [/^STB\d{1,3}[HL]?[NP][A-Z]{0,2}\d/, "D2PAK"],
+  [/^STP\d{1,3}[HL]?[NP][A-Z]{0,2}\d/, "TO-220"],
+  [/^STW\d{1,3}[HL]?[NP][A-Z]{0,2}\d/, "TO-247"],
+  [/^STN\d{1,3}[HL]?[NP][A-Z]{0,2}\d/, "SOT-223"],
   // onsemi / Fairchild / Motorola: MJD, NTD, NVD, FQD, FDD DPAK; MJB, NTB, NVB, FQB, FDB D2PAK; NTP, FQP, FDP TO-220.
   [/^(?:MJD|NTD|NVD|FQD|FDD)\d/, "DPAK"],
   [/^(?:MJB|NTB|NVB|FQB|FDB)\d/, "D2PAK"],
@@ -605,11 +615,17 @@ const POWER_BY_NUMBER: [RegExp, "D2PAK" | "DPAK" | "TO-220" | "TO-247" | "SOT-22
   [/^(?:SUD|AOD)\d/, "DPAK"],
   [/^(?:SUM|SUB|AOB)\d/, "D2PAK"],
   [/^(?:SUP|AOT)\d/, "TO-220"],
-  // IXYS: the fourth letter is the case — H TO-247, P TO-220, A TO-263 (IXGH25N250, IXFP…, IXTA…).
+  // IXYS: the fourth letter is the case — H TO-247, P TO-220, A TO-263 (IXGH40N60, IXFP…, IXTA…).
   [/^IX[A-Z][A-Z]?H\d/, "TO-247"],
   [/^IX[A-Z][A-Z]?P\d/, "TO-220"],
   [/^IX[A-Z][A-Z]?A\d/, "D2PAK"],
 ];
+
+/**
+ * The through-hole version of a surface-mount power case is ordered with "-1" at the end of the same number
+ * (ST STD…-1 is the IPAK, STB…-1 the I2PAK; onsemi NTD…-1G, MJD…-1G the IPAK): not the DPAK or D2PAK its letters name.
+ */
+const LEADED_VERSION = /-1(?:G|PBF)?$/;
 
 const POWER_BODY: Record<(typeof POWER_BY_NUMBER)[number][1], () => BodySpec> = {
   D2PAK: () => spec("power", "dpak", 10.16, 9.15, 4.45, BLACK, 3, 2.54),
@@ -621,8 +637,64 @@ const POWER_BODY: Record<(typeof POWER_BY_NUMBER)[number][1], () => BodySpec> = 
 
 /** The package a power transistor's own number names, or null (src/lib/board/footprint-match.ts reports a BoM that says otherwise). */
 export function powerPackageOf(mpn: string | null | undefined): (typeof POWER_BY_NUMBER)[number][1] | null {
+  const raw = (mpn ?? "").toUpperCase().trim();
+  const n = raw.replace(/[\s-]/g, "");
+  const pkg = n ? (POWER_BY_NUMBER.find(([re]) => re.test(n))?.[1] ?? null) : null;
+  return pkg && (pkg === "DPAK" || pkg === "D2PAK") && LEADED_VERSION.test(raw) ? null : pkg;
+}
+
+/**
+ * Linear regulators of the 1117 family, whose ordering code carries the case letter. Used to settle a package
+ * conflict, not to draw the body. Each row was read in the maker's own data sheet (ordering information), Dec 2026:
+ *
+ *  - Diodes Incorporated AZ1117 (DS36736), AZ1117C (DS36676), AZ1117I (DS38213), AZ1117E (DS37316): H SOT-223,
+ *    D TO-252, R SOT-89 in every variant that has the letter (C: H, D, R, and H2 / R2, the same cases with another
+ *    pin order; I: H, D; E: H only); the plain AZ1117 also S TO-263 and T TO-220.
+ *  - Texas Instruments LM1117 / LM1117I (SNOS412): MP SOT-223, DT TO-252, S TO-263, T TO-220 (X: on a reel).
+ *  - onsemi NCP1117 / NCV1117 (NCP1117/D), with I for the industrial grade: ST SOT-223, DT DPAK (TO-252).
+ *
+ * `maker`: the rule holds for that maker's parts only. Other makers sell an "LM1117" with letters of their own:
+ * the bare S is a SOT-223 at HTC Korea (its TO-252 is RS) and at others, so "LM1117S" alone does not say. MP, DT
+ * and T were found with one meaning at every maker looked at. `unsure`: what to say when the maker is not that one.
+ */
+type NumberRule = { re: RegExp; pkg: string; maker?: RegExp; unsure?: string };
+const TEXAS = /TEXAS\s*INSTRUMENTS|^TI$|^TI\b|NATIONAL\s*SEMI|^NSC?$/i;
+const REGULATOR_BY_NUMBER: NumberRule[] = [
+  { re: /^AZ1117[CEI]?H2?(?=\d|ADJ|$)/, pkg: "SOT-223" },
+  { re: /^AZ1117[CI]?D(?=\d|ADJ|$)/, pkg: "TO-252" },
+  { re: /^AZ1117C?R2?(?=\d|ADJ|$)/, pkg: "SOT-89" },
+  { re: /^AZ1117S(?=\d|ADJ|$)/, pkg: "TO-263" },
+  { re: /^AZ1117T(?=\d|ADJ|$)/, pkg: "TO-220" },
+  { re: /^LM1117I?MP/, pkg: "SOT-223" },
+  { re: /^LM1117I?DT/, pkg: "TO-252" },
+  { re: /^LM1117I?SX?(?=\d|ADJ|$)/, pkg: "TO-263", maker: TEXAS, unsure: "its letter S is a TO-263 from Texas Instruments and a SOT-223 from other makers" },
+  { re: /^LM1117I?T(?=\d|ADJ|$)/, pkg: "TO-220" },
+  { re: /^NC[PV]1117I?ST/, pkg: "SOT-223" },
+  { re: /^NC[PV]1117I?DT/, pkg: "TO-252" },
+];
+
+/**
+ * What a part number says of its own package, where a maker's numbering says it: a power transistor's case, a 1117
+ * regulator's case letter. `package`: the package, or null for every number that does not say. `unsure`: the number
+ * has a case letter that means one package at one maker and another elsewhere, and `maker` (the line's
+ * manufacturer) is not the one the rule is for — why it cannot be told, to say instead of ruling.
+ */
+export function numberNames(mpn: string | null | undefined, maker?: string | null): { package: string | null; unsure?: string } {
+  const power = powerPackageOf(mpn);
+  if (power) return { package: power };
   const n = (mpn ?? "").toUpperCase().replace(/[\s-]/g, "");
-  return n ? (POWER_BY_NUMBER.find(([re]) => re.test(n))?.[1] ?? null) : null;
+  const rule = n ? REGULATOR_BY_NUMBER.find((r) => r.re.test(n)) : undefined;
+  if (!rule) return { package: null };
+  if (rule.maker && !rule.maker.test((maker ?? "").trim())) return { package: null, ...(rule.unsure ? { unsure: rule.unsure } : {}) };
+  return { package: rule.pkg };
+}
+
+/**
+ * The package a part number itself names (see numberNames), or null (src/lib/board/footprint-match.ts settles a
+ * package conflict by it: the number is what gets bought).
+ */
+export function packageByNumber(mpn: string | null | undefined, maker?: string | null): string | null {
+  return numberNames(mpn, maker).package;
 }
 
 // --- The list ---------------------------------------------------------------------------------------------------
@@ -809,7 +881,7 @@ export const PART_BODIES: BodyRecogniser[] = [
   {
     id: "radial-can",
     mpn: /^(?:EEU|ECA|EEA)-?[A-Z0-9]|^U(?:VR|VZ|PW|PM|HE|HW|PJ|PS|VK|VY|KA|FW|ES|RS|LD|BT|HD|HV|PA)\d[A-Z]\d|^\d+(?:\.\d+)?(?:ZLH|ZLJ|ZLQ|ZL|YXF|YXG|YXJ|YXM|PX|YK|ML|TXW)\d|^860\d{6}/,
-    // "ELECT. CAP (R) 22MFD/35V": the maker's word first, as many Indian BoMs write it ("(R)" radial).
+    // "ELECT. CAP 47MFD/63V": the electrolytic's word first, as many house BoMs write it.
     description: /(?:\bCAP|ALUM|ELECTROLYTIC).*(?:ALUM|ELECTROLYTIC|\bELEC\b)|\bELECT?\.?\s?CAPS?\b/,
     // KiCad's CP_Radial_D… and the designer's own C_Radial_10x17mm (diameter × length): a can on two leads.
     pkg: /CP_RADIAL|(?:^|[^A-Z])C_RADIAL_|RADIAL[_\s-]?D|(?:^|[^A-Z])(?:ELKO|ELCAP)/,
@@ -1175,7 +1247,7 @@ export const PART_BODIES: BodyRecogniser[] = [
     id: "walsin-chip",
     mpn: /^(0201|0402|0603|0805|1206|1210|1812|2220)[BNXFYS]\d{3}[A-Z]\d{3}[A-Z]{1,2}$|^WR(02|04|06|08|10|12|20|25)[A-Z]/,
     body: (_l, m) => (m[1] ? chip(m[1], "capacitor") : WALSIN_RES[m[2]] ? chip(WALSIN_RES[m[2]], "resistor") : null),
-    source: "Walsin part numbers carry the case: MLCC 0805B104K500CT (size, dielectric, value, tolerance, voltage), WR chip resistors WR04 / WR06 / WR08 / WR12 / WR25 = 0402 / 0603 / 0805 / 1206 / 2512",
+    source: "Walsin part numbers carry the case: MLCC 0805X225K250CT (size, dielectric, value, tolerance, voltage), WR chip resistors WR04 / WR06 / WR08 / WR12 / WR25 = 0402 / 0603 / 0805 / 1206 / 2512",
   },
   {
     id: "chip-resistor-by-part-number",
@@ -1298,7 +1370,7 @@ export const PART_BODIES: BodyRecogniser[] = [
     pkg: /[ELTHVPM]*QFP/,
     body: (l, m) => {
       const t = l.description.includes(m[0]) ? l.description : l.pkg;
-      // "IC 160 PIN … LQFP": the count stands apart from the package word.
+      // "MCU 144 PIN … LQFP": the count stands apart from the package word.
       const pins = pinsBeside(t, "[ELTHVPM]*QFP") ?? pinsBeside(l.text, "[ELTHVPM]*QFP") ?? positions(l.description);
       return pins ? qfp(pins, t) : null;
     },

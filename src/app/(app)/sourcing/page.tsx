@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { getDisplayCurrency } from "@/lib/prefs";
-import { formatMoney, formatMoneyCompact, getActiveFx } from "@/lib/currency";
+import { formatMoney, formatMoneyCompact, fxSaid, getActiveFx } from "@/lib/currency";
 import { LIFECYCLE_LABEL } from "@/lib/risk";
 import { ALL_ADAPTERS, adapterStatus, mockEnabled } from "@/server/sourcing";
 import { analyseRevision } from "@/server/bom-pipeline";
@@ -73,7 +73,7 @@ export default async function SourcingPage() {
       {mock ? (
         <div className="mb-6 flex items-start gap-2.5 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-4 py-3 text-sm">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-risk-amber" aria-hidden />
-          <span title="Prices and stock come from the mock market and move on their own every hour. Mock offers stay labelled until you purge them.">
+          <span title="Prices and stock come from the simulated market and move on their own every hour. Simulated offers stay labelled until you purge them.">
             <strong className="font-semibold">Simulated market.</strong> No distributor keys set — add Nexar, DigiKey or Mouser keys to <span className="font-medium">.env</span> for live data.
           </span>
         </div>
@@ -242,7 +242,7 @@ export default async function SourcingPage() {
         className="mt-6"
         icon={History}
         title="Refresh runs"
-        note={`Hot parts every ${process.env.REFRESH_HOT_HOURS ?? 4} h · full catalogue 02:00 IST · FX ${fx.source} ${fx.asOf}`}
+        note={`Hot parts every ${process.env.REFRESH_HOT_HOURS ?? 4} h · full catalogue 02:00 IST · FX ${fxSaid(fx)}`}
         figure={lastRun ? `last ${ago(lastRun.startedAt)}` : "none yet"}
       >
         {runs.length ? (
@@ -281,7 +281,7 @@ export default async function SourcingPage() {
                       <td className="num px-4 py-2 text-right">{s.parts ?? "—"}</td>
                       <td className="num px-4 py-2 text-right">{s.offersUpserted ?? "—"}</td>
                       <td className="num px-4 py-2 text-right">{s.events ?? "—"}</td>
-                      <td className="num px-4 py-2 text-right text-xs">{s.calls ? Object.entries(s.calls).map(([k, v]) => `${k} ${v}`).join(" · ") : "—"}</td>
+                      <td className="num px-4 py-2 text-right text-xs">{s.calls ? Object.entries(s.calls).map(([k, v]) => `${ALL_ADAPTERS.find((a) => a.key === k)?.label ?? k} ${v}`).join(" · ") : "—"}</td>
                     </tr>
                   );
                 })}

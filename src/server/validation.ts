@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { db } from "@/lib/db";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 import { footprintMatchFor } from "@/server/workflow";
 import { validate, type VLine, type Validation } from "@/lib/validation/checks";
 import { loadAliasIndex } from "@/server/bom-pipeline";
@@ -89,7 +89,7 @@ export const validationFor = cache(async (revisionId: string) => {
         },
       },
     }),
-    db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, copper: true, padCount: true, snap: true } }),
+    db.placement.findMany({ where: { revisionId }, select: { refDes: true, footprint: true, copper: true, padCount: true, snap: true, pins: true, mount: true } }),
     db.validationCall.findMany({ where: { revisionId }, select: { key: true, status: true, reason: true, decidedAt: true, decidedById: true } }),
   ]);
   const footprint = placements.length ? await footprintMatchFor(revisionId) : null;
@@ -99,7 +99,8 @@ export const validationFor = cache(async (revisionId: string) => {
     const offers = (l.part?.offers ?? []).filter((o) => CHANNEL.has(o.supplier.kind));
     return {
       lineNo: l.lineNo,
-      refs: expandRefDes(l.refDes),
+      // The designators the board can carry: a remark in the cell ("R20 - Extra") is not one.
+      refs: boardRefs(l.refDes),
       mpn: l.rawMpn,
       manufacturer: l.rawManufacturer,
       description: l.rawDescription,

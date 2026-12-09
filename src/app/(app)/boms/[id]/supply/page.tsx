@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { getDeepAnalysis } from "@/server/deep-analysis";
 import { matchBoxMakers, matchFabs, type BoardCapabilities, type BoxCapabilities, type Vendor } from "@/lib/supply-chain";
+import { jobInEffect, readJobSpec } from "@/lib/bom/job-spec";
 import { PageHeader } from "@/components/data/page-header";
 import { RiskDot } from "@/components/data/badges";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,9 @@ export default async function SupplyChainPage({ params }: { params: Promise<{ id
 
   const vendors = await db.supplier.findMany({ where: { active: true, OR: [{ supplies: { has: "pcb-fab" } }, { supplies: { has: "enclosure" } }] }, orderBy: { name: "asc" } });
   const as = <C,>(tag: string) => vendors.filter((v) => v.supplies.includes(tag) && v.capabilities).map((v) => ({ id: v.id, code: v.code, name: v.name, country: v.country, capabilities: v.capabilities as unknown as C }) satisfies Vendor<C>);
-  const fabs = matchFabs({ layers: data.board.layerCount, thicknessMm: data.board.thickness, finish: data.board.finish, ipcClass: 2, production }, as<BoardCapabilities>("pcb-fab"));
+  // One class: the BoM's own (step 1), read as the bare-board step reads it (src/server/build.ts) — not a default of this page.
+  const job = jobInEffect(readJobSpec(analysis.revision.pack), (project.boardSpec as { ipcClass?: unknown } | null)?.ipcClass);
+  const fabs = matchFabs({ layers: data.board.layerCount, thicknessMm: data.board.thickness, finish: data.board.finish, ipcClass: job.ipcClass, production }, as<BoardCapabilities>("pcb-fab"));
   const enc = data.enclosure;
   const makers = enc ? matchBoxMakers({ style: enc.style, ipRating: enc.ipRating, cutouts: data.box?.cutouts.length ?? 0 }, as<BoxCapabilities>("enclosure")) : [];
   const encLine = enc?.partId ? analysis.lines.find((l) => l.partId === enc.partId) : null;
@@ -123,7 +126,7 @@ export default async function SupplyChainPage({ params }: { params: Promise<{ id
               ["Thickness", `${data.board.thickness} mm`],
               ["Finish", data.board.finish],
               ["Mask / silk", `${data.board.maskColor} / ${data.board.silkColor}`],
-              ["IPC class", "2 (assumed)"],
+              ["IPC class", `${job.ipcClass}${job.classSet ? "" : " (default)"}`],
             ].map(([k, v]) => (
               <div key={String(k)}>
                 <dd className="text-base font-semibold tabular-nums">{v}</dd>

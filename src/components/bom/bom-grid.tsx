@@ -22,7 +22,7 @@ import { formatMoney, type Currency } from "@/lib/currency";
 import { readIssue } from "@/lib/bom/issues";
 import { SCORE_KEYS, SCORE_LABEL, type ScoreKey } from "@/lib/bom/scores";
 import { scoreToRisk, SUPPLIER_KIND_LABEL } from "@/lib/risk";
-import { LifecycleBadge, RiskDot, ScorePill, SupplierTierBadge } from "@/components/data/badges";
+import { LifecycleBadge, RiskDot, ScorePill, SimulatedTag, SupplierTierBadge } from "@/components/data/badges";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -216,9 +216,9 @@ export function BomGrid({ rows, currency, editable, canBuy }: { rows: GridRow[];
         accessorFn: (r) => r.bestUnit ?? Infinity,
         meta: { align: "right" },
         cell: ({ row: { original: r } }) => (
-          <span className="num whitespace-nowrap" title={r.bestSupplier ?? ""}>
-            {money(r.bestUnit)}
-            {r.mock && r.bestUnit !== null ? <span className="ml-1 rounded bg-muted px-1 font-sans text-[10px] text-muted-foreground" title="Simulated market price">mock</span> : null}
+          <span className="whitespace-nowrap">
+            <span className="num" title={r.bestSupplier ?? ""}>{money(r.bestUnit)}</span>
+            {r.mock && r.bestUnit !== null ? <SimulatedTag /> : null}
           </span>
         ),
       },
@@ -470,6 +470,8 @@ export function BomGrid({ rows, currency, editable, canBuy }: { rows: GridRow[];
 function LineDetail({ row, money, editable }: { row: GridRow; money: (n: number | null) => string; editable: boolean }) {
   const [pending, start] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
+  /** A candidate the server refused as not the line's part: the next click on it confirms it as a deviation. */
+  const [armed, setArmed] = useState<string | null>(null);
 
   function swap(partId: string) {
     setBusyId(partId);
@@ -481,12 +483,16 @@ function LineDetail({ row, money, editable }: { row: GridRow; money: (n: number 
     });
   }
 
-  function choose(partId: string | null) {
+  function choose(partId: string | null, deviation = false) {
     setBusyId(partId ?? "none");
+    setArmed(null);
     start(async () => {
-      const res = await selectMatch(row.id, partId);
+      // The same check as the Components step (fix workbook RC-3): a part that is not a drop-in for the line takes a
+      // second, explicit click, and the line stays marked for engineering review.
+      const res = await selectMatch(row.id, partId, deviation);
+      if (res?.needsDeviation && partId) setArmed(partId);
       if (res?.error) toast.error(res.error);
-      else toast.success(partId ? "Match updated and line re-scored" : "Match cleared");
+      else toast.success(res?.message ?? (partId ? "Match updated and line re-scored" : "Match cleared"));
       setBusyId(null);
     });
   }
@@ -514,9 +520,15 @@ function LineDetail({ row, money, editable }: { row: GridRow; money: (n: number 
                   {c.selected ? (
                     <span className="inline-flex items-center gap-1.5 text-xs"><RiskDot level="green" />Selected</span>
                   ) : editable ? (
-                    <Button size="sm" variant="outline" className="h-8" disabled={pending} onClick={() => choose(c.partId)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className={cn("h-8", armed === c.partId && "border-risk-red/50 bg-risk-red-soft text-risk-red hover:bg-risk-red-soft")}
+                      disabled={pending}
+                      onClick={() => choose(c.partId, armed === c.partId)}
+                    >
                       {busyId === c.partId ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                      Use this
+                      {armed === c.partId ? "Confirm deviation" : "Use this"}
                     </Button>
                   ) : null}
                 </span>

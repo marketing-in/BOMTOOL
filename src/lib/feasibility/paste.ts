@@ -2,10 +2,17 @@
  * Solder paste for one board and for a lot. Paste = stencil aperture area × foil thickness × transfer × density.
  * The aperture area is measured from the Gerber paste layer when there is one (src/lib/board/fab-measure.ts);
  * otherwise each package's land pattern gives it. Pure.
+ *
+ * The density is the alloy's (Phase 85, fix workbook RC-12): a leaded job prints Sn63Pb37, which is heavier than the
+ * lead-free paste the plant's figures are set for. The estimate carries its process, so the lot's paste, the bead on
+ * the stencil, the jars and the cost all follow the same alloy (src/knowledge/solder-alloys.ts).
  */
 import { ASSEMBLY, type AssemblyConfig } from "@/data/assembly";
+import type { SolderProcessKey } from "@/knowledge/process-class";
+import { SOLDER_ALLOYS, barWeightRatio, pasteWeightRatio } from "@/knowledge/solder-alloys";
 import type { AsmPart } from "./joints";
 import type { PanelFacts } from "@/lib/board/panel";
+import { chipSizeOf } from "@/lib/ops/chip-size";
 
 export type MeasuredSide = { apertures: number; areaMm2: number; source: "paste-layer" | "mask-openings" };
 
@@ -30,6 +37,21 @@ const CHIP_PAD: Record<string, number> = { "01005": 0.04, "0201": 0.09, "0402": 
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** Wet density of the paste a process prints, g/cm³: the plant's lead-free figure, scaled to the alloy. */
+export const pasteDensity = (process: SolderProcessKey = "ROHS", cfg: AssemblyConfig = ASSEMBLY) => cfg.paste.densityGPerCm3 * pasteWeightRatio(process);
+
+/** The bead on one stencil for one shift, grams: the same roll of paste along the blade, heavier in a heavier alloy. */
+export const beadGrams = (process: SolderProcessKey = "ROHS", cfg: AssemblyConfig = ASSEMBLY) => cfg.paste.beadGPerSidePerShift * pasteWeightRatio(process);
+
+/**
+ * The price of a kilogram of a process's paste, and what to say beside a cost worked out with it. One paste rate is on
+ * file (`Rates.pastePerKg`, set for lead-free). No leaded price is known, so none is assumed: a leaded job is costed
+ * at the rate on file and `note` says so. The one place to change when the rates get a leaded paste rate.
+ */
+export function pasteRate(process: SolderProcessKey, rates: { pastePerKg: number }): { inrPerKg: number; note: string | null } {
+  return { inrPerKg: rates.pastePerKg, note: SOLDER_ALLOYS[process].priceNote };
+}
+
 /** Pads that take paste on one SMT part: how many, and their total area in mm². */
 export function padsOf(p: AsmPart): { apertures: number; areaMm2: number } {
   if (p.mount !== "SMT") return { apertures: 0, areaMm2: 0 };
@@ -37,7 +59,8 @@ export function padsOf(p: AsmPart): { apertures: number; areaMm2: number } {
   const W = p.widthMm || 1.2;
   const pitch = p.pitchMm > 0 ? p.pitchMm : 1.27;
   const pins = Math.max(0, Math.round(p.pins));
-  const chip = p.pkg ? Object.keys(CHIP_PAD).find((k) => new RegExp(`(^|[^0-9])${k}([^0-9]|$)`).test(p.pkg!)) : undefined;
+  // The chip's size by its package name, else by its body (a chip sized from its BoM line or its land has no name).
+  const chip = chipSizeOf(p);
   switch (p.kind) {
     case "chip":
       return { apertures: 2, areaMm2: 2 * (chip ? CHIP_PAD[chip] : clamp(0.3 * L * 0.9 * W, 0.04, 6)) };
@@ -77,7 +100,7 @@ export function stencilFor(parts: AsmPart[], cfg: AssemblyConfig = ASSEMBLY): nu
   const pitchOf = (kinds: AsmPart["kind"][]) => Math.min(Infinity, ...smt.filter((p) => kinds.includes(p.kind) && p.pins > 2 && p.pitchMm > 0).map((p) => p.pitchMm));
   const lead = pitchOf(["gullwing", "quad", "leadless", "connector", "module"]);
   const ball = pitchOf(["array"]);
-  const chip = (names: string[]) => smt.some((p) => p.kind === "chip" && !!p.pkg && names.some((n) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(p.pkg!)));
+  const chip = (names: string[]) => smt.some((p) => names.includes(chipSizeOf(p) ?? ""));
   if (lead <= 0.4 || ball <= 0.5 || chip(["01005", "0201"])) return cfg.stencilUm.fine;
   if (lead <= 0.5 || ball < Infinity || chip(["0402"])) return cfg.stencilUm.standard;
   return cfg.stencilUm.coarse;
@@ -99,19 +122,33 @@ export type PasteSide = {
   source: PasteSource;
 };
 
-export type PasteEstimate = { sides: PasteSide[]; gramsPerBoard: number; source: PasteSource | null };
+export type PasteEstimate = {
+  sides: PasteSide[];
+  gramsPerBoard: number;
+  source: PasteSource | null;
+  /** The soldering process the paste was weighed for, its alloy and the wet density used, g/cm³. */
+  process: SolderProcessKey;
+  alloy: string;
+  densityGPerCm3: number;
+};
 
 const RANK: PasteSource[] = ["paste-layer", "mask-openings", "packages"];
 
-export function estimatePaste(parts: AsmPart[], measured: FabMeasure | null, cfg: AssemblyConfig = ASSEMBLY, dnp: AsmPart[] = []): PasteEstimate {
+export function estimatePaste(parts: AsmPart[], measured: FabMeasure | null, cfg: AssemblyConfig = ASSEMBLY, dnp: AsmPart[] = [], process: SolderProcessKey = "ROHS"): PasteEstimate {
+  const density = pasteDensity(process, cfg);
   const sides: PasteSide[] = [];
+  const knownParts = parts.length > 0 || dnp.length > 0;
   for (const side of ["TOP", "BOTTOM"] as const) {
     const placed = parts.filter((p) => p.side === side && p.mount === "SMT");
     // The stencil prints the pads of do-not-populate parts too. A measured paste layer already has them in its area.
     const unplaced = cfg.dnp.inPaste ? dnp.filter((p) => p.side === side && p.mount === "SMT") : [];
     const here = [...placed, ...unplaced];
     const m = measured?.paste[side === "TOP" ? "top" : "bottom"] ?? null;
-    if (!here.length && !(m && m.apertures > 0)) continue;
+    // Where the board's parts are known, a side is printed when parts are placed on it — the route has a print step
+    // for it then, and only then. A side with only do-not-populate pads (or only paste apertures in its Gerbers) is
+    // not printed: no paste, no stencil and no bead for it (review finding 70). Where no part is known at all, the
+    // paste layer alone says a side is printed.
+    if (knownParts ? !placed.length : !(m && m.apertures > 0)) continue;
     const fromParts = here.map(padsOf).reduce((s, x) => ({ apertures: s.apertures + x.apertures, areaMm2: s.areaMm2 + x.areaMm2 }), { apertures: 0, areaMm2: 0 });
     // Heavy parts take their pad area again in paste: a share of the side, whether the area was measured or estimated.
     const heavy = here.filter((p) => pasteFactor(p, cfg) > 1);
@@ -130,17 +167,17 @@ export function estimatePaste(parts: AsmPart[], measured: FabMeasure | null, cfg
       placements: placed.length,
       dnpParts: unplaced.length,
       heavyParts: heavy.length,
-      heavyExtraG: (plain * boost * cfg.paste.densityGPerCm3) / 1000,
+      heavyExtraG: (plain * boost * density) / 1000,
       apertures: useMeasured ? m!.apertures : fromParts.apertures,
       areaMm2: Math.round(aperture * 10) / 10,
       stencilUm,
       volumeMm3: Math.round(volume * 100) / 100,
-      grams: (volume * cfg.paste.densityGPerCm3) / 1000,
+      grams: (volume * density) / 1000,
       source,
     });
   }
   const worst = sides.map((s) => s.source).sort((a, b) => RANK.indexOf(b) - RANK.indexOf(a))[0] ?? null;
-  return { sides, gramsPerBoard: sides.reduce((s, x) => s + x.grams, 0), source: worst };
+  return { sides, gramsPerBoard: sides.reduce((s, x) => s + x.grams, 0), source: worst, process, alloy: SOLDER_ALLOYS[process].alloy, densityGPerCm3: density };
 }
 
 export type PastePackageRow = { pkg: string; parts: number; apertures: number; gramsEach: number; grams: number; sharePct: number; refs: string[] };
@@ -172,33 +209,82 @@ export function pasteByPackage(parts: AsmPart[], est: PasteEstimate): PastePacka
 }
 
 /** Paste the pads of do-not-populate parts would take if the stencil prints them — it usually does. Estimated from the packages. */
-export function dnpPasteGrams(dnp: AsmPart[], cfg: AssemblyConfig = ASSEMBLY): number {
+export function dnpPasteGrams(dnp: AsmPart[], cfg: AssemblyConfig = ASSEMBLY, process: SolderProcessKey = "ROHS"): number {
   const smt = dnp.filter((p) => p.mount === "SMT");
   if (!smt.length) return 0;
   const area = smt.reduce((s, p) => s + padsOf(p).areaMm2, 0) * cfg.paste.apertureReduction;
-  return (area * (stencilFor(smt, cfg) / 1000) * cfg.paste.transfer * cfg.paste.densityGPerCm3) / 1000;
+  return (area * (stencilFor(smt, cfg) / 1000) * cfg.paste.transfer * pasteDensity(process, cfg)) / 1000;
 }
 
-export type PasteLot = { printedG: number; wipeG: number; beadG: number; issueG: number; jars: number; cost: number; costPerBoard: number };
+export type PasteLot = {
+  /** Paste that ends up on the boards: the deposit of one board × the boards of the lot. */
+  printedG: number;
+  /** Under-stencil wipes and misprints: a share of what is printed. */
+  wipeG: number;
+  /** The bead left on the stencils and scrapped: per stencil, per shift it is on the printer. */
+  beadG: number;
+  /** The stencil-and-squeegee allowance: wipes + bead. Paste the lot uses that no board carries. */
+  allowanceG: number;
+  /** Each printed side's stencil: the shifts it is on the printer (whole shifts, at least one) and the bead it costs. */
+  stencils: { side: "TOP" | "BOTTOM"; shifts: number; beadG: number }[];
+  /** To issue from stores: printed + allowance. */
+  issueG: number;
+  jars: number;
+  cost: number;
+  costPerBoard: number;
+  /** The process the lot's paste is of, and its alloy: the estimate's. */
+  process: SolderProcessKey;
+  alloy: string;
+};
 
-/** Paste to issue for a lot: what is printed, what the wipes take and the bead left on each stencil every shift. */
-export function pasteForLot(est: PasteEstimate, qty: number, smtShifts: number, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY): PasteLot {
+/**
+ * Paste for a lot (fix workbook D-30): what the boards carry — the deposit of one board × the boards — plus a named
+ * stencil-and-squeegee allowance, then whole jars. The allowance is paste no board carries: what the under-stencil
+ * wipes take, and the bead rolling on each stencil, scrapped when the stencil comes off (src/data/assembly.ts). On a
+ * small lot the allowance is most of the issue, so it is its own figure wherever the lot's paste is shown.
+ *
+ * `shifts`: the shifts each side's stencil is on the printer — by side, or one number for every side. A side is
+ * printed during its own pass only, so the top stencil is not charged for the bottom side's shifts.
+ *
+ * The alloy is the estimate's: the bead is the same roll of paste, so it weighs more on a leaded job, as the boards'
+ * paste does. `inrPerKg` is that alloy's rate (`pasteRate`).
+ */
+export function pasteForLot(est: PasteEstimate, qty: number, shifts: number | Partial<Record<"TOP" | "BOTTOM", number>>, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY): PasteLot {
   const printedG = est.gramsPerBoard * qty;
-  const wipeG = (printedG * cfg.paste.wipeLossPct) / 100;
-  const beadG = est.sides.length * cfg.paste.beadGPerSidePerShift * Math.max(1, Math.ceil(smtShifts));
-  const issueG = est.sides.length ? printedG + wipeG + beadG : 0;
+  const wipeG = est.sides.length ? (printedG * cfg.paste.wipeLossPct) / 100 : 0;
+  const bead = beadGrams(est.process, cfg);
+  const stencils = est.sides.map((s) => {
+    const n = Math.max(1, Math.ceil((typeof shifts === "number" ? shifts : (shifts[s.side] ?? 0)) - 1e-9));
+    return { side: s.side, shifts: n, beadG: bead * n };
+  });
+  const beadG = stencils.reduce((a, x) => a + x.beadG, 0);
+  const allowanceG = wipeG + beadG;
+  const issueG = est.sides.length ? printedG + allowanceG : 0;
   const cost = (issueG / 1000) * inrPerKg;
-  return { printedG, wipeG, beadG: est.sides.length ? beadG : 0, issueG, jars: Math.ceil(issueG / cfg.paste.jarG), cost, costPerBoard: qty > 0 ? cost / qty : 0 };
+  return { printedG, wipeG, beadG, allowanceG, stencils, issueG, jars: Math.ceil(issueG / cfg.paste.jarG), cost, costPerBoard: qty > 0 ? cost / qty : 0, process: est.process, alloy: est.alloy };
 }
 
-/** Bar solder for wave or selective soldering of a lot, grams and INR. */
-export function solderForLot(thtJoints: number, qty: number, cfg: AssemblyConfig = ASSEMBLY) {
-  const perBoardG = thtJoints * cfg.solder.gPerThtJoint;
+/** The allowance in a few words: "150 g bead × 2 stencils + 8 % wipes". The bead is the lot's own: heavier on a leaded job. */
+export function allowanceNote(lot: Pick<PasteLot, "stencils">, cfg: AssemblyConfig = ASSEMBLY): string {
+  const n = lot.stencils.length;
+  const shifts = lot.stencils.reduce((a, x) => a + x.shifts, 0);
+  const each = Math.round(shifts > 0 ? lot.stencils.reduce((a, x) => a + x.beadG, 0) / shifts : cfg.paste.beadGPerSidePerShift);
+  const bead = shifts > n ? `${each} g bead × ${shifts} stencil-shifts` : `${each} g bead × ${n} stencil${n === 1 ? "" : "s"}`;
+  return `${bead} + ${cfg.paste.wipeLossPct} % wipes`;
+}
+
+/**
+ * Bar solder for wave or selective soldering of a lot, grams and INR. A joint fills the same hole whatever the alloy,
+ * so its grams follow the alloy's density: the plant's lead-free grams a joint, scaled for a leaded job. One bar price
+ * is on file (lead-free); a leaded lot is costed at it and `priceNote` says so.
+ */
+export function solderForLot(thtJoints: number, qty: number, cfg: AssemblyConfig = ASSEMBLY, process: SolderProcessKey = "ROHS") {
+  const perBoardG = thtJoints * cfg.solder.gPerThtJoint * barWeightRatio(process);
   const lotG = perBoardG * qty * (1 + cfg.solder.drossPct / 100);
-  return { perBoardG, lotG, cost: (lotG / 1000) * cfg.solder.barInrPerKg };
+  return { perBoardG, lotG, cost: (lotG / 1000) * cfg.solder.barInrPerKg, process, priceNote: SOLDER_ALLOYS[process].priceNote };
 }
 
-/** Paste cost the quote carries on a printing step: per board with wipe loss, and one stencil load a lot. */
-export function pasteCostForSide(grams: number, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY) {
-  return { perBoard: ((grams * (1 + cfg.paste.wipeLossPct / 100)) / 1000) * inrPerKg, perLot: (cfg.paste.beadGPerSidePerShift / 1000) * inrPerKg };
+/** Paste cost the quote carries on a printing step: per board with wipe loss, and one stencil load a lot. `grams` and the stencil load are of the process's alloy. */
+export function pasteCostForSide(grams: number, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY, process: SolderProcessKey = "ROHS") {
+  return { perBoard: ((grams * (1 + cfg.paste.wipeLossPct / 100)) / 1000) * inrPerKg, perLot: (beadGrams(process, cfg) / 1000) * inrPerKg };
 }

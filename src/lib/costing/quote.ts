@@ -5,13 +5,18 @@
 import type { Rates } from "@/data/costing";
 import type { RouteStage } from "@/lib/ops/route";
 import type { NreItem, ProcessCost } from "./process";
+import type { Coverage } from "./components";
 
 export type QtyInputs = {
   qty: number;
-  /** Bare board per board, landed INR; tooling once. Null = not chosen yet. */
-  board: { unit: number; nre: number } | null;
+  /**
+   * Bare board per board, landed INR; tooling once. Null = not chosen yet. `class3Extra`: the part of `unit` that is
+   * there because the board is built to IPC class 3 (an estimate; nothing when a fab's own quote is typed in) — shown
+   * as its own row so the price of the class can be traced.
+   */
+  board: { unit: number; nre: number; class3Extra?: number } | null;
   /** Components per board (what this build uses, at the prices for this quantity), MOQ / reel left-overs for the lot, lines with no price. */
-  components: { perBoard: number; moqExcess: number; unpriced: number };
+  components: { perBoard: number; moqExcess: number; unpriced: number; /** What the figure covers (lines priced; in stock and on order). */ coverage?: Coverage };
   /** Box per unit and its one-off costs. Null = board only. */
   box: { unit: number; nre: number; machiningPerUnit: number; machiningNre: number } | null;
 };
@@ -29,7 +34,7 @@ export const GROUP_LABEL: Record<CostGroup, string> = {
   margin: "Margin",
 };
 
-const STAGE_GROUP: Record<RouteStage, CostGroup> = { fab: "assembly", prep: "assembly", smt: "assembly", tht: "assembly", post: "assembly", test: "test", box: "finish", ship: "finish" };
+const STAGE_GROUP: Record<RouteStage, CostGroup> = { fab: "assembly", prep: "assembly", smt: "assembly", tht: "assembly", post: "assembly", hand: "assembly", test: "test", box: "finish", ship: "finish" };
 
 export type CostRow = { key: string; label: string; group: CostGroup; perBoard: number };
 
@@ -50,6 +55,8 @@ export type QtyQuote = {
   total: number;
   /** Lines with no price at this quantity — the quote is short by their cost. */
   unpriced: number;
+  /** What the component cost in this quote covers: lines priced, and its two parts — in stock and on order. */
+  coverage: Coverage | null;
   /** Parts left over from MOQ / reel rounding for the whole lot, INR — bought whether or not the customer is charged. */
   moqExcessLot: number;
 };
@@ -57,7 +64,11 @@ export type QtyQuote = {
 export function quoteForQty(input: QtyInputs, process: { steps: ProcessCost[]; nre: NreItem[] }, r: Rates): QtyQuote {
   const q = Math.max(1, input.qty);
   const rows: CostRow[] = [];
-  if (input.board) rows.push({ key: "board", label: "Bare board", group: "board", perBoard: input.board.unit });
+  if (input.board) {
+    const extra = Math.min(input.board.unit, Math.max(0, input.board.class3Extra ?? 0));
+    rows.push({ key: "board", label: "Bare board", group: "board", perBoard: input.board.unit - extra });
+    if (extra > 0) rows.push({ key: "board-class3", label: "Bare board — IPC Class 3", group: "board", perBoard: extra });
+  }
   rows.push({ key: "components", label: "Components", group: "components", perBoard: input.components.perBoard });
   if (r.chargeMoqExcess && input.components.moqExcess > 0) rows.push({ key: "moq", label: "MOQ / reel left-overs", group: "components", perBoard: input.components.moqExcess / q });
   if (input.box) {
@@ -86,7 +97,7 @@ export function quoteForQty(input: QtyInputs, process: { steps: ProcessCost[]; n
   const lotPrice = unitPrice * q;
   const gst = ((lotPrice + nreTotal) * r.gstPct) / 100;
   const byGroup = Object.fromEntries(Object.keys(GROUP_LABEL).map((g) => [g, rows.filter((x) => x.group === g).reduce((s, x) => s + x.perBoard, 0)])) as Record<CostGroup, number>;
-  return { qty: q, rows, byGroup, material, conversion, unitPrice, lotPrice, nre, nreTotal, gst, total: lotPrice + nreTotal + gst, unpriced: input.components.unpriced, moqExcessLot: Math.max(0, input.components.moqExcess) };
+  return { qty: q, rows, byGroup, material, conversion, unitPrice, lotPrice, nre, nreTotal, gst, total: lotPrice + nreTotal + gst, unpriced: input.components.unpriced, coverage: input.components.coverage ?? null, moqExcessLot: Math.max(0, input.components.moqExcess) };
 }
 
 /** 1, 2, 2.5, 5 × 10ⁿ — the quantities people actually ask for. */

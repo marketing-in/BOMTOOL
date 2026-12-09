@@ -115,7 +115,10 @@ export function sectionHref(id: string, key: SectionKey, query?: Record<string, 
 /** What the database says about the BoM's progress — one cheap query each (src/server/workflow.ts). */
 export type StepFacts = {
   mapped: boolean;
+  /** Every line of the BoM, as the customer counts them — the do-not-populate ones too (Phase 85, D-31). */
   lines: number;
+  /** How many of them say do not populate. */
+  dnpLines?: number;
   unmatched: number;
   gerbers: boolean;
   placements: number;
@@ -129,6 +132,8 @@ export type StepFacts = {
 export type StepState = { state: "done" | "attention" | "todo"; note: string } | null;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
+/** "18 lines · 1 do not populate": the count is the customer's own, and the lines left out of the build are said. */
+const linesSaid = (f: StepFacts) => `${plural(f.lines, "line")}${f.dnpLines ? ` · ${f.dnpLines.toLocaleString("en-IN")} do not populate` : ""}`;
 
 /** Done (green), needs attention (amber) or not started, where the data can say; null where it cannot. */
 export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
@@ -140,9 +145,11 @@ export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
       ? { state: "attention", note: "Columns still to map" }
       : !f.lines
         ? { state: "attention", note: "The BoM has no lines" }
+        : f.lines === (f.dnpLines ?? 0)
+          ? { state: "attention", note: `${linesSaid(f)}: nothing to fit` }
         : f.unmatched && !f.gerbers
           ? { state: "attention", note: `${plural(f.unmatched, "line")} not matched to a part` }
-          : { state: "done", note: f.unmatched ? `${plural(f.lines, "line")} · ${f.unmatched.toLocaleString("en-IN")} to match in Components` : `${plural(f.lines, "line")}, all matched` },
+          : { state: "done", note: f.unmatched ? `${linesSaid(f)} · ${f.unmatched.toLocaleString("en-IN")} to match in Components` : `${linesSaid(f)}, all matched` },
     gerbers: f.gerbers
       ? { state: "done", note: f.placements ? `Gerbers and ${plural(f.placements, "placement")}` : "Gerbers read" }
       : f.placements

@@ -16,6 +16,11 @@ export type CopperPad = {
   shape: "rect" | "round" | "poly";
   /** A plated hole goes through it (a through-hole pad), its diameter in mm; 0 for SMD. */
   hole: number;
+  /**
+   * Whether solder paste is printed on it — given only for a board whose paste layer for that side is on file. A pad
+   * the stencil leaves bare is soldered to nothing by the mounter: a fiducial, a test point, a contact.
+   */
+  paste?: boolean;
 };
 
 export type CopperPads = { top: CopperPad[]; bottom: CopperPad[] };
@@ -243,10 +248,21 @@ export function holesFromSvg(svg: string | null | undefined): { x: number; y: nu
 
 type Layer = { type: string; side: string; svg: string };
 
+/**
+ * The pads of one side with what its paste layer says of each: paste is on a pad when a stencil opening lies over it
+ * (a large pad's paste is often cut into several small openings, none of them at its middle). A side with no paste
+ * layer on file — or an empty one — says nothing, and the pads are returned as they are.
+ */
+export function withPaste(pads: CopperPad[], paste: { x: number; y: number }[]): CopperPad[] {
+  if (!paste.length) return pads;
+  const near = grid(paste);
+  return pads.map((p) => ({ ...p, paste: near(p.x, p.y, Math.hypot(p.w, p.h) / 2).some((q) => Math.abs(q.x - p.x) <= p.w / 2 && Math.abs(q.y - p.y) <= p.h / 2) }));
+}
+
 /** Both outer sides' pads from a board's stored layer drawings. */
 export function copperPads(layers: Layer[] | null | undefined): CopperPads {
   const find = (type: string, side: string) => layers?.find((l) => l.type === type && l.side === side)?.svg;
   const holes = (layers ?? []).filter((l) => l.type === "drill").flatMap((l) => holesFromSvg(l.svg));
-  const side = (s: "top" | "bottom") => padsOfSide(flashesFromSvg(find("copper", s)), flashesFromSvg(find("soldermask", s)), holes);
+  const side = (s: "top" | "bottom") => withPaste(padsOfSide(flashesFromSvg(find("copper", s)), flashesFromSvg(find("soldermask", s)), holes), flashesFromSvg(find("solderpaste", s)));
   return { top: side("top"), bottom: side("bottom") };
 }

@@ -67,7 +67,7 @@ function universeOffers(mpn: string, usd: number): AdapterOffer[] {
 
 export const mockAdapter: SupplierAdapter = {
   key: "mock",
-  label: "Mock market (demo data)",
+  label: "Simulated market (demo data)",
   kind: "mock",
   envVars: [],
   configured: () => true,

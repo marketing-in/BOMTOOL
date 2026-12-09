@@ -4,7 +4,7 @@
  * (src/lib/feasibility/consumables.ts, paste.ts); what we have from the consumables register. Pure. Looking only —
  * nothing is ordered from here.
  */
-import type { Consumable as LotNeed } from "@/lib/feasibility/consumables";
+import { PASTE_ALLOWANCE_KEY, type Consumable as LotNeed } from "@/lib/feasibility/consumables";
 
 export type RegisterKind = "SOLDER_PASTE" | "FLUX" | "STENCIL" | "OTHER";
 
@@ -106,8 +106,11 @@ export function consumableNeeds(input: NeedsInput, register: RegisterItem[]): Co
     });
   }
 
-  // Paste: grams for the lot, from jars that are still in date.
-  const paste = input.lot.find((l) => l.key === "paste");
+  // Paste: grams for the lot, from jars that are still in date. Stores issue what the boards carry and the stencil
+  // allowance together (two rows of the lot's consumables, so each adds up on its own).
+  const onBoards = input.lot.find((l) => l.key === "paste");
+  const allowance = input.lot.find((l) => l.key === PASTE_ALLOWANCE_KEY);
+  const paste = onBoards ? { perBoard: onBoards.perBoard ?? 0, printed: onBoards.lot, allowance: allowance?.lot ?? 0, lot: onBoards.lot + (allowance?.lot ?? 0) } : null;
   if (paste) {
     const jars = register.filter((i) => i.kind === "SOLDER_PASTE");
     const fresh = jars.filter((i) => !expired(i, now));
@@ -119,7 +122,7 @@ export function consumableNeeds(input: NeedsInput, register: RegisterItem[]): Co
       const t = time(i.expiresAt);
       return t !== null && t - now < 30 * DAY;
     });
-    const notes = [`${round(paste.perBoard)} g a board, ${round(paste.lot)} g for the lot with wipes and stencil bead`];
+    const notes = [paste.allowance > 0 ? `${round(paste.perBoard)} g a board: ${round(paste.printed)} g on the boards + ${round(paste.allowance)} g stencil allowance` : `${round(paste.perBoard)} g a board, ${round(paste.lot)} g for the lot`];
     if (powder) notes.push(`${powder} powder for the ${finest} µm foil`);
     if (jars.length > fresh.length) notes.push(`${jars.length - fresh.length} expired jar${jars.length - fresh.length === 1 ? "" : "s"} left out`);
     if (soon.length) notes.push(`${soon.length} expire${soon.length === 1 ? "s" : ""} within 30 days`);

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Check, CircleAlert, Factory, Pencil, TriangleAlert } from "lucide-react";
-import type { Level, LineCheck, LineRole, PlantCheck, StepCheck } from "@/lib/ops/machines";
+import { plantLineHref, type Level, type LineCheck, type LineRole, type PlantCheck, type StepCheck } from "@/lib/ops/machines";
 import { cn } from "@/lib/utils";
 import { Info } from "@/components/viz/info";
 import { stageIcon } from "@/components/viz/step-icon";
@@ -41,6 +41,8 @@ function needsList(plant: PlantCheck): string[] {
     n.coating ? "conformal coating" : null,
     n.ict ? "in-circuit test" : null,
     n.box ? "box build" : null,
+    n.marks?.leaded ? "leaded solder (Non-RoHS)" : null,
+    n.marks?.class3 ? "IPC Class 3" : null,
   ].filter((x): x is string => !!x);
 }
 
@@ -82,11 +84,15 @@ function Station({ s, last }: { s: StepCheck; last: boolean }) {
   );
 }
 
-function Lane({ c, roles, canEdit }: { c: LineCheck; roles: LineRole[]; canEdit: boolean }) {
+/**
+ * `roles`: the jobs the process route plans on this line — the price and the shifts follow it. `best`: jobs the
+ * machine check would rather give this line, where the route plans them on another (review finding 64).
+ */
+function Lane({ c, roles, best, canEdit, first }: { c: LineCheck; roles: LineRole[]; best: LineRole[]; canEdit: boolean; first: boolean }) {
   const level = c.level === "na" ? "green" : c.level;
   const reasons = c.steps.filter((s) => s.level !== "green").flatMap((s) => s.reasons.map((r) => ({ r, level: s.level })));
   return (
-    <li className={cn("rounded-lg border bg-card px-4 py-3", roles.length ? "ring-2 ring-primary/35" : "opacity-80")}>
+    <li className={cn("rounded-lg border bg-card px-4 py-3", roles.length || best.length ? "ring-2 ring-primary/35" : "opacity-80")}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="min-w-0 flex-1 lg:w-48 lg:flex-none">
           <div className="flex items-start gap-2">
@@ -94,11 +100,22 @@ function Lane({ c, roles, canEdit }: { c: LineCheck; roles: LineRole[]; canEdit:
             <h3 className="text-sm leading-tight font-semibold">{c.name.replace(/^.*—\s*/, "")}</h3>
           </div>
           <div className="mt-1 text-xs">
+            {/* Two answers, each named (fix workbook D-20): the line the route plans the job on, and the line that would finish first. */}
             {roles.length ? (
-              <span className="font-semibold text-primary">Use this line <span className="font-normal text-muted-foreground">· {roles.map((r) => ROLE_WORD[r]).join(" + ")}</span></span>
-            ) : (
-              <span className="text-muted-foreground">Could also do it</span>
+              <span className="font-semibold text-primary" title="The line the process route puts this job on. The price and the shifts follow it.">
+                Planned line <span className="font-normal text-muted-foreground">· {roles.map((r) => ROLE_WORD[r]).join(" + ")}</span>
+              </span>
+            ) : best.length ? null : (
+              // A leaded or class 3 job is offered only a line marked for it (fix workbook RC-12).
+              <span className={c.eligible === false ? "font-medium text-risk-amber" : "text-muted-foreground"}>{c.eligible === false ? "Not offered for this job" : "Could also do it"}</span>
             )}
+            {/* The machine check's own pick, when the route plans the job on another line: said as what it is. */}
+            {best.length ? (
+              <span className={cn("font-medium text-foreground", roles.length && "ml-1.5")} title="Of the lines that can take it, this one fits best machine by machine. The route plans the job on another line, and the price and the shifts follow that one.">
+                {roles.length ? "· " : ""}Best fit by the machine check <span className="font-normal text-muted-foreground">· {best.map((r) => ROLE_WORD[r]).join(" + ")}</span>
+              </span>
+            ) : null}
+            {first ? <span className="ml-1.5 font-medium text-foreground" title="With what the lines are running now, this lot would finish first here.">· earliest finish</span> : null}
           </div>
         </div>
         {/* On a tablet the stations take a row of their own, under the line's name and verdict. */}
@@ -110,7 +127,8 @@ function Lane({ c, roles, canEdit }: { c: LineCheck; roles: LineRole[]; canEdit:
             <span className={cn("size-2 rounded-full", TONE[level].dot)} aria-hidden />
             {TONE[level].word}
           </span>
-          <Link href={`/operations/lines#line-${c.code}`} className="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2 text-xs font-medium outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${canEdit ? "Edit" : "Open"} line ${c.code} and its machines`}>
+          {/* The Lines page shows the line its address names (?line=), else the first: the link must name this one. */}
+          <Link href={plantLineHref(c.code)} className="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2 text-xs font-medium outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${canEdit ? "Edit" : "Open"} line ${c.code} and its machines`}>
             {canEdit ? <Pencil className="size-3" aria-hidden /> : null} {canEdit ? "Edit line" : "Open line"}
           </Link>
         </div>
@@ -128,21 +146,26 @@ function Lane({ c, roles, canEdit }: { c: LineCheck; roles: LineRole[]; canEdit:
   );
 }
 
-export function LineFitPanel({ plant, canEdit }: { plant: PlantCheck; canEdit: boolean }) {
+/** `earliest`: the code of the line that would finish this lot first, when the lines' queues are known. */
+export function LineFitPanel({ plant, canEdit, earliest }: { plant: PlantCheck; canEdit: boolean; earliest?: string | null }) {
   const t = TONE[plant.level];
   const needed = plant.lines.filter((c) => c.level !== "na");
   const idle = plant.lines.filter((c) => c.level === "na");
-  // The lines to use first, in the order the board travels; the alternatives after them. One line can do two jobs.
+  // The lines the route plans the jobs on, in the order the board travels; then a line the machine check would rather
+  // use; the alternatives after them. One line can do two jobs.
   const order: LineRole[] = ["smt", "tht", "box"];
-  const rolesOf = (code: string) => order.filter((r) => plant.use[r] === code);
-  const first = (code: string) => { const r = rolesOf(code)[0]; return r ? order.indexOf(r) : 9; };
+  // A job the route names no line for keeps the check's line as its plan, as before.
+  const planned = (r: LineRole) => plant.planned?.[r] ?? plant.use[r];
+  const rolesOf = (code: string) => order.filter((r) => planned(r) === code);
+  const bestOf = (code: string) => order.filter((r) => plant.use[r] === code && planned(r) !== code);
+  const first = (code: string) => { const r = rolesOf(code)[0] ?? bestOf(code)[0]; return r ? order.indexOf(r) + (rolesOf(code).length ? 0 : 0.5) : 9; };
   const sorted = [...needed].sort((a, b) => first(a.code) - first(b.code));
   return (
     <section id="line-fit" aria-labelledby="line-fit-title" className="scroll-mt-24">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 id="line-fit-title" className="text-base font-semibold tracking-tight">Can our machines build it?</h2>
         <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold", t.box)}>
-          <LevelIcon level={plant.level} className="size-3.5" /> {ANSWER[plant.level]}
+          <LevelIcon level={plant.level} className="size-3.5" /> {plant.hold && plant.level === "amber" ? "No line confirmed yet" : ANSWER[plant.level]}
         </span>
         <Info label="About the machine check">
           <p>{plant.summary}</p>
@@ -156,7 +179,19 @@ export function LineFitPanel({ plant, canEdit }: { plant: PlantCheck; canEdit: b
         </Link>
       </div>
       {plant.level === "red" ? <p role="alert" className="mb-3 rounded-lg border border-risk-red/30 bg-risk-red-soft px-4 py-2.5 text-sm">{plant.summary}</p> : null}
-      {sorted.length ? <ul className="space-y-2">{sorted.map((c) => <Lane key={c.lineId} c={c} roles={rolesOf(c.code)} canEdit={canEdit} />)}</ul> : <p className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">{plant.summary}</p>}
+      {/* A leaded or class 3 job with no line marked for it: nothing is planned until somebody marks one. */}
+      {plant.hold && plant.level !== "red" ? (
+        <p role="status" className="mb-3 rounded-lg border border-risk-amber/40 bg-risk-amber-soft px-4 py-2.5 text-sm">
+          {plant.hold.text}{" "}
+          {/* Each line it names, opened on the Lines page — not the page's first line. */}
+          {plant.hold.lines.map((code) => (
+            <Link key={code} href={plantLineHref(code)} className="mr-2 inline-flex min-h-6 items-center font-medium whitespace-nowrap underline decoration-risk-amber/50 underline-offset-2 outline-none hover:decoration-risk-amber focus-visible:ring-2 focus-visible:ring-ring">
+              {canEdit ? "Mark" : "Open"} {code} →
+            </Link>
+          ))}
+        </p>
+      ) : null}
+      {sorted.length ? <ul className="space-y-2">{sorted.map((c) => <Lane key={c.lineId} c={c} roles={rolesOf(c.code)} best={bestOf(c.code)} canEdit={canEdit} first={c.code === earliest} />)}</ul> : <p className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground">{plant.summary}</p>}
       {idle.length ? <p className="mt-2 text-xs text-muted-foreground">Not needed for this board: {idle.map((c) => c.code).join(", ")}.</p> : null}
     </section>
   );

@@ -53,7 +53,8 @@ describe("do the placements sit on the Gerbers?", () => {
     expect(f).toMatchObject({ level: "red", foreign: true });
     expect(f.outside).toHaveLength(5);
     expect(f.note).toMatch(/5 placements of 5 lie outside the Gerber board — are these the Gerbers \(or the pick-and-place file\) of another board\?/);
-    expect(f.why.C1).toMatch(/^the Gerbers do not fit the placements: placed at 3, 3 mm, outside the Gerber board/);
+    // Said by how far it lies beyond which edge: a point outside the outline is never given as a position (Phase 85).
+    expect(f.why.C1).toMatch(/^the Gerbers do not fit the placements: placed outside the Gerber board outline \(17 mm beyond the left edge, 23 mm beyond the top edge; the board is 80 × 85 mm\)$/);
   });
 
   it("catches another board even when the outlines overlap: no copper where the parts go", () => {

@@ -13,7 +13,27 @@ export type CapacityInput = {
   maskParts?: number;
   test: { nets: number; ict: boolean; program: boolean; line: string | null; shiftsPerDay: number };
   box: { minutesPerUnit: number; line: string | null; shiftsPerDay: number } | null;
+  /** Hand work the BoM's process, class and manual operations add (see `handStage`). */
+  hand?: HandStage | null;
 };
+
+/** Seconds of hand work on one board, and hours once a lot, with where it is done. */
+export type HandStage = { secondsPerBoard: number; setupHours: number; line: string | null; shiftsPerDay: number; note: string };
+
+/**
+ * The hand work a BoM's process, class and manual operations add to the lot (Phase 85, fix workbook D-29), from the
+ * steps as they were priced (src/lib/costing/process.ts): the leaded changeover once a lot; class 3 inspection, the
+ * manual operations and cleaning on every board. A wash before coating is already in the "Cleaning & coating" stage.
+ * Null when the route has none of them.
+ */
+export function handStage(steps: { key: string; title: string; seconds: number | null; lotHours?: number }[], where: { line: string | null; shiftsPerDay: number }): HandStage | null {
+  const coated = steps.some((s) => s.key === "coat");
+  const mine = steps.filter((s) => HAND_KEYS.has(s.key) || (s.key === "clean" && !coated)).filter((s) => (s.seconds ?? 0) > 0 || (s.lotHours ?? 0) > 0);
+  if (!mine.length) return null;
+  return { secondsPerBoard: mine.reduce((n, s) => n + (s.seconds ?? 0), 0), setupHours: mine.reduce((n, s) => n + (s.lotHours ?? 0), 0), line: where.line, shiftsPerDay: where.shiftsPerDay, note: mine.map((s) => s.title).join(", ") };
+}
+
+const HAND_KEYS = new Set(["leaded-changeover", "class3-inspect", "clean-smt", "heatsink", "mech-assembly", "cable-solder", "stake"]);
 
 export type StagePlan = {
   key: string;
@@ -92,6 +112,9 @@ export function planCapacity(input: CapacityInput, cfg: AssemblyConfig = ASSEMBL
         .join("; "),
     );
   }
+
+  if (input.hand)
+    add("hand", "Hand work & inspection", input.hand.line, input.hand.shiftsPerDay, input.hand.setupHours, input.hand.secondsPerBoard, t.handBenches, `${input.hand.note}; ${t.handBenches} benches`);
 
   if (input.coating) add("finish", "Cleaning & coating", input.tht?.line ?? null, input.tht?.shiftsPerDay ?? input.test.shiftsPerDay, 0.5, t.cleanSecPerBoard + t.coatSecPerBoard + (input.maskParts ?? 0) * cfg.consumables.maskSecPerPart, 1, input.maskParts ? `Wash, mask ${input.maskParts} parts, coat, unmask and UV check` : "Wash, coat and UV check — nothing to mask");
 

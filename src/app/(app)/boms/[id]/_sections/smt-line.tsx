@@ -19,7 +19,7 @@ const TYPE_LABEL: Record<string, string> = { SMT: "SMT", THT: "Through-hole", MI
 
 /**
  * This board on one of our SMT lines: the line's own machines in flow order (src/lib/ops/sim-stations.ts) with the
- * rates from our machine sheets, starting on the line the line fit picks. `smt` in the query picks another line;
+ * rates from our machine sheets, starting on the line the route plans the job on (else the best fit, said so). `smt` in the query picks another line;
  * `smt=all` shows all our lines stood in one hall (the whole-factory view of the Lines page), to look over or walk.
  */
 export default async function SmtLineSection({ id, searchParams }: { id: string; searchParams: { smt?: string; qty?: string } }) {
@@ -31,9 +31,23 @@ export default async function SmtLineSection({ id, searchParams }: { id: string;
   ]);
   if (!data) notFound();
   const ours = lines.map((l) => ({ code: l.code, name: l.name, sim: simLine(l) })).filter((l): l is { code: string; name: string; sim: NonNullable<ReturnType<typeof simLine>> } => !!l.sim);
+  // First the line the process route plans the SMT job on: the one the price, step 7's shifts and step 4's "Planned
+  // line" go by (PlantCheck.planned, review finding 64) — not the machine check's best fit, which can be another.
+  const planned = plant?.planned.smt ?? null;
   const best = plant?.use.smt ?? null;
-  const pick = ours.find((l) => l.code === searchParams.smt) ?? ours.find((l) => l.code === best) ?? ours[0] ?? null;
-  const smt = data.parts.filter((p) => !p.dnp).length;
+  const plannedHere = ours.find((l) => l.code === planned) ?? null;
+  const chosen = ours.find((l) => l.code === searchParams.smt) ?? null;
+  const pick = chosen ?? plannedHere ?? ours.find((l) => l.code === best) ?? ours[0] ?? null;
+  // Shown in place of the planned line, when nobody picked one: why, in a line.
+  const instead =
+    chosen || plannedHere || !pick
+      ? null
+      : planned
+        ? `The planned line, ${planned}, is missing a printer, placer or oven on file. Showing ${pick.code}.`
+        : `No SMT line is planned for this board yet. Showing ${pick.code}${pick.code === best ? ", the best fit by the machine check" : ""}.`;
+  // What the mounter places: the route's pick-and-place steps, the same count step 4 gives (through-hole parts,
+  // do-not-populate parts, fiducials and test points are not placed on this line).
+  const smt = data.route.filter((s) => s.key.startsWith("place-")).reduce((n, s) => n + s.refs.length, 0);
   const keep = searchParams.qty ? { qty: searchParams.qty } : {};
   const all = searchParams.smt === ALL;
   // The hall: every line of the plant, as on the Lines page. A line this section simulates opens here, any other on the Lines page.
@@ -81,7 +95,12 @@ export default async function SmtLineSection({ id, searchParams }: { id: string;
                 className={cn("inline-flex h-9 items-center gap-1.5 rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
               >
                 {l.code}
-                {l.code === best ? <span className={cn("text-xs font-normal", on ? "text-primary-foreground/80" : "text-risk-green")}>best fit</span> : null}
+                {/* As step 4 names them: the route's planned line, and the machine check's best fit when that is another. */}
+                {l.code === planned ? (
+                  <span className={cn("text-xs font-normal", on ? "text-primary-foreground/80" : "text-primary")}>planned</span>
+                ) : l.code === best ? (
+                  <span className={cn("text-xs font-normal", on ? "text-primary-foreground/80" : "text-risk-green")}>best fit</span>
+                ) : null}
               </Link>
             );
           })}
@@ -100,6 +119,7 @@ export default async function SmtLineSection({ id, searchParams }: { id: string;
         <FactoryStage lines={hall} />
       ) : (
         <>
+          {instead ? <p className="mb-3 max-w-prose text-sm text-muted-foreground">{instead}</p> : null}
           <LineLoader data={data} line={pick?.sim ?? null} />
           <p className="mt-3 text-xs text-muted-foreground" title="Stations and rates come from our machine sheets. Inspection results are simulated — repeatable for this board — not measurements from our machines.">
             <span className="rounded-md bg-risk-amber-soft px-2 py-0.5 font-medium text-risk-amber">Simulated</span> inspection results

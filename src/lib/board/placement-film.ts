@@ -286,7 +286,8 @@ export function buildFilm({ refs, frame, bodies = {}, art }: FilmInput): Film {
     const sigPads = geoFromSignature(signature(r.footprint));
     const fromBody = geoFromBody(body);
     const pads = sigPads ?? fromBody ?? chipGeo(1.6, 0.8);
-    const chip = r.status === "mismatch" ? (geoFromSignature(signature(r.bomPkg)) ?? { ...pads, l: pads.l * 1.5, w: pads.w * 1.3 }) : sigPads && fromBody && pads.kind !== "chip" ? { ...pads, l: Math.max(pads.l, fromBody.l * 0.9), w: Math.max(pads.w, fromBody.w * 0.9) } : pads;
+    // A mismatch shows the body its line asks for: the BoM's own package, else the matched catalogue part's.
+    const chip = r.status === "mismatch" ? (geoFromSignature(signature(r.bomPkg || r.partPkg)) ??{ ...pads, l: pads.l * 1.5, w: pads.w * 1.3 }) : sigPads && fromBody && pads.kind !== "chip" ? { ...pads, l: Math.max(pads.l, fromBody.l * 0.9), w: Math.max(pads.w, fromBody.w * 0.9) } : pads;
     return {
       ref: r.ref,
       status: r.status,

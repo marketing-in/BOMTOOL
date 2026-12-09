@@ -8,12 +8,12 @@
 export function expandRefDes(input: string | null | undefined): string[] {
   if (!input) return [];
   const out: string[] = [];
-  // A remark in brackets is about the designators, not one of them ("J7, J26 ( J26 IS REVERSE MOUNTED )"); "&" and
-  // "and" join the last two of a list ("JP14, JP15 & JP16").
+  // A remark in brackets is about the designators, not one of them ("J12, J31 ( J31 MOUNTED UPSIDE DOWN )"); "&" and
+  // "and" join the last two of a list ("JP3, JP8 & JP11").
   const list = input.replace(/\([^)]*\)?|\[[^\]]*\]?/g, " ");
   for (const raw of list.split(/[,;&\s]+/)) {
     const token = raw.trim();
-    // A lone dash sets a remark off ("Q1 - Additional"); "to" joins two names as "and" does ("J8 to J10": a cable's ends).
+    // A lone dash sets a remark off ("Q9 - Extra"); "to" joins two names as "and" does ("J5 to J14": a cable's ends).
     if (!token || /^(?:and|to)$/i.test(token) || !/[A-Za-z0-9]/.test(token)) continue;
     const range = token.match(/^([A-Za-z_]+)(\d+)\s*[-–:]\s*(?:([A-Za-z_]+))?(\d+)$/);
     if (range) {
@@ -44,7 +44,7 @@ export const isDesignator = (token: string): boolean => (/\d/.test(token) ? /^[A
 /**
  * The designators of a cell that the board can carry: `expandRefDes` without the names of hardware. A designator
  * starts with a letter ("10MM" is a length). In a cell that carries a plain word of five letters or more — a remark
- * ("Q1 - Additional", "Refer Work Instruction") — the other words without a number belong to the remark too.
+ * ("Q9 - Extra", "See Assembly Drawing") — the other words without a number belong to the remark too.
  */
 export function boardRefs(input: string | null | undefined): string[] {
   const tokens = expandRefDes(input);

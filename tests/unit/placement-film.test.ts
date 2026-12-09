@@ -106,6 +106,20 @@ describe("the board film", () => {
     expect(typeof empty === "object" && empty.chip === 0 && empty.mark > 0).toBe(true);
   });
 
+  it("draws a mismatch as the package its line asks for, the catalogue part's where the line names none", () => {
+    const bad = f.parts.find((q) => q.ref === "U1")!;
+    expect(bad.chip).toMatchObject({ kind: geoFromSignature(signature("QFN-24"))!.kind });
+    expect(bad.chip.pads).toHaveLength(25);
+    // The same mismatch on a line whose package cell is empty: the matched catalogue part's QFN-24, not a blown-up land.
+    const byPart: RefResult = { ...ref("U1", "mismatch", 20, 30, "SOIC-8", null), partPkg: "QFN-24" };
+    const g = buildFilm({ refs: [byPart], frame, art: false }).parts[0];
+    expect(g.chip).toEqual(bad.chip);
+    // With neither, the land under it, drawn larger.
+    const none = buildFilm({ refs: [ref("U1", "mismatch", 20, 30, "SOIC-8", null)], frame, art: false }).parts[0];
+    expect(none.chip.pads).toHaveLength(8);
+    expect(none.chip.l).toBeGreaterThan(none.pads.l);
+  });
+
   it("sweeps a side from the top-left corner", () => {
     const pts = [
       { x: 9, y: 9, bottom: false },

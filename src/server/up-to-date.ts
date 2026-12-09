@@ -6,7 +6,7 @@ import type { ColumnMapping } from "@/lib/bom/fields";
 import { normaliseManufacturerKey } from "@/lib/normalise";
 import { loadAliasIndex, scoreRevision } from "@/server/bom-pipeline";
 import { syncManufacturers } from "@/server/knowledge-sync";
-import { SILK_READER, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
+import { SILK_READER, marksFromBoard, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
 import { ALIGNER, ensureAligned } from "@/server/placement-align";
 import { getCache } from "@/server/sourcing/cache";
 import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
@@ -23,7 +23,10 @@ import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
  *      still what the file gave — a line is never added or re-matched, so every choice made on it stays. One kind
  *      of line goes: a row an older reader took for a part that is a note about the bare board, while it is still
  *      bare (no designators, no quantity, no part chosen, nothing placed);
- *   3. parts placed off the silkscreen by an older reader are placed again (placements a file gave are not touched);
+ *   3. parts placed off the silkscreen by an older reader are placed again (placements a file gave are not touched).
+ *      A BoM that was itself made from its board (Gerbers only) keeps its lines and its parts as they are — they are
+ *      the BoM — and gets only the board's marks from today's reader: fiducials, test points and bare pads, which are
+ *      on no line (src/server/placement-silk.ts `marksFromBoard`);
  *   4. parts a file placed are set on their pads by the current aligner.
  *
  * It is plain code with fixed rules: nothing is asked of an AI, and nothing in it knows one board from another.
@@ -58,11 +61,12 @@ async function makersKnown(db: Db): Promise<number> {
   return known;
 }
 
-export type UpToDate = { revisionId: string; ran: boolean; lines: number; notes: number; placedAgain: boolean };
+/** `marks`: fiducials, test points and bare pads given to a BoM made from its own board (0 when none were, or it is no such BoM). */
+export type UpToDate = { revisionId: string; ran: boolean; lines: number; notes: number; placedAgain: boolean; marks: number };
 
 /** Brings one BoM revision up to date. Never throws: a BoM that cannot be refreshed is shown as it is. */
 export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDate> {
-  const out: UpToDate = { revisionId, ran: false, lines: 0, notes: 0, placedAgain: false };
+  const out: UpToDate = { revisionId, ran: false, lines: 0, notes: 0, placedAgain: false, marks: 0 };
   try {
     const cache = await getCache(db);
     const stamp = stampNow(await makersKnown(db));
@@ -102,6 +106,8 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
     if (board?.source === "gerber") {
       const run = silkRunOf(board.alignment);
       if (run && !run.error && run.version !== SILK_READER) out.placedAgain = !!(await placeFromSilkscreen(db, revisionId, { once: true }).catch((e) => (console.error(`[up-to-date] placing ${revisionId} again failed`, e), null)));
+      // No kept reading: a BoM made from its own board. Its marks follow the reader; its lines and parts stay.
+      else if (!run) out.marks = (await marksFromBoard(db, revisionId).catch((e) => (console.error(`[up-to-date] reading the marks of ${revisionId} failed`, e), null))) ?? 0;
       await ensureAligned(db, revisionId).catch((e) => console.error(`[up-to-date] aligning ${revisionId} failed`, e));
     }
 
@@ -113,15 +119,16 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
 }
 
 /** Every BoM revision, one after another. For the administrator's run and for the list of BoMs. */
-export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; notes: number; placedAgain: number }> {
+export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; notes: number; placedAgain: number; marks: number }> {
   const revs = await db.bomRevision.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
-  const sum = { revisions: revs.length, refreshed: 0, lines: 0, notes: 0, placedAgain: 0 };
+  const sum = { revisions: revs.length, refreshed: 0, lines: 0, notes: 0, placedAgain: 0, marks: 0 };
   for (const r of revs) {
     const res = await bringUpToDate(db, r.id);
     if (res.ran) sum.refreshed++;
     sum.lines += res.lines;
     sum.notes += res.notes;
     if (res.placedAgain) sum.placedAgain++;
+    sum.marks += res.marks;
   }
   return sum;
 }

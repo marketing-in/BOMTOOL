@@ -15,11 +15,11 @@ import { FALLBACK_DUTY, loadDutyRates } from "@/server/bom-pipeline";
 import { getLiveSince } from "@/server/price-history";
 import { webUrl } from "@/server/sourcing/normalise";
 import { getBuild, type LineRow } from "@/server/build";
-import { partChoices, type PartChoice } from "@/server/found-parts";
+import { marketVerdicts, partChoices, type PartChoice } from "@/server/found-parts";
 import { activeAdapters } from "@/server/sourcing";
 import { searchMarket } from "@/server/sourcing/market";
 import { compressRefs, kindLabel, KIND_PLURAL } from "@/lib/board/find-parts";
-import { LifecycleBadge, RiskDot } from "@/components/data/badges";
+import { LifecycleBadge, RiskDot, SimulatedTag } from "@/components/data/badges";
 import { PartPhoto } from "@/components/data/part-photo";
 import { PackageDrawing } from "@/components/knowledge/package-drawing";
 import { PriceHistoryChartLoader } from "@/components/data/price-history-chart-loader";
@@ -37,6 +37,8 @@ import { BoardMap } from "@/components/build/board-map";
 import { BreakChart } from "@/components/build/break-chart";
 import { moneyIn, qtyLabel } from "@/components/build/format";
 import { cn } from "@/lib/utils";
+import { BlockedBanner, BlockedNote } from "@/components/bom/blocked-note";
+import { blocksByPart, codeKey, heldCode, splitStock } from "@/lib/bom/job-spec";
 
 
 const ROHS: Record<string, [string, "green" | "amber" | "red"]> = { COMPLIANT: ["RoHS ✓", "green"], COMPLIANT_WITH_EXEMPTION: ["RoHS exempt", "amber"], NON_COMPLIANT: ["Not RoHS", "red"], UNKNOWN: ["RoHS ?", "amber"] };
@@ -68,7 +70,7 @@ const lineFigures = (l: LineRow): Figures => ({
   usable: !l.dnp && !l.excluded,
 });
 
-const needsAttention = (l: LineRow) => !l.dnp && !l.excluded && (!l.cost.priced || (l.risk?.level ?? "green") !== "green" || l.missing.length > 0);
+const needsAttention = (l: LineRow) => l.blocked.length > 0 || (!l.dnp && !l.excluded && (!l.cost.priced || (l.risk?.level ?? "green") !== "green" || l.missing.length > 0));
 
 export default async function PartsSection({ id, searchParams }: { id: string; searchParams: { line?: string; show?: string; view?: string; find?: string; sort?: string; dir?: string } }) {
   const user = await requireUser();
@@ -103,6 +105,9 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
   return (
     <>
       <SourcingChoice sourcing={b.sourcing} revisionId={b.revisionId} unit={m.unit} canEdit={edit} />
+
+      {/* Batches the customer has quarantined (fix workbook D-28): flagged here, where the parts are chosen and bought. */}
+      <BlockedBanner rows={b.lines.flatMap((l) => l.blocked.map((flag) => ({ lineId: l.id, mpn: l.mpn, flag })))} orphans={b.job.orphanBlocks} hrefOf={(lineId) => href({ line: lineId })} editHref={`/boms/${id}`} />
 
       <div className="grid gap-6 xl:grid-cols-[400px_minmax(0,1fr)]">
         <aside className="min-w-0 xl:sticky xl:top-4 xl:self-start">
@@ -147,7 +152,10 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
                           {sort === "lead" ? weeksLabel(l.leadWeeks) : sort === "risk" ? (l.risk ? `risk ${l.risk.score}` : "risk ?") : `${(lineFigures(l).stock ?? 0).toLocaleString("en-IN")} avail.`}
                         </span>
                       ) : null}
+                      {l.blocked.length ? <span className="block text-[11px] font-semibold text-risk-red">Blocked lot</span> : null}
                       {l.missing.length ? <span className="block text-[11px] text-risk-amber">{l.missing.length} detail{l.missing.length === 1 ? "" : "s"} missing</span> : null}
+                      {/* The line that sets the BoM's longest wait for material (src/lib/costing/lead.ts). */}
+                      {l.drivesWait && l.wait ? <span className="block text-[11px] font-medium text-risk-red">Longest wait · {l.wait.weeks} wk</span> : null}
                     </span>
                   </Link>
                 </li>
@@ -228,6 +236,8 @@ async function LineDetail({
     const sellerNames = sellers.map((a) => a.label).join(" and ");
     const live = ch?.query && ch.query.length >= 2 && (edit || buyer) && sellers.length ? await searchMarket(ch.query, currency, need) : null;
     const failed = live?.sources.filter((s) => s.error).map((s) => s.label) ?? [];
+    // A distributor's result is compared with the part the line asks for, like a catalogue part.
+    const verdicts = live ? await marketVerdicts(sel.id, live.results.slice(0, 12).map((r) => ({ key: r.key, mpn: r.mpn, description: r.description }))) : null;
     const market = live
       ? {
           query: ch!.query,
@@ -242,15 +252,23 @@ async function LineDetail({
             stock: r.totalStock,
             sellers: [...new Set(r.offers.map((o) => o.seller))].slice(0, 2).join(", "),
             price: r.bestAtNeed === null ? null : m.unit(r.bestAtNeed),
+            verdict: verdicts?.get(r.key)?.verdict ?? null,
+            note: verdicts?.get(r.key)?.note ?? null,
           })),
         }
       : null;
     const rows = (list: PartChoice[]) => list.map((c) => ({ ...c, price: c.unit === null ? null : m.unit(c.unit) }));
     const kind = ch?.kind ? kindLabel({ kind: ch.kind === "passive" ? "other" : ch.kind, passive: ch.kind === "passive" }) : null;
-    const nothing = ch && !ch.matches.length && !ch.fits.length && !ch.found.length;
+    const judged = ch?.mode === "judged";
+    const nothing = ch && !ch.matches.length && !ch.fits.length && !ch.deviations.length && !ch.others.length && !ch.found.length;
+    const kinds = ch?.kind ? ` · ${KIND_PLURAL[ch.kind]}` : "";
     const asked = ch?.query || sel.mpn || "";
+    // What was compared, said as it is: parts whose value could not be read, or past the most compared, were not.
+    const pool = ch?.pool ?? null;
+    const poolNote = pool ? `${pool.unread ? ` · ${pool.unread} not readable` : ""}${pool.cut ? ` · ${pool.cut} not compared` : ""}` : "";
     return (
       <div className="space-y-4">
+        <BlockedNote flags={sel.blocked} mpn={sel.mpn} />
         <section className="rounded-xl border bg-card" aria-labelledby="choose-part">
           <div className="border-b px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -267,6 +285,18 @@ async function LineDetail({
               {sel.mpn ? <span className="num"> · asked for {sel.mpn}</span> : null}
             </p>
             {ch?.guessed ? <p className="mt-2 text-xs text-risk-amber">Guessed from the Gerber pads — the value is not in the files.</p> : null}
+            {judged && ch.asked ? (
+              <p className="mt-2 text-xs">
+                <span className="text-muted-foreground">Read as </span>
+                <span className="num font-medium">{ch.asked}</span>
+                {ch.missing ? <span className="text-risk-amber"> · {ch.missing}: nothing can be said to fit</span> : null}
+              </p>
+            ) : null}
+            {ch?.mode === "unchecked" ? (
+              <p className="mt-2 text-xs text-risk-amber">
+                {ch.otherKind ? `This line is ${ch.otherKind}, not a plain ${ch.otherKindOf}` : "Value or package could not be read from this line"} — parts below are not checked against it.
+              </p>
+            ) : null}
           </div>
           {ch ? (
             <ChoosePart
@@ -277,18 +307,36 @@ async function LineDetail({
               market={market}
               lineHref={`/boms/${b.revisionId}/build/parts?${show !== "all" ? `show=${show}&` : ""}line=`}
               sections={[
-                { title: "Match candidates", note: "proposed by the matcher", rows: rows(ch.matches) },
-                { title: `Fits ${ch.footprint ?? "this footprint"}${ch.kind ? ` · ${KIND_PLURAL[ch.kind]}` : ""}`, note: `${ch.fitsTotal} in our catalogue`, rows: rows(ch.fits) },
-                { title: `Found for “${ch.query}”`, rows: rows(ch.found) },
+                { title: "Match candidates", note: "proposed by the matcher", rows: rows(ch.matches), use: "search" },
+                // Compared with the part the line asks for: value, voltage, technology and lands (src/lib/bom/substitute.ts).
+                { title: `Fits · ${ch.asked ?? ""}`, note: `${ch.fitsTotal} of ${pool?.total ?? 0} ${pool?.word ?? "parts"} in our catalogue${poolNote}`, rows: rows(ch.fits), use: "direct", tone: "green" },
+                { title: "Deviation — needs engineering approval", note: `${ch.deviationsTotal} close, none a drop-in · to take one, search its part number`, rows: rows(ch.deviations), use: "none", tone: "amber" },
+                // Not compared: a footprint read off the Gerbers takes any part in its package; anything else claims nothing.
+                ch.othersFit
+                  ? { title: `Fits ${ch.footprint ?? "this footprint"}${kinds}`, note: `${ch.othersTotal} in our catalogue`, rows: rows(ch.others), use: "direct" }
+                  : { title: `Other parts in this category${kinds}`, note: "not checked against this line", rows: rows(ch.others), use: "none" },
+                { title: `Found for “${ch.query}”`, rows: rows(ch.found), use: "search" },
               ]}
             />
           ) : null}
-          {nothing && !market ? <p className="border-b px-4 py-3 text-sm text-muted-foreground">Nothing in our catalogue fits this footprint yet.</p> : null}
+          {judged && !ch.fits.length && !ch.matches.length ? (
+            <p className="border-b px-4 py-3 text-sm text-muted-foreground">
+              {/* Said only where the check ran: a line that does not give what a fit needs cannot have one confirmed. */}
+              {ch.missing
+                ? `No part can be confirmed as a drop-in: ${ch.missing}.`
+                : pool && (pool.unread || pool.cut)
+                  ? `None of the ${pool.checked} ${pool.word} checked is a drop-in for this part; ${[pool.unread ? `${pool.unread} could not be read` : null, pool.cut ? `${pool.cut} were not compared` : null].filter(Boolean).join(", ")}.`
+                  : `Nothing in our catalogue is a drop-in for this part${pool ? ` — ${pool.total} ${pool.word} checked` : ""}.`}{" "}
+              Search the distributors below.
+            </p>
+          ) : nothing && !market ? (
+            <p className="border-b px-4 py-3 text-sm text-muted-foreground">Nothing in our catalogue for this line yet.</p>
+          ) : null}
           <form method="get" action={`/boms/${b.revisionId}/build/parts`} className="flex flex-wrap items-center gap-2 px-4 py-3">
             <input type="hidden" name="line" value={sel.id} />
             {show !== "all" ? <input type="hidden" name="show" value={show} /> : null}
             <label htmlFor="find-part" className="sr-only">Search our catalogue{sellerNames ? ` and ${sellerNames}` : ""}</label>
-            <input id="find-part" name="find" defaultValue={ch?.query ?? ""} placeholder="10k 0603, LM358, 100nF" className="h-9 min-w-56 flex-1 rounded-md border bg-card px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+            <input id="find-part" name="find" defaultValue={ch?.query || sel.mpn || ""} placeholder="10k 0603, LM358, 100nF" className="h-9 min-w-56 flex-1 rounded-md border bg-card px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
             <button type="submit" className="h-9 rounded-md border bg-card px-3 text-sm font-medium outline-none transition-colors duration-150 hover:bg-part-soft focus-visible:ring-2 focus-visible:ring-ring" title={sellerNames ? `Our catalogue and ${sellerNames}` : "Our catalogue"}>Search</button>
             {asked ? (
               <Link href={`/parts/market?q=${encodeURIComponent(asked)}`} className="text-sm text-muted-foreground hover:text-foreground">
@@ -308,26 +356,34 @@ async function LineDetail({
     native === null ? null : landedCost({ unitPrice: native, currency: cur, qty, originCountry: country, hsn: part.hsnCode, rates, freightPct, fallback: FALLBACK_DUTY }).netPerUnit;
   const customerId = (await db.bomRevision.findUnique({ where: { id: b.revisionId }, select: { bom: { select: { project: { select: { customerId: true } } } } } }))?.bom.project.customerId;
 
-  type Row = { key: string; name: string; detail: string; qty: number; unit: number | null; landed: number | null; lead: string; coc: boolean; dc: string | null; pin: { offerId?: string; excessListingId?: string; ours?: boolean } | null; mock?: boolean; url?: string | null; /** Weeks until the need is here from this source; null when unknown. */ leadWeeks: number | null; /** 0 our shelf … 5 a broker (sourceRisk). */ risk: number; tier?: number };
+  type Row = { key: string; name: string; detail: string; qty: number; unit: number | null; landed: number | null; lead: string; coc: boolean; dc: string | null; pin: { offerId?: string; excessListingId?: string; ours?: boolean } | null; mock?: boolean; url?: string | null; /** Weeks until the need is here from this source; null when unknown. */ leadWeeks: number | null; /** 0 our shelf … 5 a broker (sourceRisk). */ risk: number; tier?: number; /** Our stock that is a blocked batch: not in `qty`. */ held?: { qty: number; codes: string } };
   const lots = part.inventoryLots.filter((l) => !l.isConsigned || l.customerId === customerId);
+  // The blocks that hold this part's lots — the same rule the quote's plan is made by (src/lib/bom/job-spec.ts), over
+  // every lot: the stores row counts what a job can use and names what is held, whichever lot it is.
+  const heldBy = blocksByPart(b.lines, { byLine: new Map(b.lines.map((l) => [l.id, l.blocked])) }).get(part.id) ?? [];
+  const stores = splitStock(lots, heldBy);
+  const onShelf = stores.usable.length ? stores.usable : lots;
   const oursRow: Row[] = lots.length
     ? [
         {
           key: "ours",
           name: "Our stores & consignment",
-          detail: lots.map((l) => `${l.isConsigned ? "consigned" : l.warehouse.name} ${l.bin}`).slice(0, 3).join(" · "),
-          qty: lots.reduce((s, l) => s + Math.max(0, l.qty - l.reservedQty), 0),
+          detail: onShelf.map((l) => `${l.isConsigned ? "consigned" : l.warehouse.name} ${l.bin}`).slice(0, 3).join(" · "),
+          qty: stores.usableQty,
           unit: (() => {
-            const l = lots.find((x) => x.unitCost);
+            const l = onShelf.find((x) => x.unitCost);
             return l?.unitCost ? convert(Number(l.unitCost), l.currency, "INR") : null;
           })(),
           landed: null,
           lead: "now",
-          coc: lots.every((l) => l.cocOnFile),
-          dc: lots[0]?.dateCode ?? null,
-          pin: { ours: true },
+          coc: onShelf.every((l) => l.cocOnFile),
+          // The usable lots' date codes — never the first lot's alone.
+          dc: stores.dateCodes.length > 1 ? `${stores.dateCodes[0]} +${stores.dateCodes.length - 1} more` : (stores.dateCodes[0] ?? null),
+          // Nothing usable: nothing to choose.
+          pin: stores.usableQty > 0 ? { ours: true } : null,
           leadWeeks: 0,
           risk: 0,
+          held: stores.held.length ? { qty: stores.heldQty, codes: [...new Set(stores.held.map((h) => heldCode(h.block)))].join(", ") } : undefined,
         },
       ]
     : [];
@@ -393,6 +449,10 @@ async function LineDetail({
       </span>
     ) : null;
   const hot = (key: SortKey) => (sort === key ? "font-semibold text-foreground" : "");
+  // A seller's stock of a blocked date code (fix workbook D-28): said on its row. Only the blocks that hold this
+  // part: a code blocked for the part this place carried before is not this part's code. Our own row is not judged
+  // by one date code — it shows what is held, by date or lot code, from every lot.
+  const dcBlocked = (dc: string | null) => !!codeKey(dc) && heldBy.some((k) => k.kind === "DATE_CODE" && codeKey(k.code) === codeKey(dc));
   const sourceRow = (r: Row, place?: number) => {
     const taken = inQuote(r);
     const band = BAND[RISK_BAND(r.risk)];
@@ -401,13 +461,13 @@ async function LineDetail({
         {place !== undefined ? <td className="num w-10 py-2 pl-4 text-right text-sm text-muted-foreground">{r.qty > 0 ? place : "—"}</td> : null}
         <td className="px-3 py-2">
           <span className="font-medium">{r.name}</span>
-          {r.mock ? <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">mock</span> : null}
+          {r.mock ? <SimulatedTag /> : null}
           {taken > 0 ? <span className="num ml-1.5 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-primary-foreground">In the quote · {taken.toLocaleString("en-IN")}</span> : null}
           <span className="block text-xs text-muted-foreground">{place !== undefined && r.tier ? `${TIER_SHORT[r.tier]} · ` : ""}{r.detail}</span>
         </td>
-        <td className={cn("num px-3 py-2 text-right", hot("stock"))}>{r.qty.toLocaleString("en-IN")}<span className="block text-[11px] font-normal text-muted-foreground">available</span>{bar(r, "stock")}</td>
+        <td className={cn("num px-3 py-2 text-right", hot("stock"))}>{r.qty.toLocaleString("en-IN")}<span className="block text-[11px] font-normal text-muted-foreground">available</span>{r.held ? <span className="block text-[11px] font-semibold whitespace-nowrap text-risk-red">{r.held.qty.toLocaleString("en-IN")} held · blocked {r.held.codes}</span> : null}{bar(r, "stock")}</td>
         <td className={cn("num px-3 py-2 text-right", hot("price"))}>{m.unit(r.landed ?? r.unit)}<span className="block text-[11px] font-normal whitespace-nowrap text-muted-foreground">landed · unit {m.unit(r.unit)}</span>{bar(r, "price")}</td>
-        <td className={cn("num px-3 py-2 text-right text-xs whitespace-nowrap", hot("lead"))}>{r.lead}<span className="block text-[11px] font-normal text-muted-foreground">DC {r.dc ?? "—"}</span>{bar(r, "lead")}</td>
+        <td className={cn("num px-3 py-2 text-right text-xs whitespace-nowrap", hot("lead"))}>{r.lead}<span className={cn("block text-[11px] font-normal", dcBlocked(r.dc) ? "font-semibold text-risk-red" : "text-muted-foreground")}>DC {r.dc ?? "—"}{dcBlocked(r.dc) ? " · blocked" : ""}</span>{bar(r, "lead")}</td>
         <td className={cn("px-3 py-2 text-xs whitespace-nowrap", hot("risk"))}>
           <span className="inline-flex items-center gap-1.5"><RiskDot level={band.level} /> {band.label}</span>
           <span className="block text-[11px] font-normal text-muted-foreground">{r.coc ? "CoC" : "no CoC"}</span>
@@ -437,9 +497,18 @@ async function LineDetail({
   const datasheet = webUrl(part.datasheetUrl);
   const [rohsText, rohsLevel] = ROHS[part.rohs];
   const [reachText, reachLevel] = REACH[part.reach];
+  // Lots in our stores that carry a blocked date or lot code: named here, left out of the stock above and of the
+  // quote's plan, and not issued to a work order of this BoM.
+  const lotRow = (h: (typeof stores.held)[number]) => ({ where: `bin ${h.lot.bin}`, code: heldCode(h.block), qty: h.qty, reserved: Math.max(0, Math.min(h.lot.qty, h.lot.reservedQty)) });
+  const heldLots = sel.blocked.length ? stores.held.map(lotRow) : undefined;
+  // A block written for the part this place carried before does not hold this part's lots; the ones that carry its
+  // code are still named, for a person to check.
+  const notHolding = sel.blocked.map((f) => f.block).filter((k) => !heldBy.some((h) => h.id === k.id));
+  const unsureLots = notHolding.length ? splitStock(lots, notHolding).held.map((h) => ({ ...lotRow(h), writtenFor: h.block.mpn })) : undefined;
 
   return (
     <div className="space-y-4">
+      <BlockedNote flags={sel.blocked} held={heldLots} unsure={unsureLots} mpn={part.mpn} />
       <section aria-label="Part" className="grid gap-5 rounded-xl border bg-card p-5 sm:grid-cols-[120px_minmax(0,1fr)]">
         <div className="grid aspect-square w-full max-w-[120px] place-items-center overflow-hidden rounded-md border bg-white p-2">
           <PartPhoto src={photo} alt={`${part.mpn} photo`} className="max-h-full max-w-full" fallback={part.package ? <PackageDrawing pkg={part.package} size={90} /> : <span className="text-xs text-muted-foreground">No photo yet</span>} />
@@ -485,6 +554,14 @@ async function LineDetail({
         <p className="flex items-center gap-2 rounded-md border bg-muted/40 px-4 py-3 text-sm">
           {sel.excluded === "box" ? <BoxIcon className="size-4 text-muted-foreground" aria-hidden /> : <Layers className="size-4 text-muted-foreground" aria-hidden />}
           {sel.excluded === "box" ? "The enclosure — priced with the box." : "The bare board — priced in step 5."}
+        </p>
+      ) : null}
+
+      {sel.drivesWait && sel.wait ? (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-risk-red/30 bg-risk-red-soft px-4 py-3 text-sm">
+          <AlertTriangle className="size-4 shrink-0 text-risk-red" aria-hidden />
+          <span className="font-medium">Longest wait on this BoM: {sel.wait.weeks} wk{sel.wait.assumed ? " (assumed — no lead time on file)" : ""}.</span>
+          {sel.wait.from === "factory" ? <span>{sel.wait.shortQty.toLocaleString("en-IN")} pcs nobody holds — from the factory. No way of sourcing shortens it: order first, or use an alternate.</span> : <span>Its source is the slowest in use — another source may be quicker.</span>}
         </p>
       ) : null}
 

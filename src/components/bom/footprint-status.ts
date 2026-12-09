@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Eye, FileSpreadsheet, Unplug } from "lucide-react";
+import { Ban, Check, CircleAlert, Crosshair, Eye, FileSpreadsheet, Unplug } from "lucide-react";
 import type { MatchStatus } from "@/lib/board/footprint-match";
 
 /**
@@ -17,3 +17,27 @@ export const STATUS: Record<MatchStatus, { label: string; short: string; color: 
   "not-in-bom": { label: "Not in the BoM", short: "Placed on the board, but no BoM line", color: "var(--risk-red)", text: "text-risk-red", icon: FileSpreadsheet },
 };
 export const ORDER: MatchStatus[] = ["match", "check", "mismatch", "not-on-board", "not-in-bom"];
+
+/**
+ * "Match" where it did not compare two footprints (Phase 85): a BoM with no package column, or lines that name no
+ * package. What agrees there is that the part is on the board and fits what its line describes, so the word is not used.
+ */
+export const ACCOUNTED = {
+  label: "Accounted for",
+  short: "On the board and fitting what its BoM line says: the BoM's own package where the line names one; else the pads under the part, its pin count, or the matched part's package. Not every line names a package, so this is not called a footprint match",
+};
+
+/**
+ * "Match" on a BoM read off the board itself (Gerbers only): the part was read, nothing more — the BoM is the board's
+ * own, so agreeing with it is no check. Plain, never green.
+ */
+export const READ = { label: "Read from the board", short: "Read off the board's own silkscreen and pads. No BoM was supplied, so there is nothing to check it against", text: "text-muted-foreground" };
+
+/**
+ * Placements the check sets aside, each a bucket of its own beside the five results: nothing is left out silently.
+ * The marks bucket's label is made from what it holds (marksLabel, src/lib/board/footprint-match.ts).
+ */
+export const ASIDE = {
+  excluded: { label: "Excluded — do not populate", short: "On the board, and its BoM line says do not populate: left out of the check on purpose", icon: Ban },
+  marks: { label: "Marks of the board", short: "Fiducials, test points, bare pads and holes: nothing to fit, so no BoM line is needed", icon: Crosshair },
+} as const;

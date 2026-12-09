@@ -144,6 +144,35 @@ describe("scrubbing", () => {
     expect(parseBoardSpec("PCB 2 LAYERS 35 um").layers).toBe(2);
   });
 
+  it("reads milliohms as milliohms, and leaves upper-case MOHM unread (milli in some catalogues, mega in others)", () => {
+    expect(parseDescription("RES 10mOhm 1% 1W 2512").resistance).toBeCloseTo(0.01, 12);
+    expect(parseDescription("RES 10 mΩ 1% 2512").resistance).toBeCloseTo(0.01, 12);
+    expect(parseDescription("RES 5 MILLIOHM 2512").resistance).toBeCloseTo(0.005, 12);
+    expect(parseDescription("RES 10M OHM 1206").resistance).toBe(10e6);
+    expect(parseDescription("RES 2.2 MOhm 1%").resistance).toBeCloseTo(2.2e6, 3);
+    expect(parseDescription("RES 4.7 MEGOHM 1W").resistance).toBeCloseTo(4.7e6, 3);
+    // Read as a resistor's line with no value: never 10 Ω, never 10 MΩ.
+    expect(parseDescription("RES 10MOHM 1% 1W 2512").kind).toBe("resistor");
+    expect(parseDescription("RES 10MOHM 1% 1W 2512").resistance).toBeUndefined();
+  });
+
+  it("reads a bare ohm value beside a hyphen when the words round it are the resistor's own", () => {
+    expect(parseDescription("RES-120-1%-0603")).toMatchObject({ kind: "resistor", resistance: 120, tolerance: 1, package: "0603" });
+    expect(parseDescription("RES 18-OHM 5% 1206")).toMatchObject({ kind: "resistor", resistance: 18 });
+    expect(parseDescription("RES SMD 62-5% 1206")).toMatchObject({ kind: "resistor", resistance: 62 });
+    expect(parseDescription("RESISTOR 68E-5%-1206")).toMatchObject({ kind: "resistor", resistance: 68 });
+    // A piece of a part number is still no value.
+    expect(parseDescription("QX-7-Y4 RES METAL AXIAL").kind).toBeNull();
+  });
+
+  it("keeps an AC voltage apart from a DC one", () => {
+    expect(parseDescription("CAP FILM 0.1UF 275VAC")).toMatchObject({ voltage: 275, voltageAc: 275 });
+    expect(parseDescription("CAP FILM 0.1UF 275VAC").voltageDc).toBeUndefined();
+    expect(parseDescription("CAP FILM 0.1UF 250 V RMS 630VDC")).toMatchObject({ voltage: 250, voltageAc: 250, voltageDc: 630 });
+    expect(parseDescription("CAP 10UF 25V")).toMatchObject({ voltage: 25, voltageDc: 25 });
+    expect(parseDescription("CAP 10UF 25V").voltageAc).toBeUndefined();
+  });
+
   it("does not read a resistance out of a rating written as a fraction", () => {
     expect(parseDescription("RES AXIAL 1/4W").resistance).toBeUndefined();
     expect(parseDescription("RESISTOR 1/2W 5%")).toMatchObject({ power: 0.5, tolerance: 5 });
@@ -255,9 +284,36 @@ describe("matching", () => {
       part("unknown", "IND-2R2-X", { categorySlug: "inductor", num: { inductance: 2.2e-6 } }),
     ]);
     const r = matchLine(line({ description: "INDUCTOR 2.2UH 22A SMD" }), coils);
-    expect(r.selected?.partId).toBe("big");
+    // The coil that carries the current comes first; the line gives no lands, so it is proposed, not chosen (review
+    // of the RC-3 fix, finding 46: an equivalent is written into a line only when every check ran, lands included).
+    expect(r.candidates[0].partId).toBe("big");
+    expect(r.selected).toBeNull();
     expect(r.candidates.map((c) => c.partId)).not.toContain("small");
     expect(r.candidates.find((c) => c.partId === "unknown")?.reason).toMatch(/current rating unknown/);
+  });
+  it("chooses the coil that carries the current when the line gives its body too", () => {
+    const coils = new Catalog([
+      part("small", "XAL4020-222MEB", { categorySlug: "inductor", packageName: "SMD 4x4", num: { inductance: 2.2e-6, current: 5.6 } }),
+      part("big", "SRP1270-2R2M", { manufacturer: "Bourns", categorySlug: "inductor", packageName: "SMD 12.5x12.5", num: { inductance: 2.2e-6, current: 22 } }),
+    ]);
+    const r = matchLine(line({ description: "INDUCTOR 2.2UH 22A SMD 12.5X12.5" }), coils);
+    expect(r.selected).toMatchObject({ partId: "big", method: "PARAMETRIC" });
+    expect(r.needsReview).toBe(true);
+  });
+  it("never writes an equivalent into a line whose lands it does not sit on, or whose rating it does not state (review 46)", () => {
+    const caps = new Catalog([
+      part("can-smd", "EEE-ZZ1E102P", { manufacturer: "Panasonic", categorySlug: "aluminium-cap", packageName: "SMD Can 10x10.2", num: { capacitance: 1000e-6, voltage: 25, tolerance: 20 } }),
+      part("can-tht", "ZZR1E102MHD", { manufacturer: "Nichicon", categorySlug: "aluminium-cap", packageName: "Radial 10x16", num: { capacitance: 1000e-6, voltage: 25, tolerance: 20 } }),
+    ]);
+    // A radial line: the SMD can is another part; the radial one is chosen only once its body is on the line.
+    expect(matchLine(line({ description: "ELCO RADIAL 1000UF 25V" }), caps)).toMatchObject({ selected: null });
+    expect(matchLine(line({ description: "ELCO RADIAL 1000UF 25V" }), caps).candidates.map((c) => c.partId)).toEqual(["can-tht"]);
+    expect(matchLine(line({ description: "ELCO RADIAL 1000UF 25V 10X16" }), caps).selected?.partId).toBe("can-tht");
+    // A tolerance the line states and the part has no figure for: proposed, not chosen.
+    const res = new Catalog([part("r-no-tol", "ZZ0603-10K", { num: { resistance: 10_000 } })]);
+    const r = matchLine(line({ description: "RES 10K 0.1% 0603" }), res);
+    expect(r.selected).toBeNull();
+    expect(r.candidates[0].reason).toMatch(/tolerance not on file/);
   });
   it("returns no selection when nothing fits", () => {
     const r = matchLine(line({ mpn: "ZZZ999" }), catalog);
@@ -385,9 +441,9 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     ["WIDGET 9 - BILL OF MATERIAL", "", "", "Doc.No: X-1", "", "", "", ""],
     ["Board name: WIDGET MAIN REV 2", "", "", "", "", "MFG Part number", "Make", "MPN"],
     ["Sl.No", "Store Part Number", "Description", "Circuit ID", "Qty", "", "", "Remarks"],
-    ["1", "ST100", "ELECT. CAP 100MFD/25V", "C1,C3", "2", "Acme / AC1E107M05011", "Acme", "AC1E107M0511X"],
-    ["2", "ST200", "0.1UF ML CAP 0805 25V X7R", "C2,C4,C5", "3", "Bolt / 0805B104K250", "Bolt", "0805B104K250"],
-    ["3", "ST300", "RES 10K 0603 1%", "R1", "1", "RC0603FR-0710KL", "Yageo", "(OD)8 x (H)12"],
+    ["1", "ST100", "RADIAL ELKO 220UF/35V", "C4,C9", "2", "Acme / AC1V227M08012", "Acme", "AC1V227M0812X"],
+    ["2", "ST200", "100NF MLCC 0603 50V X7R", "C2,C6,C7", "3", "Bolt / 0603X104K501", "Bolt", "0603X104K501"],
+    ["3", "ST300", "RES 10K 0603 1%", "R1", "1", "RC0603FR-0710KL", "Yageo", "(OD)10 x (H)16"],
   ];
 
   it("reads the names above as the part-number columns, and Circuit ID as the designators", () => {
@@ -405,13 +461,13 @@ describe("a house BoM with its header over two lines and the maker in the part-n
   });
 
   it("takes the maker off the front of the part number", () => {
-    expect(splitMpns("Acme / AC1E107M05011")).toEqual(["AC1E107M05011"]);
-    expect(makerInMpnCell("Acme / AC1E107M05011")).toBe("Acme");
+    expect(splitMpns("Acme / AC1V227M08012")).toEqual(["AC1V227M08012"]);
+    expect(makerInMpnCell("Acme / AC1V227M08012")).toBe("Acme");
     expect(makerInMpnCell("LM2596S-5.0/NOPB")).toBeNull();
     expect(splitMpns("RC0603FR-0710KL / ERJ-3EKF1002V")).toEqual(["RC0603FR-0710KL", "ERJ-3EKF1002V"]);
-    expect(makerInMpnCell("IR(Infineon) / IRLML6302TRPBF")).toBe("IR(Infineon)");
-    expect(makerInMpnCell("Onsemi, MPN: LM339DR2G")).toBe("Onsemi");
-    expect(splitMpns("Onsemi, MPN: LM339DR2G")).toEqual(["LM339DR2G"]);
+    expect(makerInMpnCell("Diodes(Zetex) / ZXMN3A01FTA")).toBe("Diodes(Zetex)");
+    expect(makerInMpnCell("Rohm, MPN: BA10358F-E2")).toBe("Rohm");
+    expect(splitMpns("Rohm, MPN: BA10358F-E2")).toEqual(["BA10358F-E2"]);
   });
 
   it("reads the second part-number column as the other part for the same places, with the maker column as its maker", () => {
@@ -420,8 +476,8 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     const { mapping } = autoMap(header, rows.slice(at + 1));
     const fixed = [...rows.slice(0, at), header, ...rows.slice(at + 1)];
     const lines = scrubRows(fixed, at, mapping, new Map());
-    // "Acme / AC1E107M05011" with Make "Acme": one maker; its second part number from the MPN column.
-    expect(lines[0]).toMatchObject({ mpn: "AC1E107M05011", rawManufacturer: "Acme", altMpns: ["AC1E107M0511X"] });
+    // "Acme / AC1V227M08012" with Make "Acme": one maker; its second part number from the MPN column.
+    expect(lines[0]).toMatchObject({ mpn: "AC1V227M08012", rawManufacturer: "Acme", altMpns: ["AC1V227M0812X"] });
     // A dimension written where a part number goes is not one.
     expect(lines[2].altMpns ?? []).toEqual([]);
   });
@@ -449,15 +505,15 @@ describe("designators known by what the column holds", () => {
 describe("designator cells with remarks, and the sign-off row (Phase 76)", () => {
   it("a remark in brackets and an ampersand are not designators", async () => {
     const { expandRefDes } = await import("@/lib/refdes");
-    expect(expandRefDes("J7,J26( J26 IS REVERSE MOUNTED )")).toEqual(["J7", "J26"]);
-    expect(expandRefDes("J18 ( REVERSE MOUNTED )")).toEqual(["J18"]);
-    expect(expandRefDes("JP14, JP15 & JP16")).toEqual(["JP14", "JP15", "JP16"]);
+    expect(expandRefDes("J12,J31( J31 MOUNTED UPSIDE DOWN )")).toEqual(["J12", "J31"]);
+    expect(expandRefDes("J19 ( FIT AFTER TEST )")).toEqual(["J19"]);
+    expect(expandRefDes("JP3, JP8 & JP11")).toEqual(["JP3", "JP8", "JP11"]);
     expect(expandRefDes("R1 and R2")).toEqual(["R1", "R2"]);
   });
 
   it("the row that says who prepared and approved the document is no line of parts", async () => {
     const { isSignOffRow } = await import("@/lib/bom/scrub");
-    expect(isSignOffRow(["Prepared By :(PRE)", "", "Approved By :(MANAGER)", "Released By :(PSP)"])).toBe(true);
+    expect(isSignOffRow(["Prepared By :(ENG)", "", "Checked By :(QA)", "Released By :(PPC)"])).toBe(true);
     expect(isSignOffRow(["12", "HOUSE-1", "RES 10K 0805", "R1,R2", "2"])).toBe(false);
     expect(isSignOffRow(["3", "Approved by purchasing", "CAP 100N", "C1", "1"])).toBe(false);
   });
@@ -466,11 +522,11 @@ describe("designator cells with remarks, and the sign-off row (Phase 76)", () =>
 describe("more remarks in designator cells (Phase 77)", () => {
   it("a dash sets a remark off, a length is no designator, a phrase holds none, 'to' joins a cable's ends", async () => {
     const { boardRefs } = await import("@/lib/refdes");
-    expect(boardRefs("Q1 - Additional")).toEqual(["Q1"]);
-    expect(boardRefs("D101,D102,D124 - Additional")).toEqual(["D101", "D102", "D124"]);
-    expect(boardRefs("20mm(Refer work instruction) - Additional")).toEqual([]);
-    expect(boardRefs("Refer Work Instruction")).toEqual([]);
-    expect(boardRefs("J8 to J10")).toEqual(["J8", "J10"]);
+    expect(boardRefs("Q9 - Extra")).toEqual(["Q9"]);
+    expect(boardRefs("D33,D35,D40 - Extra")).toEqual(["D33", "D35", "D40"]);
+    expect(boardRefs("15mm(See assembly drawing) - Extra")).toEqual([]);
+    expect(boardRefs("See Assembly Drawing")).toEqual([]);
+    expect(boardRefs("J5 to J14")).toEqual(["J5", "J14"]);
     // Short names with no number are still places on a board when no remark stands with them.
     expect(boardRefs("BT, LED")).toEqual(["BT", "LED"]);
   });

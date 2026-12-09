@@ -1,6 +1,9 @@
 import { THROUGH_HOLE_SHAPES, bodyForLine, type BodySpec } from "./bodies";
 import { boardRefs } from "@/lib/refdes";
-import { powerPackageOf } from "@/knowledge/part-bodies";
+import { numberNames } from "@/knowledge/part-bodies";
+import { decodeMpn } from "@/lib/bom/mpn-decode";
+import { splitMpns } from "@/lib/bom/scrub";
+import { PLACEMENT_KIND_LABEL, classifyPlacements, givesPins, isMark, markKindsLabel, noPartName, type MarkKind, type PlacementKind } from "@/lib/board/placement-class";
 import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, sameReading, samePartName, valueKindOf, type Quantity, type Reading, type ValueKind } from "@/lib/board/part-value";
 
 /**
@@ -9,6 +12,8 @@ import { formatValue, isNoValue, looksLikePartName, milliMegaSlip, readReading, 
  */
 
 export type Level = "green" | "amber" | "red";
+/** "none": nothing to judge the board by (its BoM was read off the board itself), so neither a pass nor a fail. */
+export type MatchLevel = Level | "none";
 export type MatchStatus = "match" | "mismatch" | "check" | "not-on-board" | "not-in-bom";
 
 /** What a footprint or package name says, reduced to what can be compared. */
@@ -85,17 +90,17 @@ export const signatureLabel = (s: Signature) => (s.kind === "chip" ? s.size : s.
 
 const plain = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-/** Compares the BoM's package with the board's footprint. */
-export function compare(bomPkg: string | null | undefined, footprint: string | null | undefined): { status: "match" | "mismatch" | "check"; why: string } {
+/** Compares the BoM's package with the board's footprint. `who`: whose package it is, where it is not the BoM's own ("matched part"). */
+export function compare(bomPkg: string | null | undefined, footprint: string | null | undefined, who = "BoM"): { status: "match" | "mismatch" | "check"; why: string } {
   const a = signature(bomPkg);
   const b = signature(footprint);
   if (!bomPkg?.trim() && !footprint?.trim()) return { status: "check", why: "no package in the BoM and no footprint on the board" };
   if (!bomPkg?.trim()) return { status: "check", why: "the BoM line names no package" };
   if (!footprint?.trim()) return { status: "check", why: "the board files name no footprint" };
   if (a && b) {
-    if (a.kind !== b.kind) return { status: "mismatch", why: `BoM ${signatureLabel(a)}, board ${signatureLabel(b)}` };
+    if (a.kind !== b.kind) return { status: "mismatch", why: `${who} ${signatureLabel(a)}, board ${signatureLabel(b)}` };
     const same = a.kind === "chip" ? a.size === (b as typeof a).size : a.kind === "leaded" ? a.family === (b as typeof a).family && a.pins === (b as typeof a).pins : a.name === (b as typeof a).name;
-    return same ? { status: "match", why: signatureLabel(a) } : { status: "mismatch", why: `BoM ${signatureLabel(a)}, board ${signatureLabel(b)}` };
+    return same ? { status: "match", why: signatureLabel(a) } : { status: "mismatch", why: `${who} ${signatureLabel(a)}, board ${signatureLabel(b)}` };
   }
   // Names we cannot read (modules, connectors): the same words, or one inside the other, is a match.
   const pa = plain(bomPkg);
@@ -126,7 +131,14 @@ export type MatchLineIn = {
   catalogPkg?: string | null;
   catalogConfirmed?: boolean;
   customerPn?: string | null;
+  /** The BoM's own package cell, where `pkg` may be a catalogue package filled in for an empty one. */
+  ownPkg?: string | null;
+  /** Who makes the part: the catalogue part's maker when the match is confirmed, else the line's own maker cell. */
+  maker?: string | null;
 };
+
+/** `pkg` is the matched catalogue part's package, filled in for a BoM line that names none of its own. */
+const fromCatalogue = (l: Pick<MatchLineIn, "pkg" | "ownPkg">) => l.ownPkg !== undefined && !l.ownPkg?.trim() && !!l.pkg?.trim();
 /**
  * copper: the land pattern read off the pads under the part ("0402", "SOT-23", "QFN-24 + EP 0.5 mm"), when known.
  * onPads: the part was placed from the silkscreen and the pads (Phase 45), not from a file: it has no footprint name
@@ -262,23 +274,84 @@ const sameSignature = (a: string, b: string) => {
 };
 
 /**
+ * What a part-number cell says of its package: a power transistor's case, a 1117 regulator's, a chip passive's size.
+ * A cell that lists alternates ("A / B") names a package only when every one of them names the same.
+ */
+function numberSays(mpn: string | null | undefined, maker?: string | null): { package: string | null; unsure?: string } {
+  const cell = (mpn ?? "").trim();
+  if (!cell) return { package: null };
+  const one = (m: string) => {
+    const named = numberNames(m, maker);
+    return named.package || named.unsure ? named : { package: decodeMpn(m)?.size ?? null };
+  };
+  const list = splitMpns(cell);
+  if (list.length < 2) return one(cell);
+  const each = list.map(one);
+  return each[0].package && each.every((e) => e.package === each[0].package) ? { package: each[0].package } : { package: null };
+}
+
+/** The package a part number itself names, or null. `maker`: the line's manufacturer, for a letter that depends on it. */
+export function packageOfNumber(mpn: string | null | undefined, maker?: string | null): string | null {
+  return numberSays(mpn, maker).package;
+}
+
+const samePackage = (a: Signature, b: Signature) => a.kind === b.kind && signatureLabel(a) === signatureLabel(b);
+
+/**
+ * The part number a ruling may rest on: the customer's own, or the catalogue part's when the match is confirmed (an
+ * exact number, or a person chose it). A catalogue part that is still our own guess says nothing about the board:
+ * its number always agrees with its own package, and the guess may be what is wrong.
+ */
+const rulingNumber = (l: Pick<MatchLineIn, "mpn" | "rawMpn" | "catalogConfirmed">) => (l.catalogConfirmed === false ? l.rawMpn : l.mpn);
+
+/**
+ * Who is right in a package conflict, by the part number (Phase 85): the number is what gets bought, and where a
+ * maker's numbering names the package it settles the question — on every conflict, whichever two sides disagree.
+ * `said`: the side that is not the board ("the BoM's package", "the description", "the catalogue's package") and
+ * what it names; `board`: the footprint name or the land read off the copper.
+ *
+ * It rules only when the number sides with one of the two. Null when the number names no package, one of the sides
+ * cannot be read, or the number names a third package (then it settles nothing between these two, and a number
+ * against the BoM, the board and the catalogue at once is more likely misread than all three wrong). `right:
+ * "unknown"`: the number has a case letter that means another package at another maker, and the maker is not known —
+ * said, and not ruled on.
+ */
+export function adjudicate(mpn: string | null | undefined, said: { who: string; pkg: string | null | undefined }, board: string | null | undefined, maker?: string | null): { package: string | null; right: "board" | "bom" | "unknown"; text: string } | null {
+  const a = signature(said.pkg);
+  const b = signature(board);
+  if (!a || !b || samePackage(a, b)) return null;
+  const says = numberSays(mpn, maker);
+  const name = mpn?.trim() ? `the part number ${mpn.trim()}` : "the part number";
+  if (!says.package) return says.unsure ? { package: null, right: "unknown", text: `cannot tell from ${name}: ${says.unsure}` } : null;
+  const numbered = says.package;
+  const n = signature(numbered);
+  if (!n) return null;
+  const article = /^[AEIO08]/i.test(numbered) ? "an" : "a";
+  if (samePackage(n, b)) return { package: numbered, right: "board", text: `${name} is ${article} ${numbered}: ${said.who} is wrong, the board is right` };
+  if (samePackage(n, a)) return { package: numbered, right: "bom", text: `${name} is ${article} ${numbered}: ${said.who} is right, the board's land is wrong for it` };
+  return null;
+}
+
+/**
  * The package of the part matched to the line, from our catalogue, against the board's footprint. Says something
  * only when the catalogue's package differs from the BoM's package column and clearly disagrees with the board. A
  * stop when the match is confirmed (an exact part number, or a person chose it); when it is still our own guess, the
  * guess may be what is wrong, so it is only to check.
  */
-export function catalogueCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn" | "catalogConfirmed">, footprint: string | null | undefined): RefNote | null {
+export function catalogueCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn" | "catalogConfirmed" | "rawMpn" | "maker">, footprint: string | null | undefined): RefNote | null {
   const cat = line.catalogPkg?.trim();
   if (!cat || !footprint?.trim() || (line.pkg?.trim() && sameSignature(line.pkg, cat))) return null;
   if (compare(cat, footprint).status !== "mismatch") return null;
   const s = signature(footprint);
   const fp = s ? signatureLabel(s) : footprint.trim();
   const part = line.mpn ? `catalogue part ${line.mpn}` : "the catalogue part";
+  const by = adjudicate(rulingNumber(line), { who: "the catalogue's package", pkg: cat }, footprint, line.maker);
+  const ruled = by ? ` — ${by.text}` : "";
   if (line.catalogConfirmed === false) {
     const matched = line.mpn ? `the matched catalogue part ${line.mpn}` : "the matched catalogue part";
-    return { on: "catalogue", level: "check", text: `${matched} is ${cat}, board ${fp}: confirm the match`, detail: `board ${fp} · ${matched} is ${cat} (match not confirmed)` };
+    return { on: "catalogue", level: "check", text: `${matched} is ${cat}, board ${fp}: confirm the match${ruled}`, detail: `board ${fp} · ${matched} is ${cat} (match not confirmed)${ruled}` };
   }
-  return { on: "catalogue", level: "mismatch", text: `footprint ${fp}, ${part} is ${cat}`, detail: `board ${fp} · ${part} is ${cat}` };
+  return { on: "catalogue", level: "mismatch", text: `footprint ${fp}, ${part} is ${cat}${ruled}`, detail: `board ${fp} · ${part} is ${cat}${ruled}` };
 }
 
 /**
@@ -287,7 +360,7 @@ export function catalogueCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "m
  * size, another pin count or another named package is a stop when the part is sure (an exact part number, or the BoM's
  * own package), to check when the part is our guess. Nothing to say when either side cannot be read.
  */
-export function copperCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn" | "catalogConfirmed">, copper: string | null | undefined): RefNote | null {
+export function copperCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn" | "catalogConfirmed" | "rawMpn" | "maker">, copper: string | null | undefined): RefNote | null {
   const own = line.catalogPkg?.trim() || line.pkg?.trim();
   if (!own || !copper?.trim()) return null;
   const a = signature(own);
@@ -305,16 +378,15 @@ export function copperCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn"
   if (!differs) return null;
   const who = line.catalogPkg?.trim() ? (line.mpn ? `part ${line.mpn} is ${own}` : `the part is ${own}`) : `BoM says ${own}`;
   const sure = line.catalogPkg?.trim() ? line.catalogConfirmed !== false : true;
-  // A power transistor's own number names its package: when it sides with the board, the BoM's package column is
-  // what is wrong, and saying so settles the question.
-  const numbered = powerPackageOf(line.mpn);
-  const numberSays = numbered && signature(numbered);
-  const byNumber = numberSays && numberSays.kind === "named" && b.kind === "named" && numberSays.name === b.name && !line.catalogPkg?.trim() ? ` — the part number is a ${numbered}: the BoM's package is wrong, the board is right` : "";
+  // The part's own number names its package (a power transistor's, a regulator's, a chip's size): it says which side
+  // is wrong, and saying so settles the question.
+  const by = adjudicate(rulingNumber(line), { who: line.catalogPkg?.trim() ? "the catalogue's package" : "the BoM's package", pkg: own }, copper, line.maker);
+  const byNumber = by ? ` — ${by.text}` : "";
   return {
     on: "copper",
     level: sure ? "mismatch" : "check",
     text: `the pads are ${signatureLabel(b)}, ${who}${sure ? "" : ": confirm the match"}${byNumber}`,
-    detail: `pads ${signatureLabel(b)} · ${who}`,
+    detail: `pads ${signatureLabel(b)} · ${who}${byNumber}`,
   };
 }
 
@@ -323,7 +395,7 @@ export function copperCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "mpn"
  * when it differs from the package column: a line whose footprint column agrees with the board can still describe a
  * part that does not fit it (a SOT-223 regulator on a TO-263 land).
  */
-export function describedCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "description" | "mpn">, copper: string | null | undefined): RefNote | null {
+export function describedCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "description" | "mpn" | "catalogConfirmed" | "rawMpn" | "maker">, copper: string | null | undefined): RefNote | null {
   const said = described(line.description);
   if (!said || !copper?.trim()) return null;
   const own = line.catalogPkg?.trim() || line.pkg?.trim();
@@ -331,7 +403,9 @@ export function describedCheck(line: Pick<MatchLineIn, "pkg" | "catalogPkg" | "d
   const cu = copperCheck({ pkg: said, catalogPkg: null, mpn: line.mpn, catalogConfirmed: true }, copper);
   if (!cu) return null;
   const b = signature(copper)!;
-  return { on: "copper", level: "mismatch", text: `the pads are ${signatureLabel(b)}, the description says ${said}`, detail: `pads ${signatureLabel(b)} · description ${said}` };
+  const by = adjudicate(rulingNumber(line), { who: "the description", pkg: said }, copper, line.maker);
+  const byNumber = by ? ` — ${by.text}` : "";
+  return { on: "copper", level: "mismatch", text: `the pads are ${signatureLabel(b)}, the description says ${said}${byNumber}`, detail: `pads ${signatureLabel(b)} · description ${said}${byNumber}` };
 }
 
 /** The package a description names, as a package name ("SOT-223", "SOIC-8", "0805"); null when it names none. */
@@ -340,27 +414,98 @@ export function described(text: string | null | undefined): string | null {
   return s ? signatureLabel(s) : null;
 }
 
+/** What a match rests on: two names compared, the pads under the part, the file's pin count and mounting, or a person's mark. */
+export type MatchHow = "name" | "pads" | "file" | "hand";
+
 export type RefResult = {
   ref: string;
   status: MatchStatus;
   why: string;
   lineNo: number | null;
   mpn: string | null;
+  /** The package the BoM line itself names (null when its package cell is empty). */
   bomPkg: string | null;
+  /** The matched catalogue part's package, compared in its place when the BoM line names none. */
+  partPkg?: string;
   footprint: string | null;
   x: number | null;
   y: number | null;
   side: string | null;
+  /** A name the board prints at a land that no placement and no BoM line gives: not a row of the placement list. */
+  printed?: true;
   /** What was found, most serious first (empty or absent for a match, not-on-board and not-in-bom). */
   notes?: RefNote[];
   /** The value (or part name) each side gives, when both give one and they were compared. */
   values?: ValuePair;
   /** A reviewer said it is not a problem (a pad left empty on purpose, a package named another way): why. Its status stays. */
   waived?: string;
+  /** For a designator both sides have: what the verdict rests on. */
+  how?: MatchHow;
 };
 
+/** A placement the check sets aside, and says so: a do-not-populate part, or a mark of the board that is no part. */
+export type SetAside = {
+  ref: string;
+  /** The do-not-populate line, for an excluded part. */
+  lineNo: number | null;
+  side: string;
+  x: number | null;
+  y: number | null;
+  footprint: string | null;
+  /** For a mark: what it is. */
+  kind?: MarkKind;
+  /** For a mark its own footprint names: what that says ("mounting hole", "net tie", "solder jumper", "logo"). */
+  what?: string;
+  /** For a mark: what told it from a part — the placement file's pin count, its name, or a lone pad read off the board. */
+  by?: "pins" | "name" | "board";
+  /** A reviewer said its miss on the Gerbers is not a problem: why. */
+  waived?: string;
+  /** Read off the silkscreen at a land, not a row of the placement list. */
+  printed?: boolean;
+  /** What the Gerbers say against it, when it does not sit on them (no copper pad where it is placed, outside the board). */
+  note?: string;
+};
+
+/**
+ * Where every placement went (Phase 85). Each placement given to the check is in exactly one bucket, so
+ * placements = match + check + mismatch + notInBom + excluded + marks + repeated, and `unaccounted` is 0. The four
+ * judged buckets count by status whether or not a reviewer waived the designator.
+ *
+ * Two figures stand beside the identity, because they are no placements: `notOnBoard`, BoM designators nothing
+ * places; and `printed`, names a board read off its silkscreen prints at a land that neither a placement nor a BoM
+ * line gives (they show under "not in the BoM", or with the marks).
+ */
+export type Tally = { placements: number; match: number; check: number; mismatch: number; notInBom: number; excluded: number; marks: number; repeated: number; unaccounted: number; notOnBoard: number; printed: number };
+
+/**
+ * What there was to compare. ownBom: the BoM was read off this board (Gerbers only), so agreeing with it proves
+ * nothing. packages / values: some fitted line of the BoM names a package / a value of its own. byName, byPads,
+ * byFile, byHand: how many matches rest on two footprint names, on the pads under the part, on the placement file's
+ * pin count and mounting, and on a person's mark. "Same footprint" is true of `ownPkg` of them only.
+ */
+export type Basis = {
+  ownBom: boolean;
+  packages: boolean;
+  values: boolean;
+  byName: number;
+  byPads: number;
+  byFile: number;
+  byHand: number;
+  /** Matches that compared the BoM line's own package with the board (its footprint name, or the land under the part). */
+  ownPkg: number;
+  /**
+   * The other matches — their line names no package — by what was compared instead: the matched catalogue part's
+   * package, the pads under the part against what the line describes, the file's pin count and mounting, nothing (a
+   * person's mark).
+   */
+  other: { part: number; pads: number; file: number; hand: number };
+};
+
+/** The parts of the board as read: how many, of which kind, on which side. */
+export type BoardParts = { total: number; kinds: Record<PlacementKind, number>; top: number; bottom: number };
+
 export type FootprintMatch = {
-  level: Level;
+  level: MatchLevel;
   /** False when the board has no placed parts to compare with (no Gerbers or pick-and-place file yet). */
   hasBoard: boolean;
   title: string;
@@ -378,6 +523,15 @@ export type FootprintMatch = {
   waived?: number;
   /** Do the placements sit on the Gerbers (src/lib/board/placement-fit.ts)? Absent when there were no Gerbers to look at. */
   fit?: { level: "green" | "amber" | "red"; note: string; foreign: boolean; misses: number };
+  /** Placements whose BoM line says do not populate: left out of the check on purpose, and listed. */
+  excluded?: SetAside[];
+  /** Fiducials, test points and bare pads that no BoM line lists: marks of the board, with nothing to fit. */
+  marks?: SetAside[];
+  /** Designators the placement list gives more than once (the later rows). */
+  repeated?: string[];
+  tally?: Tally;
+  basis?: Basis;
+  board?: BoardParts;
 };
 
 /** What the footprint check needs from the placement-against-Gerber check: designator (upper case) → why it misses. */
@@ -390,7 +544,7 @@ const byWeight = (a: RefNote, b: RefNote) => (a.level === b.level ? NOTE_ORDER.i
 
 /**
  * Whether a land of `pins` pads is the part's own: as many as it has pins, give or take what boards add. A strip
- * sold long to be cut to the board ("1 X 40 BERG STICK") has as many posts as the board wants; an exposed pad or a
+ * sold long to be cut to the board ("1 X 36 PIN STRIP") has as many posts as the board wants; an exposed pad or a
  * power tab may add one, and so may a crystal's can (a pad its case is soldered or strapped to).
  */
 export function pinsFit(body: Pick<BodySpec, "kind" | "shape" | "pins">, pins: number): boolean {
@@ -493,9 +647,9 @@ export function pinsCheck(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description">
 }
 
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
-export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins" | "mount" | "padCount">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null } {
+export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins" | "mount" | "padCount">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null; how: MatchHow } {
   // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
-  if (p.manual) return { status: "match", why: "marked on the board by hand", notes: [], valueCompared: false, values: null };
+  if (p.manual) return { status: "match", why: "marked on the board by hand", notes: [], valueCompared: false, values: null, how: "hand" };
   // A part placed from the silkscreen and the pads has no CAD footprint name to compare: its pads speak for the
   // board. A part a file placed keeps the name comparison, with or without a name — a file that names no footprint
   // is still to check.
@@ -511,22 +665,46 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   // When the file gives the part's pin count, the land must have that many pads: it is the part's own, not a neighbour's.
   const onLand = bare && !!l.pkg?.trim() && (!p.pins || p.padCount === p.pins) && compare(l.pkg, copper).status === "match";
   const filed = bare && !onLand ? fileAgrees(l, p) : null;
+  // Whose package `pkg` is: the BoM's own, or the matched catalogue part's where the BoM line names none. A catalogue
+  // match that is still our own guess is not sure: a disagreement with it is to confirm, not a stop.
+  const part = fromCatalogue(l);
+  const whose = part ? "matched part" : "BoM";
+  const sure = !part || l.catalogConfirmed !== false;
+  const named = fromPads || agreed || onLand || filed ? null : compare(l.pkg, p.footprint, whose);
   const c = fromPads
     ? onPadsVerdict(l, copper, p.fits)
     : agreed
       ? ({ status: "match", why: `the pads are ${agreed}, as the line describes` } as const)
       : onLand
-        ? ({ status: "match", why: `the pads are ${copper}, as the BoM says` } as const)
+        ? ({ status: "match", why: `the pads are ${copper}, as ${part ? "the matched part's package says" : "the BoM says"}` } as const)
         : filed
           ? ({ status: "match", why: filed } as const)
-          : compare(l.pkg, p.footprint);
+          : named!.status === "match" && part
+            ? ({ status: "match", why: `footprint ${named!.why}, as the matched part's package` } as const)
+            : named!;
   const notes: RefNote[] = [];
+  const ruleOn = rulingNumber(l);
+  // What the match rests on: two names compared, the pads under the part, or the file's pin count and mounting.
+  const how: MatchHow = fromPads || agreed || onLand ? "pads" : filed ? "file" : "name";
   if (fromPads) {
     // Where both names can be read the copper check says the same thing more exactly.
-    if (c.status === "mismatch" && !cu) notes.push({ on: "copper", level: "mismatch", text: c.why, detail: `pads ${copper} · BoM ${l.pkg ?? l.mpn ?? "—"}` });
-    else if (c.status === "check") notes.push({ on: "package", level: "check", text: c.why, detail: `BoM ${l.pkg ?? "names no package"} · pads ${copper}` });
-  } else if (c.status === "mismatch") notes.push({ on: "footprint", level: "mismatch", text: c.why, detail: `BoM ${l.pkg ?? "—"} · board ${p.footprint ?? "—"}` });
-  else if (c.status === "check") notes.push({ on: "package", level: "check", text: c.why, detail: `BoM ${l.pkg ?? "names no package"} · board ${p.footprint ?? "—"}` });
+    if (c.status === "mismatch" && !cu) {
+      const own = l.catalogPkg?.trim() || l.pkg?.trim();
+      const who = l.catalogPkg?.trim() ? "the catalogue's package" : own ? "the BoM's package" : "the description";
+      const by = adjudicate(ruleOn, { who, pkg: own || described(l.description) }, copper, l.maker);
+      notes.push({ on: "copper", level: "mismatch", text: by ? `${c.why} — ${by.text}` : c.why, detail: `pads ${copper} · ${whose} ${l.pkg ?? l.mpn ?? "—"}${by ? ` — ${by.text}` : ""}` });
+    } else if (c.status === "check") notes.push({ on: "package", level: "check", text: c.why, detail: `${whose} ${l.pkg ?? "names no package"} · pads ${copper}` });
+  } else if (c.status === "mismatch" && !sure) {
+    // The package that disagrees is our own unconfirmed catalogue match's: the guess may be what is wrong.
+    const pkg = signature(l.pkg);
+    const fp = signature(p.footprint);
+    const text = `matched part ${pkg ? signatureLabel(pkg) : l.pkg} (match not confirmed), board ${fp ? signatureLabel(fp) : p.footprint}: confirm the match`;
+    notes.push({ on: "catalogue", level: "check", text, detail: `matched part ${l.pkg} (match not confirmed) · board ${p.footprint ?? "—"}` });
+  } else if (c.status === "mismatch") {
+    // Two names that disagree: the part's own number says which one is wrong, where it names a package.
+    const by = adjudicate(ruleOn, { who: part ? "the matched part's package" : "the BoM's package", pkg: l.pkg }, p.footprint, l.maker);
+    notes.push({ on: "footprint", level: "mismatch", text: by ? `${c.why} — ${by.text}` : c.why, detail: `${whose} ${l.pkg ?? "—"} · board ${p.footprint ?? "—"}${by ? ` — ${by.text}` : ""}` });
+  } else if (c.status === "check") notes.push({ on: "package", level: "check", text: c.why, detail: `${whose} ${l.pkg ?? "names no package"} · board ${p.footprint ?? "—"}` });
   const cat = catalogueCheck(l, p.footprint);
   if (cat) notes.push(cat);
   if (cu) notes.push(cu);
@@ -538,15 +716,25 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   if (pc) notes.push(pc);
   notes.sort(byWeight);
   const status = notes.some((n) => n.level === "mismatch") ? "mismatch" : notes.length ? "check" : "match";
-  return { status, why: notes.length ? notes.map((n) => n.text).join(" · ") : c.why, notes, valueCompared: v.compared, values: v.pair };
+  return { status, why: notes.length ? notes.map((n) => n.text).join(" · ") : c.why, notes, valueCompared: v.compared, values: v.pair, how };
 }
 
 /** Whether a designator's value (not its part name) differs between the BoM and the board: a stop. */
 const valueStop = (notes: RefNote[] | undefined) => (notes ?? []).some((x) => x.on === "value" && x.level === "mismatch");
 
+/** What the check is told beyond the two lists. */
+export type MatchOptions = {
+  /** The BoM was made from this board's own parts (Gerbers only, no BoM supplied): there is nothing to check against. */
+  ownBom?: boolean;
+};
+
 /**
  * `fit`, when the Gerbers were read: a placement that does not sit on them (outside the board, or no copper pad under it)
  * is a mismatch whatever its footprint name says — the board cannot be built as drawn.
+ *
+ * Every placement ends in exactly one bucket (Tally): judged with its BoM line, not in the BoM, excluded because
+ * its line says do not populate, a mark of the board (a fiducial, a test point, a bare pad: classified from the
+ * placement's own data, src/lib/board/placement-class.ts), or a repeat of a designator already listed.
  */
 export function matchFootprints(
   lines: MatchLineIn[],
@@ -554,11 +742,13 @@ export function matchFootprints(
   fit?: FitIn | null,
   /** Names the board prints at a land of their own that no BoM line lists (a board read off its silkscreen). */
   printed?: { refDes: string; x: number; y: number; side: "TOP" | "BOTTOM"; copper: string }[] | null,
+  opts: MatchOptions = {},
 ): FootprintMatch {
   const counts: Record<MatchStatus, number> = { match: 0, mismatch: 0, check: 0, "not-on-board": 0, "not-in-bom": 0 };
   const placed = new Map(placements.map((p) => [p.refDes.toUpperCase(), p]));
   const fitted = lines.filter((l) => !l.dnp);
-  const dnp = new Set(lines.filter((l) => l.dnp).flatMap((l) => boardRefs(l.refDes)));
+  const dnp = new Map<string, number>();
+  for (const l of lines) if (l.dnp) for (const ref of boardRefs(l.refDes)) if (!dnp.has(ref)) dnp.set(ref, l.lineNo);
   const refs: RefResult[] = [];
   const seen = new Set<string>();
   if (!placements.length) {
@@ -577,13 +767,19 @@ export function matchFootprints(
   }
   let valuesChecked = 0;
   let valuesAgree = 0;
-  for (const l of fitted)
+  // What each match rests on, counted as the designators are judged (a match cannot be waived, so these stand).
+  let ownPkg = 0;
+  const other = { part: 0, pads: 0, file: 0, hand: 0 };
+  for (const l of fitted) {
+    // The package shown as the BoM's is the BoM's own; a catalogue package compared in its place is shown as that.
+    const part = fromCatalogue(l);
+    const pkgs = part ? { bomPkg: null, partPkg: l.pkg! } : { bomPkg: l.pkg };
     for (const ref of boardRefs(l.refDes)) {
       if (seen.has(ref)) continue;
       seen.add(ref);
       const p = placed.get(ref);
       if (!p) {
-        refs.push({ ref, status: "not-on-board", why: "in the BoM, not placed on the board", lineNo: l.lineNo, mpn: l.mpn, bomPkg: l.pkg, footprint: null, x: null, y: null, side: null });
+        refs.push({ ref, status: "not-on-board", why: "in the BoM, not placed on the board", lineNo: l.lineNo, mpn: l.mpn, ...pkgs, footprint: null, x: null, y: null, side: null });
         continue;
       }
       const j = judgeRef(ref, l, p);
@@ -596,12 +792,46 @@ export function matchFootprints(
       }
       if (j.valueCompared) valuesChecked++;
       if (j.values?.same) valuesAgree++;
-      refs.push({ ref, status: j.status, why: j.why, lineNo: l.lineNo, mpn: l.mpn, bomPkg: l.pkg, footprint: p.footprint, x: p.x, y: p.y, side: p.side, notes: j.notes, ...(j.values ? { values: j.values } : {}) });
+      if (j.status === "match") {
+        const compared = j.how === "name" || j.how === "pads";
+        if (compared && !part && l.pkg?.trim()) ownPkg++;
+        else other[j.how === "hand" ? "hand" : j.how === "file" ? "file" : part ? "part" : "pads"]++;
+      }
+      refs.push({ ref, status: j.status, why: j.why, lineNo: l.lineNo, mpn: l.mpn, ...pkgs, footprint: p.footprint, x: p.x, y: p.y, side: p.side, notes: j.notes, how: j.how, ...(j.values ? { values: j.values } : {}) });
     }
+  }
+  // What each placement is by its own data: a mark of the board (a fiducial, a test point, a bare pad) needs no BoM
+  // line, so one that has none is not a part "missing from the BoM". A hand mark is a person's word: a part.
+  const own = placements.filter((p) => !p.manual).map((p) => ({ refDes: p.refDes, pins: p.pins, mount: p.mount, footprint: p.footprint, value: p.value }));
+  const kinds = classifyPlacements(own);
+  const filePins = givesPins(own);
+  const kindOf = (p: MatchPlacementIn): PlacementKind => (p.manual ? "component" : (kinds.get(p.refDes.toUpperCase()) ?? "component"));
+  const excluded: SetAside[] = [];
+  const marks: SetAside[] = [];
+  const repeated: string[] = [];
+  const counted = new Set<string>();
+  const board: BoardParts = { total: 0, kinds: { component: 0, fiducial: 0, "test-point": 0, pad: 0 }, top: 0, bottom: 0 };
   for (const p of placements) {
     const ref = p.refDes.toUpperCase();
-    if (seen.has(ref) || dnp.has(ref)) continue;
-    refs.push({ ref, status: "not-in-bom", why: fit?.why[ref] ? `placed on the board, no BoM line · ${fit.why[ref]}` : "placed on the board, no BoM line", lineNo: null, mpn: null, bomPkg: null, footprint: p.footprint, x: p.x, y: p.y, side: p.side });
+    // The same designator on a second row of the list: one place on the board, counted once.
+    if (counted.has(ref)) {
+      repeated.push(ref);
+      continue;
+    }
+    counted.add(ref);
+    const kind = kindOf(p);
+    board.total++;
+    board.kinds[kind]++;
+    board[p.side.toUpperCase() === "BOTTOM" ? "bottom" : "top"]++;
+    if (seen.has(ref)) continue;
+    // Set aside, but a placement that misses the Gerbers still says so: the finding is about the files, not the BoM.
+    const aside = { ref, side: p.side, x: p.x, y: p.y, footprint: p.footprint, ...(fit?.why[ref] ? { note: fit.why[ref] } : {}) };
+    // Its line says do not populate: left out of the check on purpose — and listed, so the counts still add up.
+    if (dnp.has(ref)) excluded.push({ ...aside, lineNo: dnp.get(ref)! });
+    else if (isMark(kind)) {
+      const what = noPartName({ refDes: ref, footprint: p.footprint, value: p.value });
+      marks.push({ ...aside, lineNo: null, kind, ...(what ? { what } : {}), by: p.onPads ? "board" : filePins && !what ? "pins" : "name" });
+    } else refs.push({ ref, status: "not-in-bom", why: fit?.why[ref] ? `placed on the board, no BoM line · ${fit.why[ref]}` : "placed on the board, no BoM line", lineNo: null, mpn: null, bomPkg: null, footprint: p.footprint, x: p.x, y: p.y, side: p.side });
   }
   // A board read off its silkscreen has no placement for a part the BoM does not list — but the board prints its
   // name at a land: it is on the board all the same, and somebody has to say whether it is fitted.
@@ -609,16 +839,133 @@ export function matchFootprints(
     const ref = p.refDes.toUpperCase();
     if (seen.has(ref) || dnp.has(ref) || placed.has(ref)) continue;
     seen.add(ref);
-    refs.push({ ref, status: "not-in-bom", why: `printed on the board at a ${p.copper} land, no BoM line`, lineNo: null, mpn: null, bomPkg: null, footprint: p.copper, x: p.x, y: p.y, side: p.side });
+    const kind = classifyPlacements([{ refDes: ref }]).get(ref) ?? "component";
+    if (isMark(kind)) marks.push({ ref, lineNo: null, side: p.side, x: p.x, y: p.y, footprint: p.copper, kind, printed: true, by: "board" });
+    else refs.push({ ref, status: "not-in-bom", why: `printed on the board at a ${p.copper} land, no BoM line`, lineNo: null, mpn: null, bomPkg: null, footprint: p.copper, x: p.x, y: p.y, side: p.side, printed: true });
   }
-  return summarise(refs, fit, valuesChecked, valuesAgree);
+  const judged = { match: 0, check: 0, mismatch: 0, notInBom: 0 };
+  for (const r of refs) {
+    if (!counted.has(r.ref) || r.status === "not-on-board") continue;
+    judged[r.status === "not-in-bom" ? "notInBom" : r.status]++;
+  }
+  const inMarks = marks.filter((m) => !m.printed).length;
+  const tally: Tally = {
+    placements: placements.length,
+    ...judged,
+    excluded: excluded.length,
+    marks: inMarks,
+    repeated: repeated.length,
+    unaccounted: 0,
+    notOnBoard: refs.filter((r) => r.status === "not-on-board").length,
+    printed: refs.filter((r) => r.status === "not-in-bom" && !counted.has(r.ref)).length + (marks.length - inMarks),
+  };
+  tally.unaccounted = tally.placements - (tally.match + tally.check + tally.mismatch + tally.notInBom + tally.excluded + tally.marks + tally.repeated);
+  const matches = refs.filter((r) => r.status === "match");
+  const basis: Basis = {
+    ownBom: !!opts.ownBom,
+    // The BoM's own package cell where the caller keeps it apart from a catalogue package filled in for it.
+    packages: fitted.some((l) => !!(l.ownPkg !== undefined ? l.ownPkg : l.pkg)?.trim()),
+    values: fitted.some((l) => !!l.value?.trim()),
+    byName: matches.filter((r) => r.how === "name").length,
+    byPads: matches.filter((r) => r.how === "pads").length,
+    byFile: matches.filter((r) => r.how === "file").length,
+    byHand: matches.filter((r) => r.how === "hand").length,
+    ownPkg,
+    other,
+  };
+  return summarise(refs, fit, valuesChecked, valuesAgree, { excluded, marks, repeated, tally, basis, board });
+}
+
+type Extras = Pick<FootprintMatch, "excluded" | "marks" | "repeated" | "tally" | "basis" | "board">;
+
+/** "47 components · 4 fiducials · 4 test points", in that order, kinds with none left out. */
+export function kindsLine(kinds: Partial<Record<PlacementKind, number>>): string {
+  return (["component", "fiducial", "test-point", "pad"] as const)
+    .filter((k) => kinds[k])
+    .map((k) => `${kinds[k]!.toLocaleString("en-IN")} ${PLACEMENT_KIND_LABEL[k][kinds[k] === 1 ? "one" : "many"]}`)
+    .join(" · ");
+}
+
+/** How many marks of each kind. */
+function markKinds(marks: SetAside[]): Record<MarkKind, number> {
+  const out: Record<MarkKind, number> = { fiducial: 0, "test-point": 0, pad: 0 };
+  for (const m of marks) out[m.kind ?? "pad"]++;
+  return out;
+}
+
+/** The marks bucket named for what is in it (markKindsLabel): never a kind it does not hold. */
+export const marksLabel = (marks: SetAside[]): string => markKindsLabel(markKinds(marks));
+
+/** "8 fiducials · 7 test points · 23 bare pads and holes need no BoM line" — the marks by kind, for the summary. */
+export function marksLine(marks: SetAside[]): string | null {
+  if (!marks.length) return null;
+  return `${kindsLine(markKinds(marks))} ${marks.length === 1 ? "needs" : "need"} no BoM line`;
+}
+
+/**
+ * How the marks were told from parts, in a sentence for each way that was used — never a rule that was not applied
+ * (a board read off its copper has no pin counts; a file without a Pins column was told by name alone).
+ */
+export function marksNote(marks: SetAside[]): string {
+  const by = new Set(marks.map((m) => m.by ?? "name"));
+  const said = [
+    by.has("pins") ? "Told by the placement file's pin counts: no pins is a fiducial, one pin a test point or a bare pad, unless its own name says which." : null,
+    by.has("name") ? "Told by name (FID3, TP12, or a footprint named for a fiducial, a test point, a mounting hole, a net tie, a solder jumper or a logo): the placement data gives no pin count to go by." : null,
+    by.has("board") ? "Lone bare pads read off the board's copper, named as the board prints them. Where it prints no name the pad is numbered here, and a fiducial cannot always be told from a test point." : null,
+  ].filter(Boolean);
+  return `${said.join(" ")} Nothing to fit, so no BoM line is needed.`.trim();
+}
+
+/**
+ * Fiducials and test points that miss the Gerbers (no copper where they are placed, or outside the outline), less
+ * those a reviewer waived. A fiducial is a copper dot and a test point an exposed pad: one the Gerbers do not have
+ * is a finding about the files. A bare pad or hole is left out: a mounting hole has no copper to find.
+ */
+export function marksOffGerbers(marks: SetAside[] | undefined): SetAside[] {
+  return (marks ?? []).filter((m) => m.note && !m.waived && !m.printed && (m.kind === "fiducial" || m.kind === "test-point"));
+}
+
+/**
+ * How "match" is to be read on this board: "read" — the BoM was read off the board, nothing was checked;
+ * "footprint" — every match compared the BoM's own package with the board; "accounted" — some or all matches rest
+ * on something else (the line names no package), so "same footprint" is not said of the board as a whole.
+ */
+export function matchKind(m: Pick<FootprintMatch, "basis">): "read" | "footprint" | "accounted" {
+  const b = m.basis;
+  if (!b) return "footprint";
+  if (b.ownBom) return "read";
+  const matches = b.byName + b.byPads + b.byFile + b.byHand;
+  return (matches ? b.ownPkg < matches : !b.packages) ? "accounted" : "footprint";
+}
+
+/**
+ * What the figures rest on, for the step to say in one line — or null when every match compared the BoM's own
+ * package with the board (the usual case: footprint names against footprint names).
+ */
+export function basisNote(m: Pick<FootprintMatch, "basis">): string | null {
+  const b = m.basis;
+  if (!b) return null;
+  if (b.ownBom) return "Read from the board; no BoM supplied to check against.";
+  if (matchKind(m) !== "accounted") return null;
+  const o = b.other;
+  const k = (v: number) => v.toLocaleString("en-IN");
+  const by = [o.part ? `the matched catalogue part's package (${k(o.part)})` : null, o.pads ? `the pads under it (${k(o.pads)})` : null, o.file ? `its pin count and SMD / through-hole (${k(o.file)})` : null].filter(Boolean);
+  // On a BoM with no packages this is every part; where only some lines name none, it is those.
+  const checked = by.length ? ` Each ${b.packages ? "of those" : "part"} was checked against ${by.join(", ")}.` : "";
+  const hand = o.hand ? ` ${n(o.hand, "part")} marked on the board by hand ${o.hand === 1 ? "was" : "were"} not compared.` : "";
+  if (!b.packages) return `No package data in this BoM${b.values ? "" : " and no values"}: ${o.part ? "the BoM's own footprints could not be compared" : "footprints were not compared by name"}.${checked}${hand}`;
+  const matches = b.byName + b.byPads + b.byFile + b.byHand;
+  const unnamed = o.part + o.pads + o.file;
+  const same = b.ownPkg ? `${k(b.ownPkg)} of ${k(matches)} ${b.ownPkg === 1 ? "has" : "have"} the same footprint in the BoM and on the board.` : "";
+  const rest = unnamed ? `${same ? " The other " : "The "}${k(unnamed)} ${unnamed === 1 ? "is on a line that names" : "are on lines that name"} no package.` : "";
+  return `${same}${rest}${checked}${hand}`.trim();
 }
 
 /**
  * The verdict on a set of judged designators: counts, level, title and summary. A designator a reviewer waived is
  * listed but not counted: the board is judged on what is left.
  */
-function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesChecked: number, valuesAgree: number): FootprintMatch {
+function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesChecked: number, valuesAgree: number, extra: Extras = {}): FootprintMatch {
   const counts: Record<MatchStatus, number> = { match: 0, mismatch: 0, check: 0, "not-on-board": 0, "not-in-bom": 0 };
   const live = refs.filter((r) => !r.waived);
   const waived = refs.length - live.length;
@@ -627,10 +974,20 @@ function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesCheck
   const boardMisses = live.filter((r) => r.notes?.some((x) => x.on === "board")).length;
   const footprintDiffs = live.filter((r) => r.notes?.some((x) => x.level === "mismatch" && x.on !== "value" && x.on !== "board")).length;
   const valueDiffs = live.filter((r) => valueStop(r.notes)).length;
+  // A fiducial or a test point the Gerbers do not have: no part is at stake, but the files disagree — to check.
+  const marksOff = marksOffGerbers(extra.marks).length;
   const bad = counts.mismatch + counts["not-on-board"] + counts["not-in-bom"];
-  const level: Level = bad ? "red" : counts.check ? "amber" : "green";
+  const found: Level = bad ? "red" : counts.check || marksOff ? "amber" : "green";
+  const ownBom = !!extra.basis?.ownBom;
+  // A BoM read off the board agrees with the board by construction: with nothing found it is no pass, only a reading.
+  const level: MatchLevel = ownBom && found === "green" ? "none" : found;
+  // Matches that did not compare the BoM's own package (a BoM with no package column, or lines without one): what
+  // agrees there is that the part is on the board and fits what its line describes, not two footprint names.
+  const accounted = matchKind(extra) === "accounted";
+  const unit = accounted ? "accounted for" : "match";
   const problems = [
     boardMisses ? `${n(boardMisses, "placement")} not on the Gerbers` : null,
+    marksOff ? `${n(marksOff, "fiducial or test point", "fiducials and test points")} not on the Gerbers` : null,
     footprintDiffs ? n(footprintDiffs, "footprint") + ` ${footprintDiffs === 1 ? "does" : "do"} not match` : null,
     valueDiffs ? `${n(valueDiffs, "value")} ${valueDiffs === 1 ? "differs" : "differ"} between the BoM and the board` : null,
     counts["not-on-board"] ? `${n(counts["not-on-board"], "BoM designator")} not on the board` : null,
@@ -641,17 +998,41 @@ function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesCheck
   // Where some values are wrong, say how many were compared and agree, so nobody wonders whether the rest were looked at.
   const compared = valuesChecked ? ` ${valuesAgree.toLocaleString("en-IN")} of the ${n(valuesChecked, "value")} both name agree.` : "";
   const notProblems = waived ? ` ${waived.toLocaleString("en-IN")} marked not a problem.` : "";
+  // What was set aside, said in the summary too: nothing is left out silently. The marks by what they are.
+  const aside = [extra.excluded?.length ? `${extra.excluded.length.toLocaleString("en-IN")} excluded — do not populate` : null, marksLine(extra.marks ?? [])].filter(Boolean);
+  const asideNote = aside.length ? ` ${aside.join(" · ")}.` : "";
+  const basisSays = accounted ? ` ${basisNote(extra)}` : "";
+  const parts = extra.board ? `${n(extra.board.total, "part")} read: ${kindsLine(extra.board.kinds)} (${extra.board.top.toLocaleString("en-IN")} top, ${extra.board.bottom.toLocaleString("en-IN")} bottom).` : "";
+  const one = total === 1;
+  const all = one ? "The 1 designator" : `All ${n(total, "designator")}`;
+  // "On pads that fit" is said only when the pads were what every match was checked against.
+  const o = extra.basis?.other;
+  const allOnPads = !!extra.basis && !extra.basis.ownPkg && !!o && !o.part && !o.file && !o.hand;
   return {
     level,
     hasBoard: true,
-    title: fit?.foreign ? "The Gerbers do not fit the placements" : level === "green" ? "BoM and board match" : level === "amber" ? "Almost — a few to check by eye" : "BoM and board do not match",
+    title: fit?.foreign
+      ? "The Gerbers do not fit the placements"
+      : ownBom
+        ? "Read from the board; no BoM supplied to check against"
+        : level === "green"
+          ? accounted
+            ? "Every designator accounted for"
+            : "BoM and board match"
+          : level === "amber"
+            ? "Almost — a few to check by eye"
+            : "BoM and board do not match",
     summary: fit?.foreign
       ? `${fit.note}${/[.?!]$/.test(fit.note) ? "" : "."} Nothing below can be trusted until the Gerbers and the pick-and-place file are the same board.`
-      : level === "green"
-        ? waived
-          ? `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} match;${notProblems}`
-          : `All ${n(total, "designator")} have the same footprint in the BoM and on the board${agree}.`
-        : `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} match. ${problems.join(" · ")}.${compared}${notProblems}`,
+      : ownBom
+        ? `${parts}${problems.length ? ` ${problems.join(" · ")}.` : ""} Upload the BoM to check it against this board.${notProblems}`
+        : level === "green"
+          ? waived
+            ? `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} ${unit};${notProblems}${asideNote}${basisSays}`
+            : accounted
+              ? `${all} ${one ? "is" : "are"} on the board${allOnPads ? `, ${one ? "" : "each "}on pads that fit what its line describes` : " and accounted for"}${agree}.${asideNote}${basisSays}`
+              : `${all} ${one ? "has" : "have"} the same footprint in the BoM and on the board${agree}.${asideNote}`
+          : `${counts.match.toLocaleString("en-IN")} of ${n(total, "designator")} ${unit}. ${problems.join(" · ")}.${compared}${notProblems}${asideNote}${basisSays}`,
     counts,
     valueDiffs,
     valuesChecked,
@@ -660,6 +1041,7 @@ function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesCheck
     ...(waived ? { waived } : {}),
     ...(fit ? { fit: { level: fit.level, note: fit.note, foreign: fit.foreign, misses: Object.keys(fit.why).length } } : {}),
     valuesAgree,
+    ...extra,
   };
 }
 
@@ -674,6 +1056,9 @@ export function callKey(r: Pick<RefResult, "ref" | "status">): string | null {
   return null;
 }
 
+/** The key a reviewer's call on a mark that misses the Gerbers is stored under. */
+export const markKey = (m: Pick<SetAside, "ref">): string => `placement:${m.ref}`;
+
 /** The check with the designators reviewers marked "not a problem" (key → why) taken out of its counts and level. */
 export function waiveRefs(m: FootprintMatch, accepted: Map<string, string | null>): FootprintMatch {
   if (!m.hasBoard || !accepted.size) return m;
@@ -681,18 +1066,47 @@ export function waiveRefs(m: FootprintMatch, accepted: Map<string, string | null
     const key = callKey(r);
     return key && accepted.has(key) ? { ...r, waived: accepted.get(key) || "Not a problem" } : r;
   });
-  const out = summarise(refs, m.fit ? { level: m.fit.level, note: m.fit.note, foreign: m.fit.foreign, why: {} } : null, m.valuesChecked, m.valuesAgree ?? 0);
+  const marks = m.marks?.map((x) => (x.note && accepted.has(markKey(x)) ? { ...x, waived: accepted.get(markKey(x)) || "Not a problem" } : x));
+  const out = summarise(refs, m.fit ? { level: m.fit.level, note: m.fit.note, foreign: m.fit.foreign, why: {} } : null, m.valuesChecked, m.valuesAgree ?? 0, { excluded: m.excluded, marks, repeated: m.repeated, tally: m.tally, basis: m.basis, board: m.board });
   // The Gerber fit's misses stay as the check found them.
   return m.fit ? { ...out, fit: m.fit } : out;
 }
 
+/** One term of the sum under step 3's tiles. */
+export type SumTerm = { key: "match" | "check" | "mismatch" | "notInBom" | "waived" | "excluded" | "marks" | "repeated"; count: number };
+
+/**
+ * The placements as the sum of the step's buckets, with the same figures the tiles show (Phase 85): the judged
+ * buckets less what a reviewer marked "not a problem", and that as a term of its own — so the tiles and the sum
+ * agree, and the terms still add up to the placements. Null when the check has no tally (no board).
+ */
+export function reconciled(m: Pick<FootprintMatch, "tally" | "refs">): { placements: number; terms: SumTerm[]; unaccounted: number } | null {
+  const t = m.tally;
+  if (!t) return null;
+  // Only rows of the placement list: a BoM designator nothing places and a name the board prints are beside the sum.
+  const waived = m.refs.filter((r) => r.waived && r.status !== "not-on-board" && !r.printed);
+  const less = (status: MatchStatus) => waived.filter((r) => r.status === status).length;
+  const terms: SumTerm[] = [
+    { key: "match", count: t.match },
+    { key: "check", count: t.check - less("check") },
+    { key: "mismatch", count: t.mismatch - less("mismatch") },
+    { key: "notInBom", count: t.notInBom - less("not-in-bom") },
+    { key: "waived", count: waived.length },
+    { key: "excluded", count: t.excluded },
+    { key: "marks", count: t.marks },
+    { key: "repeated", count: t.repeated },
+  ];
+  return { placements: t.placements, terms, unaccounted: t.placements - terms.reduce((s, x) => s + x.count, 0) };
+}
+
 /** The strip's one-line note for the step. */
-export function matchNote(m: Pick<FootprintMatch, "level" | "hasBoard" | "counts" | "total"> & Partial<Pick<FootprintMatch, "valueDiffs" | "refs" | "fit">>): string {
+export function matchNote(m: Pick<FootprintMatch, "level" | "hasBoard" | "counts" | "total"> & Partial<Pick<FootprintMatch, "valueDiffs" | "refs" | "fit" | "basis" | "marks">>): string {
   if (!m.hasBoard) return "Add Gerbers to check the footprints";
   if (m.fit?.foreign) return "The Gerbers do not fit the placements";
-  if (m.level === "green") return `${m.total.toLocaleString("en-IN")} of ${m.total.toLocaleString("en-IN")} footprints match`;
+  if (m.level === "none") return "Read from the board; no BoM to check against";
+  if (m.level === "green") return matchKind(m) === "accounted" ? `${m.total.toLocaleString("en-IN")} of ${m.total.toLocaleString("en-IN")} designators accounted for` : `${m.total.toLocaleString("en-IN")} of ${m.total.toLocaleString("en-IN")} footprints match`;
   const bad = m.counts.mismatch + m.counts["not-on-board"] + m.counts["not-in-bom"];
-  if (!bad) return `${m.counts.check.toLocaleString("en-IN")} to check by eye`;
+  if (!bad) return `${(m.counts.check + marksOffGerbers(m.marks).length).toLocaleString("en-IN")} to check by eye`;
   const values = m.valueDiffs ?? 0;
   // Only values are wrong: say so, so nobody looks for a footprint problem.
   const onlyValues = values > 0 && values === bad && (m.refs ?? []).every((r) => r.status !== "mismatch" || (r.notes ?? []).every((x) => x.level !== "mismatch" || x.on === "value"));

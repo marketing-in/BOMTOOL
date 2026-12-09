@@ -124,3 +124,17 @@ describe("how far a BoM has got", () => {
     expect(all.next).toBeNull();
   });
 });
+
+describe("the BoM step counts the customer's lines (Phase 85, D-31)", () => {
+  const facts = (over: Partial<StepFacts> = {}): StepFacts => ({ mapped: true, lines: 18, dnpLines: 1, unmatched: 0, gerbers: true, placements: 55, match: null, mismatch: null, draft: null, ...over });
+
+  it("says every line, and how many of them are do-not-populate", () => {
+    expect(sectionStates(facts()).bom).toEqual({ state: "done", note: "18 lines · 1 do not populate, all matched" });
+    expect(sectionStates(facts({ unmatched: 4 })).bom).toEqual({ state: "done", note: "18 lines · 1 do not populate · 4 to match in Components" });
+    expect(sectionStates(facts({ dnpLines: 0 })).bom?.note).toBe("18 lines, all matched");
+  });
+
+  it("needs a look when every line is do-not-populate: there is nothing to fit", () => {
+    expect(sectionStates(facts({ lines: 3, dnpLines: 3 })).bom).toEqual({ state: "attention", note: "3 lines · 3 do not populate: nothing to fit" });
+  });
+});

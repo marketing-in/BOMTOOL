@@ -14,7 +14,8 @@ describe("mismatches: the product against itself", () => {
     { refDes: "R1", footprint: "R_0603_1608Metric", x: 1, y: 1, side: "TOP" },
     { refDes: "R2", footprint: "R_0603_1608Metric", x: 2, y: 1, side: "TOP" },
     { refDes: "U1", footprint: "QFN-16", x: 5, y: 5, side: "TOP" },
-    { refDes: "TP1", footprint: "TestPoint", x: 9, y: 9, side: "BOTTOM" },
+    // A part the BoM does not list (a test point or a fiducial would need no line: Phase 85).
+    { refDes: "D1", footprint: "D_SOD-123", x: 9, y: 9, side: "BOTTOM" },
   ];
 
   it("gathers board and BoM disagreements into groups, most serious first", () => {
@@ -28,7 +29,7 @@ describe("mismatches: the product against itself", () => {
     expect(keys).toEqual(["footprint", "not-on-board", "not-in-bom", "mpn", "refdes", "qty"]);
     expect(m.level).toBe("red");
     expect(m.groups.find((g) => g.key === "footprint")!.items[0]).toMatchObject({ ref: "U1", detail: "BoM SOIC-8 · board QFN-16" });
-    expect(m.groups.find((g) => g.key === "not-in-bom")!.items[0]).toMatchObject({ ref: "TP1", detail: "TestPoint on the bottom" });
+    expect(m.groups.find((g) => g.key === "not-in-bom")!.items[0]).toMatchObject({ ref: "D1", detail: "D_SOD-123 on the bottom" });
     expect(m.groups.find((g) => g.key === "qty")!.items[0].detail).toBe("quantity 3 · 2 designators");
     expect(m.groups.find((g) => g.key === "refdes")!.items[0]).toMatchObject({ ref: "R2", lineNo: 3, detail: "also on line 1" });
     expect(m.total).toBe(6);

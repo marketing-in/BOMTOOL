@@ -45,6 +45,14 @@ const NEEDS: Record<string, Need> = {
   inspect: { types: ["INSPECTION_STATION"], missing: "bench", fallback: "inspected by Quality at a bench" },
   pack: { types: ["PACKING", "LASER_MARKER"], missing: "bench", fallback: "packed by hand" },
   dispatch: { types: ["DISPATCH"], missing: "bench", fallback: "dispatched from stores" },
+  // Process, class and manual operations the BoM carries (Phase 85, fix workbook RC-12).
+  "leaded-changeover": { types: [], missing: "bench", fallback: "the line is cleared and set for leaded solder by its crew" },
+  "clean-smt": { types: ["WASHER"], missing: "amber", fallback: "no washer — cleaned by hand; check ionic contamination on the first boards" },
+  heatsink: { types: ["SCREWDRIVER_STATION"], missing: "bench", fallback: "fitted by hand at a bench" },
+  "mech-assembly": { types: ["SCREWDRIVER_STATION"], missing: "bench", fallback: "fitted by hand at a bench" },
+  "cable-solder": { types: [], missing: "bench", fallback: "hand-soldered at a bench" },
+  stake: { types: [], missing: "bench", fallback: "adhesive applied by hand at a bench" },
+  "class3-inspect": { types: ["INSPECTION_STATION"], missing: "bench", fallback: "inspected by Quality at a bench, under magnification" },
 };
 
 /** "print-top" → "print"; keys without a side are their own base. */
@@ -124,6 +132,18 @@ export function orderIssues(steps: Pick<RouteStep, "key" | "masking">[]): OrderI
   before("wave", "demask-wave", "red", "De-masking comes before the wave.");
   before("demask-wave", "press-fit", "red", "Press-fit comes before the wave mask is removed.");
   before("reflow", "xray", "amber", "X-ray before reflow inspects joints that do not exist yet.");
+  before("reflow", "clean-smt", "red", "Cleaning after SMT comes before the last reflow.");
+  before("stake", "coat", "amber", "Staking comes after coating — the adhesive sits on the coat, not on the board.");
+  // Hand work by its slot (src/knowledge/process-class.ts, MANUAL_SLOTS): soldering ends before the wash; heavy parts,
+  // compound and insulators go on the single, washed board.
+  before("cable-solder", "clean", "amber", "Cable soldering comes after the wash — its flux stays on the board.");
+  before("cable-solder", "coat", "red", "Cable soldering comes after coating — the joints cannot be soldered through the coat, and flux is left on it.");
+  for (const [key, word] of [["heatsink", "Heatsinks are"], ["mech-assembly", "Transformers and mechanical parts are"]] as const) {
+    before("clean", key, "amber", `${word} fitted before the wash — compound, insulators and unsealed parts do not go through it.`);
+    before("depanel", key, "amber", `${word} fitted before depanelling — their weight bends the panel when it is separated.`);
+    before(key, "coat", "amber", `${word} fitted after coating — fastening breaks the coat.`);
+  }
+  before("class3-inspect", "coat", "red", "Class 3 inspection comes after coating — the joints cannot be judged through the coat.");
   before("program", "fct", "amber", "Functional test runs before the firmware is loaded.");
   before("inspect", "pack", "red", "Packing comes before final inspection — the lot must be accepted first.");
   before("pack", "dispatch", "red", "Dispatch comes before packing.");

@@ -168,8 +168,12 @@ describe("plant rules from the 11 Nov 2026 meeting", () => {
     // A measured paste layer already has those pads in its area.
     const m = { paste: { top: { apertures: 6, areaMm2: 4, source: "paste-layer" as const }, bottom: null }, holes: null };
     expect(estimatePaste(placed, m, undefined, dnp).gramsPerBoard).toBeCloseTo(estimatePaste(placed, m).gramsPerBoard, 9);
-    // A side with only DNP parts is still printed.
-    expect(estimatePaste([], null, undefined, [part("R9", { side: "BOTTOM" })]).sides.map((s) => [s.side, s.placements, s.dnpParts])).toEqual([["BOTTOM", 0, 1]]);
+    // A side with only DNP parts is not printed (review finding 70): the route has no print step for it, so it takes
+    // no paste, no stencil and no bead. This said "still printed" before — but nothing is placed there to print for.
+    expect(estimatePaste(placed, null, undefined, [part("R9", { side: "BOTTOM" })]).sides.map((s) => [s.side, s.placements, s.dnpParts])).toEqual([["TOP", 2, 0]]);
+    expect(estimatePaste([], null, undefined, [part("R9", { side: "BOTTOM" })]).sides).toEqual([]);
+    // The DNP pads on a printed side are still printed with it.
+    expect(estimatePaste(placed, null, undefined, [part("R9", { side: "TOP" })]).sides.map((s) => [s.side, s.placements, s.dnpParts])).toEqual([["TOP", 2, 1]]);
     // Switched off, they are left out.
     const off = { ...ASSEMBLY, dnp: { inPinCount: false, inPaste: false } } as unknown as typeof ASSEMBLY;
     expect(estimatePaste(placed, null, off, dnp).gramsPerBoard).toBeCloseTo(without.gramsPerBoard, 9);
@@ -208,9 +212,13 @@ describe("plant rules from the 11 Nov 2026 meeting", () => {
   it("lists what a lot uses up, and masks only when the board is coated", () => {
     const parts = [part("R1"), part("J1", { cls: "connector" }), part("SW1"), part("TP3"), part("U1")];
     expect(maskedParts(parts).map((p) => p.refDes)).toEqual(["J1", "SW1", "TP3"]);
-    const base = { qty: 100, boardAreaCm2: 80, paste: { perBoardG: 0.5, issueG: 204, cost: 1326, jars: 1 }, solder: { perBoardG: 0.1, lotG: 13, cost: 55 }, wave: true, sides: 2, boardsPerPanel: 6, coating: false, masked: 3, boxed: false };
+    // Paste for the lot: 50 g on the boards (0.5 g × 100) and a 154 g stencil allowance, two rows that each add up.
+    const pasteLot = { printedG: 50, wipeG: 4, beadG: 150, allowanceG: 154, stencils: [{ side: "TOP" as const, shifts: 1, beadG: 150 }], issueG: 204, jars: 1, cost: 1326 };
+    const base = { qty: 100, boardAreaCm2: 80, paste: { perBoardG: 0.5, lot: pasteLot }, solder: { perBoardG: 0.1, lotG: 13, cost: 55 }, wave: true, sides: 2, boardsPerPanel: 6, coating: false, masked: 3, boxed: false };
     const plain = consumablesForLot(base);
-    expect(plain.map((c) => c.key)).toEqual(["paste", "solder", "flux", "wipes", "bags"]);
+    expect(plain.map((c) => c.key)).toEqual(["paste", "paste-allowance", "solder", "flux", "wipes", "bags"]);
+    expect(plain.find((c) => c.key === "paste")).toMatchObject({ perBoard: 0.5, lot: 50 });
+    expect(plain.find((c) => c.key === "paste-allowance")).toMatchObject({ perBoard: null, lot: 154 });
     // 100 boards on panels of 6 are 17 panels, two sides: 34 prints, a wipe every 5.
     expect(plain.find((c) => c.key === "wipes")!.lot).toBe(7);
     expect(plain.find((c) => c.key === "flux")!.lot).toBeCloseTo(0.8 * ASSEMBLY.consumables.waveFluxMlPerDm2 * 100, 6);

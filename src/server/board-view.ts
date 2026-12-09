@@ -1,10 +1,11 @@
 import "server-only";
+import { placedChipSize } from "@/lib/ops/chip-size";
 import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
 import { MECHANICAL_SHAPES, bodyFor, bodyForLine, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
-import { fromDrawings, placeFromBoard, wasGuessed } from "@/server/board";
+import { fromDrawings, placeFromBoard, readByOlderReader, wasGuessed } from "@/server/board";
 import { landWords } from "@/lib/board/place-from-silk";
 import { drawnBody, type FiledPart } from "@/lib/board/drawn-body";
 import { resolveMount } from "@/lib/board/mount";
@@ -18,7 +19,7 @@ import { buildRoute, type RoutePart } from "@/lib/ops/route";
 import { effectiveCapability } from "@/lib/ops/machines";
 import { ARTICLES } from "@/knowledge";
 import { dictEntry } from "@/knowledge/dictionary";
-import { expandRefDes } from "@/lib/refdes";
+import { boardRefs } from "@/lib/refdes";
 import { analyseRevision, type RevisionAnalysis } from "@/server/bom-pipeline";
 import { analysePartRisk, type PartRisk } from "@/lib/part-risk";
 import { fractionalYear } from "@/lib/bom/scores";
@@ -31,8 +32,10 @@ import { alignedOnce } from "@/server/workflow";
 import { kicadLook } from "@/lib/board/kicad-look";
 import { MANUAL, NOT_MANUAL } from "@/lib/board/manual-snap";
 import { silkRunOf } from "@/server/placement-silk";
+import { buildFacts, classifyPlacements, fileMount, jobLineOf, layoutRefs, type PlacementKind } from "@/lib/board/placement-class";
+import { jobInEffect, readJobSpec } from "@/lib/bom/job-spec";
 
-type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string };
+type Spec = { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number]; enclosure?: string; coating?: string; ipcClass?: 2 | 3 };
 
 /** Categories that go into the box, not onto the board — never drawn as parts on the PCB. */
 const OFF_BOARD = new Set(["enclosure", "fastener", "hookup-wire", "ribbon-cable", "shielded-cable", "harness-component"]);
@@ -88,7 +91,8 @@ export async function viewerDataWithAnalysis(
   const pkgNames = packages.map((p) => p.name);
   const byLine = new Map(a.lines.map((l) => [l.id, l]));
   const lineByRef = new Map<string, (typeof a.lines)[number]>();
-  for (const l of a.lines) for (const r of expandRefDes(l.refDes)) lineByRef.set(r, l);
+  // The designators a board can carry: a remark in the cell ("R20 - reworked") names no place (src/lib/refdes.ts).
+  for (const l of a.lines) for (const r of boardRefs(l.refDes)) lineByRef.set(r, l);
 
   const nowYear = fractionalYear(new Date());
   // Risk for every matched line at this build's need — the panel shows it per part, the report per line.
@@ -148,8 +152,14 @@ export async function viewerDataWithAnalysis(
   // purpose. A BoM with no designator column, or one lettered another way, says nothing of what is fitted.
   const filed = placements.filter((pl) => pl.snap !== "silk" && pl.snap !== MANUAL);
   const bomNamesTheFile = filed.length > 0 && filed.filter((pl) => (pl.bomLineId && byLine.has(pl.bomLineId)) || lineByRef.has(pl.refDes)).length >= 0.5 * filed.length;
+  // What each placement is by its own data (Phase 85): a fiducial, a test point or a bare pad is no part to fit,
+  // whether or not the BoM happens to list it; a component is placed whether or not it does.
+  // A designator on a fitted line and on a do-not-populate line: step 3 judges it with its fitted line (and lists the
+  // contradiction), so the build fits it too — the two steps count the same parts.
+  const fittedRefs = new Set(a.lines.filter((l) => !l.dnp).flatMap((l) => boardRefs(l.refDes)));
+  const kinds = classifyPlacements(placements.filter((pl) => pl.snap !== MANUAL).map((pl) => ({ refDes: pl.refDes, pins: pl.pins, mount: pl.mount, footprint: pl.footprint, value: pl.value })));
   // `fromFile`: a placement file gave the part (not the silkscreen reading, not a mark made by hand).
-  const toPart = (ref: string, x: number, y: number, rotation: number, side: "TOP" | "BOTTOM", footprint: string | null, lineId: string | null, copper: CopperFacts | null = null, fromFile = false, file: FiledPart | null = null): ViewerPart => {
+  const toPart = (ref: string, x: number, y: number, rotation: number, side: "TOP" | "BOTTOM", footprint: string | null, lineId: string | null, copper: CopperFacts | null = null, fromFile = false, file: FiledPart | null = null, kind: PlacementKind = "component"): ViewerPart => {
     const line = (lineId && byLine.get(lineId)) || lineByRef.get(ref) || null;
     const p = line?.part ?? null;
     const extra = line && p ? enrich(line) : { kind: null, supply: null, risk: null };
@@ -162,8 +172,19 @@ export async function viewerDataWithAnalysis(
     // The catalogue marks every part SMD until someone says otherwise: the line's own words, the drilled pads and
     // the body decide before it does (src/lib/board/mount.ts).
     // A screw, standoff or the module the board sits on is fitted by hand at assembly, not placed on a line.
-    const mount = body.shape && MECHANICAL_SHAPES.has(body.shape) ? "CHASSIS" : resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null });
-    routeInfo.set(ref, { mount, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null });
+    // The placement file's own SMD / THT column says which pass the part goes through, before any of those.
+    const mount = body.shape && MECHANICAL_SHAPES.has(body.shape) ? "CHASSIS" : resolveMount({ catalogue: p?.mountType ?? null, text: [line?.rawDescription, line?.rawPackage, p?.description, pkg?.name], footprint: mountFromFootprint(footprint), pads: onPads, shape: body.shape ?? null, file: fileMount(file?.mount) });
+    // What the build does with it: fitted, left off by its line, a mark of the board, or placed with no line.
+    // Not fitted: its line says do not populate, or it is a mark of the board (a fiducial, a test point, a bare
+    // pad). Drawn dashed. A component the file places with no BoM line is still placed: dropping it from the job
+    // lost its feeder, its paste and its cost without a word — it is flagged instead (noLine).
+    // The line as the job sees it (jobLineOf): a marks line a person gave a part to is a line for a bought part.
+    const facts = buildFacts(kind, line ? jobLineOf(line, fittedRefs.has(ref)) : null, { fromFile, bomNamesTheFile, hardware: !!body.hardware });
+    // A chip's size from its package or footprint name ("CAPC1005X55N" is an 0402), else from its body when the body is
+    // evidence: not a size merely assumed for its kind, and a land-sized body only on a chip designator. The route's
+    // "chips down to …" follows the same rule as the line fit (Phase 85, D-32; review finding 63).
+    const chip = placedChipSize({ refDes: ref, pkg: pkg?.name ?? null, footprint, body });
+    routeInfo.set(ref, { mount, pkg: pkg?.name ?? null, family: pkg?.family ?? null, pitchMm: pkg?.pitchMm ?? null, category: p?.category.slug ?? null, msl: p?.msl ?? null, chip });
     // A right-angle connector's housing lies from its pins out towards the board edge: its rear stands at the pins,
     // so a housing deeper than its pin field is drawn that much nearer the edge it faces.
     const turn = squareUp(rotation);
@@ -207,9 +228,8 @@ export async function viewerDataWithAnalysis(
       shortfall: line?.shortfall ?? 0,
       bestUnit: line?.bestAuthorised?.unit ?? null,
       landedUnit: line?.bestAuthorised?.landedUnit ?? null,
-      // A designator the placement file lists and no BoM line names (a fiducial, a hole, a solder link, an alternate
-      // footprint) is not a part to fit: the BoM says what is built. Drawn dashed, as the not-fitted lines are.
-      dnp: line ? line.dnp : fromFile && bomNamesTheFile && !body.hardware,
+      ...facts,
+      mount,
       alternates: p ? alternates.filter((x) => x.partId === p.id).slice(0, 4).map((x) => ({ partId: x.altPartId, mpn: x.altPart.mpn, type: x.type })) : [],
       imageUrl: webUrl(p?.imageUrl),
       datasheetUrl: webUrl(p?.datasheetUrl),
@@ -222,12 +242,13 @@ export async function viewerDataWithAnalysis(
   let routeSource: ViewerPart[];
   let approximateLayout = false;
   if (placements.length) {
-    parts = placements.map((pl) => toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, pl.side === "BOTTOM" ? "BOTTOM" : "TOP", pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null, pl.snap !== "silk" && pl.snap !== MANUAL, { pins: pl.pins, mount: pl.mount }));
+    parts = placements.map((pl) => toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, pl.side === "BOTTOM" ? "BOTTOM" : "TOP", pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null, pl.snap !== "silk" && pl.snap !== MANUAL, { pins: pl.pins, mount: pl.mount }, pl.snap === MANUAL ? "component" : (kinds.get(pl.refDes.toUpperCase()) ?? "component")));
     routeSource = parts;
   } else {
     // No centroid: shelf-pack every placed RefDes, biggest first, inside the board outline.
     approximateLayout = true;
-    const refs = a.lines.filter((l) => !OFF_BOARD.has(l.part?.category.slug ?? "")).flatMap((l) => expandRefDes(l.refDes).map((r) => ({ r, l })));
+    // Only designators the board can carry: a remark or a hardware word in the cell is no part to draw or route.
+    const refs = layoutRefs(a.lines.filter((l) => !OFF_BOARD.has(l.part?.category.slug ?? ""))).map(({ ref, line }) => ({ r: ref, l: line }));
     const items = refs.map(({ r, l }) => ({ r, l, part: toPart(r, 0, 0, 0, "TOP", null, l.id) })).sort((p, q) => q.part.body.length * q.part.body.width - p.part.body.length * p.part.body.width);
     routeSource = items.map((it) => it.part);
     // Clear of the corner mounting holes and the edge strip the generated artwork uses.
@@ -270,12 +291,16 @@ export async function viewerDataWithAnalysis(
   const boxInfo = enc ? analyseBox(enc, { w: box.w, h: box.h, thickness }, parts, kitLines) : null;
   const layerCount = board?.layerCount ?? spec.layers ?? 2;
   const finish = board?.finish ?? spec.finish ?? "ENIG";
+  const jobSpec = readJobSpec(rev.pack);
+  const jobNow = jobInEffect(jobSpec, spec.ipcClass);
   const route = buildRoute({
-    parts: routeSource.map((vp) => ({ refDes: vp.refDes, side: vp.side, dnp: vp.dnp, mount: null, pkg: null, family: null, pitchMm: null, category: null, msl: null, ...routeInfo.get(vp.refDes) })),
+    parts: routeSource.map((vp) => ({ refDes: vp.refDes, side: vp.side, dnp: vp.dnp, noLine: vp.noLine, mount: null, pkg: null, family: null, pitchMm: null, category: null, msl: null, ...routeInfo.get(vp.refDes) })),
     board: { layers: layerCount, finish, widthMm: box.w, heightMm: box.h },
     stage: rev.bom.project.stage,
     buildQty: rev.buildQty,
     coating: spec.coating ?? null,
+    // The BoM's own process, class and manual operations (src/lib/bom/job-spec.ts): leaded solder, IPC class 3.
+    job: { leaded: jobNow.leaded, class3: jobNow.class3, manualOps: jobSpec.manualOps },
     enclosure: enc && boxInfo ? { mpn: enc.mpn, kitGaps: boxInfo.kit.filter((k) => k.status === "missing" || k.status === "check").length } : null,
     lines: lines.map((l) => ({ code: l.code, name: l.name, type: l.type, capability: effectiveCapability(l), capacityCph: l.capacityCph, machines: l.machines.map((m) => ({ type: m.type, vendor: m.vendor, model: m.model })) })),
   }).map(nameStep);
@@ -337,9 +362,10 @@ export async function getPreviewViewerData(
   if (!b) return null;
   const artwork = (b.artwork ?? null) as BoardArtwork | null;
   let found = (b.components ?? null) as FoundParts | null;
-  // A quick look saved when parts were still guessed from the pads: read its silkscreen and pads now, once, and keep
-  // the result (marked as read, also when it found nothing better).
-  if (found && wasGuessed(found) && found.reader !== "silk") {
+  // A quick look saved when parts were still guessed from the pads, or read by an older silkscreen reader (one that
+  // did not yet keep fiducials and test points, Phase 85): read its silkscreen and pads now, once, and keep the
+  // result, stamped with this reader's version (also when it found nothing better), so it is not read again.
+  if (found && ((wasGuessed(found) && found.reader !== "silk") || readByOlderReader(found))) {
     found = fromDrawings(found, artwork?.layers);
     await db.boardPreview.update({ where: { id }, data: { components: found as unknown as Prisma.InputJsonValue } }).catch((e) => console.error(`Keeping the parts read for quick look ${id} failed:`, e));
   }

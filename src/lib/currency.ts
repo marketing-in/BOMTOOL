@@ -13,13 +13,21 @@ export interface FxProvider {
   getRates(): Promise<FxTable>;
 }
 
+/** How the offline table names itself wherever a rate's source is shown: a word for a reader, never "mock" (Phase 85, D-34). */
+export const OFFLINE_FX_SOURCE = "offline table";
+
 /** Offline fallback used when no FX_API_URL is configured. Update periodically. */
 export const MOCK_FX: FxTable = {
   base: "INR",
   rates: { INR: 1, USD: 88.2, EUR: 102.6, GBP: 117.4, JPY: 0.59, CNY: 12.35, SGD: 68.4 },
   asOf: "2026-10-01",
-  source: "mock",
+  source: OFFLINE_FX_SOURCE,
 };
+
+/** Where the rates on a page come from, in words: a live source with its date, or the offline table — said to be not live. */
+export function fxSaid(fx: Pick<FxTable, "source" | "asOf">): string {
+  return fx.source === OFFLINE_FX_SOURCE ? `offline rates of ${fx.asOf}, not live` : `${fx.source}, ${fx.asOf}`;
+}
 
 export const mockFxProvider: FxProvider = {
   name: "mock",

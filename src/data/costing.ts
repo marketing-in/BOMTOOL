@@ -62,6 +62,16 @@ export const DEFAULT_RATES: Rates = {
   nre: { stencilPerSide: 4500, programming: 3500, testFixture: 25000, firstArticle: 2500 },
 };
 
+/**
+ * How many figures of a price mean something when lines of the BoM have no price (src/lib/costing/components.ts,
+ * supportedPrice): by the share of lines unpriced. With a tenth of the lines missing the third figure is still
+ * roughly right; past that only the first two are.
+ */
+export const PRICE_PRECISION: { maxShare: number; figures: number }[] = [
+  { maxShare: 0.1, figures: 3 },
+  { maxShare: 1, figures: 2 },
+];
+
 /** What each rate means on the quote step, in the order it is shown. */
 export const RATE_FIELDS: { key: Exclude<keyof Rates, "nre" | "chargeMoqExcess">; label: string; unit: string }[] = [
   { key: "smtLinePerHour", label: "SMT line rate", unit: "₹/h" },
@@ -113,6 +123,40 @@ export const PCB_COST = {
   perTwoLayersAbove6: 0.18,
   hsn: "85340000",
 };
+
+/**
+ * What the BoM's process and IPC class add to the price (Phase 85, fix workbook RC-12; src/lib/costing/process.ts).
+ * ESTIMATES with their reasoning — nobody has costed these on our floor yet. Each is its own row of the Estimate, so a
+ * price that moves when the process or the class is changed can be traced to the row that moved it.
+ */
+export const PROCESS_CLASS_COST = {
+  version: 1,
+  leaded: {
+    /**
+     * Hours an SMT line stands for a leaded lot on top of its normal set-up, once a lot, at the SMT line rate: lead-free
+     * paste off the printer and the squeegees, tools and benches cleared before, and the same clean-down after so no
+     * lead goes into the next lead-free job. Half an hour before and an hour after. A line kept for leaded work
+     * only would not need it: set it to 0 then.
+     */
+    smtChangeoverHours: 1.5,
+    /**
+     * Hours for the wave or selective station, once a lot, at the labour rate, when the board has through-hole
+     * soldering: the leaded pot brought up and checked (or the selective machine's pot and nozzle changed), pallets and
+     * fingers cleaned after. Changing the alloy in a pot is a far bigger job and is not what is costed here — a plant
+     * without a leaded pot solders leaded through-hole by hand.
+     */
+    thtChangeoverHours: 1,
+  },
+  class3: {
+    /**
+     * Seconds of an inspector on one board, at the labour rate: every joint to class 3 limits means more AOI calls to
+     * review, every through-hole and hand joint looked at under magnification, and the result written against the
+     * serial number. `baseSec` a board for handling and the record, then per SMT part and per through-hole part.
+     */
+    inspect: { baseSec: 45, secPerSmtPart: 0.4, secPerThtPart: 3 },
+    /** The bare board built to IPC-6012 class 3 is `PCB_COST.ipcClass3` (thicker hole plating, no break-out, more test coupons). */
+  },
+} as const;
 
 /**
  * A box made to fit, by maker style (src/lib/costing/box.ts): unit = (base + perCm2 × outer surface) × volume

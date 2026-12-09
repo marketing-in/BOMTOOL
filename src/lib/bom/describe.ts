@@ -1,4 +1,5 @@
 import { parseSiValue } from "@/lib/units";
+import { CHIP_CODES, IPC_CHIP_LANDS } from "@/knowledge/substitution";
 
 export type PassiveKind = "capacitor" | "resistor" | "inductor";
 
@@ -7,8 +8,17 @@ export type ParsedDescription = {
   capacitance?: number;
   resistance?: number;
   inductance?: number;
+  /** The first voltage the text gives, AC or DC. */
   voltage?: number;
+  /** A voltage written as AC ("275VAC", "250 V RMS"). */
+  voltageAc?: number;
+  /** A voltage not written as AC ("25V", "630VDC"). */
+  voltageDc?: number;
+  /** The tolerance, %: the wider side of an asymmetric one ("+80/−20 %" is 80). */
   tolerance?: number;
+  /** An asymmetric tolerance's two sides, % ("+80 %, −20 %"). */
+  tolerancePlus?: number;
+  toleranceMinus?: number;
   power?: number;
   /** Rated current, A (an inductor's "22A"). */
   current?: number;
@@ -16,15 +26,82 @@ export type ParsedDescription = {
   package?: string;
 };
 
-const CHIP_SIZES = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512"];
-/** Metric chip codes customers sometimes use, mapped to imperial. */
-const METRIC_TO_IMPERIAL: Record<string, string> = { "0603M": "0201", "1005": "0402", "1608": "0603", "2012": "0805", "3216": "1206", "3225": "1210", "6332": "2512" };
+/** Inch chip codes (src/knowledge/substitution.ts), as the reader looks for them. */
+const CHIP_SIZES = CHIP_CODES.map((c) => c.inch);
+const INCH_OF_METRIC = new Map(CHIP_CODES.map((c) => [c.metric, c.inch]));
 
-/** Dielectric quality order: a better dielectric can replace a worse one. */
-export const DIELECTRIC_RANK: Record<string, number> = { C0G: 5, X8R: 4, X7R: 4, X7S: 3, X6S: 3, X5R: 2, Y5V: 1, Z5U: 1 };
+/** Dielectric quality order: a better dielectric can replace a worse one. X8R (150 °C) is above X7R, X7S above X6S. */
+export const DIELECTRIC_RANK: Record<string, number> = { C0G: 7, X8R: 6, X7R: 5, X7S: 4, X6S: 3, X5R: 2, Y5V: 1, Z5U: 1 };
 
 function num(text: string): number | null {
   return parseSiValue(text);
+}
+
+const INCH = new RegExp(`(?<!\\d)(?<!\\d\\.)(${CHIP_SIZES.join("|")})(?!\\.?\\d)`);
+const IPC = new RegExp(`(?<![A-Z])(?:${IPC_CHIP_LANDS})(\\d{4})(?!\\d)`, "i");
+const METRIC = /(?<![\d.])(\d{4})(?:\s*METRIC\b|M\b)/i;
+
+/**
+ * The chip size a text names, as the inch code: an IPC-7351 land name first (its digits are metric: CAPC0603X33N is
+ * an 0201), then a metric code that says so ("1608 metric", "0603M"), then an inch code. Null when none.
+ */
+export function chipCodeOf(text: string | null | undefined): string | null {
+  const t = text ?? "";
+  const ipc = t.match(IPC);
+  if (ipc) return INCH_OF_METRIC.get(ipc[1]) ?? null;
+  const metric = t.match(METRIC);
+  if (metric && INCH_OF_METRIC.has(metric[1])) return INCH_OF_METRIC.get(metric[1])!;
+  return t.match(INCH)?.[1] ?? null;
+}
+
+/**
+ * A hyphen beside a bare number: part of a part number ("ZZB-3-R010" is no 3 Ω), unless the text around it is the
+ * resistor's own words — "RES-100-1%-0603", "22-5%", "47E-5%-0805".
+ */
+function hyphenOk(text: string, at: number, length: number): boolean {
+  const before = text.slice(0, at);
+  const after = text.slice(at + length);
+  if (before.endsWith("-") && !/\bRES(?:ISTORS?)?-$/i.test(before)) return false;
+  if (after.startsWith("-") && !new RegExp(`^-\\s*(?:\\d+(?:\\.\\d+)?\\s*%|OHMS?\\b|Ω|(?:${CHIP_SIZES.join("|")})\\b)`, "i").test(after)) return false;
+  return true;
+}
+
+function firstWith(text: string, re: RegExp): RegExpMatchArray | null {
+  for (const m of text.matchAll(re)) if (hyphenOk(text, m.index!, m[0].length)) return m;
+  return null;
+}
+
+/**
+ * A resistance written with its unit. Upper-case "MOHM" with the M against OHM is milliohm in some catalogues
+ * ("10 MOHM") and megaohm in others, so its value is left unread; "M OHM", "MOhm", "MΩ" and "MEG" are mega, "m"
+ * ("10mOhm", "10 mΩ") and "MILLI" milli.
+ */
+const OHMS = /(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*(MILLI|MEGA?|[kKmM]?)(\s*-?\s*)(Ω|OHMS?)(?!\w)/i;
+
+/** The ohms a text gives: a value, `null` when it is written but cannot be read, or nothing. */
+function readOhms(text: string, isRes: boolean): { value: number | null } | null {
+  const o = text.match(OHMS);
+  if (o) {
+    const [, figure, prefix, gap, unit] = o;
+    const n = Number(figure.startsWith(".") ? `0${figure}` : figure);
+    if (prefix === "m" || /^milli$/i.test(prefix)) return { value: n / 1000 };
+    if (/^mega?$/i.test(prefix)) return { value: n * 1e6 };
+    if (prefix === "M") return !gap && /^OHM/.test(unit) ? { value: null } : { value: n * 1e6 };
+    return { value: prefix ? n * 1000 : n };
+  }
+  const raw =
+    text.match(/(?<![\w.])(\d+(?:\.\d+)?[RkKM]\d*)(?![\w.%])/)?.[1] ??
+    // "220E", "4E7", "5.1E": E for the ohm sign, as many Indian BoMs write it — only on a line that says resistor.
+    (isRes ? firstWith(text, /(?<![\w.])(\d+(?:\.\d+)?E\d*)(?![\w%])/g)?.[1] : undefined) ??
+    // A bare number in a resistor's line — but never half of a fraction (the 1 and the 4 of "1/4W" are a rating) and
+    // never a piece of a part number ("ZZB-3-R010" is no 3 Ω).
+    (isRes ? firstWith(text, /(?<![\w./])(\d+(?:\.\d+)?[kKM]?)(?![\w.%/])(?!\s*(?:V|W|%|pF|nF|uF|\/))/g)?.[1] : undefined);
+  if (!raw) return null;
+  const clean = raw.replace(/\s+/g, "").replace(/^(\d+(?:\.\d+)?)E(\d*)$/, "$1R$2");
+  // A bare chip size ("0603") must not be read as a 603 Ω resistor.
+  if (CHIP_SIZES.includes(clean)) return null;
+  const v = num(clean);
+  return v === null ? null : { value: v };
 }
 
 /**
@@ -42,12 +119,9 @@ export function parseDescription(...parts: (string | null | undefined)[]): Parse
     .replace(/(\d)\s*PICO\s*F(?:ARADS?)?\b/gi, "$1pF");
   const out: ParsedDescription = { kind: null };
 
-  const chip = text.match(new RegExp(`(?<![\\d.])(${CHIP_SIZES.join("|")})(?![\\d.])`));
-  if (chip) out.package = chip[1];
-  else {
-    const metric = text.match(/\b(1005|1608|2012|3216|3225|6332)\s*(metric|M)\b/i);
-    if (metric) out.package = METRIC_TO_IMPERIAL[metric[1]];
-  }
+  // Not a piece of a number ("0.0603", "10805"), but a full stop before it is punctuation: "CAP.0805".
+  const chip = chipCodeOf(text);
+  if (chip) out.package = chip;
 
   const diel = text.match(/\b(X7R|X5R|X7S|X6S|X8R|C0G|COG|NP0|NPO|Y5V|Z5U)\b/i);
   if (diel) {
@@ -55,11 +129,26 @@ export function parseDescription(...parts: (string | null | undefined)[]): Parse
     out.dielectric = d === "NP0" || d === "NPO" || d === "COG" ? "C0G" : d;
   }
 
-  const volt = text.match(/(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC|AC)?\b/i);
-  if (volt) out.voltage = Number(volt[1]);
+  // "25V", "310 VAC", "250 V RMS", and a high-voltage part's "6KV". An AC figure is kept apart from a DC one: a
+  // 400 V DC rating says nothing of a 275 V AC one.
+  for (const volt of text.matchAll(/(?<![\w.])(\d+(?:\.\d+)?)\s*(k?)V(?:\s?(AC|DC|RMS)\b|\b)/gi)) {
+    const v = Number(volt[1]) * (volt[2] ? 1000 : 1);
+    out.voltage ??= v;
+    if (volt[3] && /AC|RMS/i.test(volt[3])) out.voltageAc ??= v;
+    else out.voltageDc ??= v;
+  }
 
-  const tol = text.match(/±?\s*(\d+(?:\.\d+)?)\s*%/);
-  if (tol) out.tolerance = Number(tol[1]);
+  // "+80 %, -20 %", "+80/-20%", "-10/+50%": both sides, and the wider one as the tolerance.
+  const plusFirst = text.match(/\+\s*(\d+(?:\.\d+)?)\s*%?\s*[,/]?\s*[-−–]\s*(\d+(?:\.\d+)?)\s*%/);
+  const minusFirst = plusFirst ? null : text.match(/[-−–]\s*(\d+(?:\.\d+)?)\s*%?\s*[,/]?\s*\+\s*(\d+(?:\.\d+)?)\s*%/);
+  if (plusFirst || minusFirst) {
+    out.tolerancePlus = Number(plusFirst ? plusFirst[1] : minusFirst![2]);
+    out.toleranceMinus = Number(plusFirst ? plusFirst[2] : minusFirst![1]);
+    out.tolerance = Math.max(out.tolerancePlus, out.toleranceMinus);
+  } else {
+    const tol = text.match(/±?\s*(\d+(?:\.\d+)?)\s*%/);
+    if (tol) out.tolerance = Number(tol[1]);
+  }
 
   // Not the 220 of "TO-220 W/PINS": a package number is no wattage.
   const watt = text.match(/(?<![\w.-])(\d+\/\d+|\d+(?:\.\d+)?)\s*(m?)W\b/);
@@ -74,11 +163,7 @@ export function parseDescription(...parts: (string | null | undefined)[]): Parse
 
   const cap = text.match(/(?<![\w.])(\d+(?:\.\d+)?\s*[pnu]|\d+[pnu]\d+)\s*F\b/i) ?? (/\bCAP/i.test(text) ? text.match(/(?<![\w.])(\d+(?:\.\d+)?\s*[pnu]|\d+[pnu]\d+)(?![\w])/i) : null);
   const ind = text.match(/(?<![\w.])(\d+(?:\.\d+)?\s*[num]|\d+[nu]\d+)\s*H\b/i);
-  const res =
-    text.match(/(?<![\w.])(\d+(?:\.\d+)?\s*[kKM]?)\s*(?:Ω|ohms?)(?!\w)/i) ??
-    text.match(/(?<![\w.])(\d+(?:\.\d+)?[RkKM]\d*)(?![\w.%])/) ??
-    // A bare number in a resistor's line — but never half of a fraction: the 1 and the 4 of "1/4W" are a rating.
-    (/\bRES/i.test(text) ? text.match(/(?<![\w./])(\d+(?:\.\d+)?[kKM]?)(?![\w.%/])(?!\s*(?:V|W|%|pF|nF|uF|\/))/) : null);
+  const isRes = /\bRES/i.test(text);
 
   if (cap && !/\bRES|\bIND/i.test(text)) {
     // "100PF" is picofarads: the prefix is lower case whatever the BoM's typing.
@@ -96,15 +181,12 @@ export function parseDescription(...parts: (string | null | undefined)[]): Parse
       const amps = text.match(/(?<![\w.])(\d+(?:\.\d+)?)\s*(m?)A\b/);
       if (amps) out.current = Number(amps[1]) / (amps[2] ? 1000 : 1);
     }
-  } else if (res) {
-    const raw = res[1].replace(/\s+/g, "");
-    // A bare chip size ("0603") must not be read as a 603 Ω resistor.
-    if (!CHIP_SIZES.includes(raw)) {
-      const v = num(raw);
-      if (v !== null) {
-        out.kind = "resistor";
-        out.resistance = v;
-      }
+  } else {
+    const ohms = readOhms(text, isRes);
+    if (ohms) {
+      // A resistance written but not readable ("10 MOHM": milli or mega?) is still a resistor's line, with no value.
+      out.kind = "resistor";
+      if (ohms.value !== null) out.resistance = ohms.value;
     }
   }
   return out;

@@ -12,12 +12,13 @@ import type { ColumnMapping } from "@/lib/bom/fields";
 import { scrubRows } from "@/lib/bom/scrub";
 import { Catalog, matchLine, type CatalogPart } from "@/lib/bom/match";
 import { purchaseQty, requiredQty } from "@/lib/bom/buildqty";
-import { compareSources, type Candidate, type StrategyKey } from "@/lib/costing/strategy";
+import { STRATEGY, compareSources, type Candidate, type OrderKey, type StrategyKey } from "@/lib/costing/strategy";
 import { fractionalYear, median, scoreBom, scoreLine, type Scores } from "@/lib/bom/scores";
 import { landedCost, type DutyRate } from "@/lib/landed-cost";
 import { DEFAULT_DUTY } from "@/data/hsn-duty";
 import { priceTrendPct as trendOf } from "@/lib/price-trend";
 import { getLiveSince } from "@/server/price-history";
+import { revisionBlocks, splitStock, type BlockedLot } from "@/lib/bom/job-spec";
 
 type Db = PrismaClient;
 
@@ -38,7 +39,7 @@ export async function loadCatalog(db: Db): Promise<Catalog> {
     include: {
       manufacturer: { select: { name: true } },
       category: { select: { slug: true } },
-      package: { select: { name: true } },
+      package: { select: { name: true, mountType: true, pitchMm: true } },
       parameters: { include: { parameter: { select: { key: true } } } },
     },
   });
@@ -53,6 +54,12 @@ export async function loadCatalog(db: Db): Promise<Catalog> {
       lifecycle: p.lifecycle,
       num: Object.fromEntries(p.parameters.map((x) => [x.parameter.key, x.valueNum])),
       text: Object.fromEntries(p.parameters.map((x) => [x.parameter.key, x.valueText])),
+      // Read by the substitution rules before an equivalent is chosen for a line (src/lib/bom/match.ts): its words,
+      // and how its package mounts and how far apart its leads are.
+      description: p.description,
+      packageMount: p.package?.mountType ?? null,
+      packagePitchMm: p.package?.pitchMm ?? null,
+      mountType: p.mountType,
     })),
   );
 }
@@ -154,7 +161,15 @@ const lineInclude = {
 export type AnalysedLine = Prisma.BomLineGetPayload<{ include: typeof lineInclude }> & {
   attritionPct: number;
   required: number;
+  /** Free stock of ours (and this customer's consigned) a line can count on. A blocked batch is not in it. */
   internalQty: number;
+  /**
+   * Free stock of this part that is a batch the BoM blocks (src/lib/bom/job-spec.ts): left out of `internalQty`,
+   * never allocated, so the need goes to the next source or shows as a shortfall to buy.
+   */
+  heldQty: number;
+  /** Those lots: where they are, how many are free, and the block that holds each. */
+  heldLots: { lotId: string; bin: string; qty: number; block: BlockedLot }[];
   /** Stock lists of our channel partners and sourcing agents (tier 2 in the buyer's view). */
   partnerQty: number;
   /** Own and partner-EMS/OEM excess (channel partners not included). */
@@ -195,13 +210,34 @@ const AUTHORISED: SupplierKind[] = ["AUTHORISED", "MANUFACTURER"];
 /** A source a quote tries first for one line (the rest of the waterfall still covers what it can't). */
 export type LinePin = { offerId?: string; excessListingId?: string; ours?: boolean };
 
-type Ctx = { buildQty: number; customerId: string; currency: Currency; nowYear: number; rates: DutyRate[]; now: Date; liveSince: Date | null; pins?: Map<string, LinePin>; /** Order every line's sources by this instead of the plant's tiers. */ strategy?: StrategyKey };
+type Ctx = {
+  buildQty: number;
+  customerId: string;
+  currency: Currency;
+  nowYear: number;
+  rates: DutyRate[];
+  now: Date;
+  liveSince: Date | null;
+  pins?: Map<string, LinePin>;
+  /** Order every line's sources by this instead of the plant's tiers. */
+  strategy?: StrategyKey;
+  /**
+   * Batches the BoM says must not be used, by catalogue part. This is the one place they leave the stock a line can
+   * count on: the allocation, "to buy", the shortage, the in-stock share of the cost, clear-to-build and a work
+   * order's pick all read the result.
+   */
+  blocks?: Map<string, BlockedLot[]>;
+};
+
+/** A revision's lines as the blocked-lot rules read them. */
+const blockLines = (lines: { id: string; lineNo: number; refDes: string | null; rawMpn: string | null; dnp: boolean; partId: string | null; part: { mpn: string } | null }[]) =>
+  lines.map((l) => ({ id: l.id, lineNo: l.lineNo, refDes: l.refDes, mpn: l.part?.mpn ?? l.rawMpn ?? null, dnp: l.dnp, partId: l.partId }));
 
 function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclude }>, ctx: Ctx): AnalysedLine {
   const { buildQty, customerId, currency, nowYear, rates } = ctx;
   const p = line.part;
   const empty = {
-    attritionPct: 0, required: 0, internalQty: 0, partnerQty: 0, excessQty: 0, authorisedStock: 0, brokerStock: 0, totalStock: 0,
+    attritionPct: 0, required: 0, internalQty: 0, heldQty: 0, heldLots: [], partnerQty: 0, excessQty: 0, authorisedStock: 0, brokerStock: 0, totalStock: 0,
     authorisedSources: 0, factoryLeadWeeks: null, lastUpdated: null, allocations: [], candidates: [], chosen: null, bestAuthorised: null,
     shortfall: 0, toBuyCost: 0, toBuyLanded: 0, spend: 0, priceTrendPct: null, scores: null,
   };
@@ -226,8 +262,10 @@ function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclud
     return convert(c.netPerUnit, "INR", currency);
   };
   const sources: Src[] = [];
-  for (const lot of p.inventoryLots) {
-    if (lot.isConsigned && lot.customerId !== customerId) continue; // another customer's material
+  // Our lots and this customer's consigned ones (another customer's material is never ours to count), less the
+  // batches the BoM blocks: a held lot is no source, so it is neither allocated nor costed as stock.
+  const stores = splitStock(p.inventoryLots.filter((l) => !l.isConsigned || l.customerId === customerId), ctx.blocks?.get(p.id) ?? []);
+  for (const lot of stores.usable) {
     const free = lot.qty - lot.reservedQty;
     if (free <= 0) continue;
     sources.push({
@@ -318,7 +356,7 @@ function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclud
   const chosen = [...allocations].sort((a, b) => b.qty - a.qty)[0] ?? null;
 
   const authorisedOffers = p.offers.filter((o) => AUTHORISED.includes(o.supplier.kind));
-  const internalQty = p.inventoryLots.filter((l) => !l.isConsigned || l.customerId === customerId).reduce((s, l) => s + Math.max(0, l.qty - l.reservedQty), 0);
+  const internalQty = stores.usableQty;
   const partnerQty = p.excessListings.filter((e) => e.supplier.kind === "CHANNEL_PARTNER").reduce((s, e) => s + e.qty, 0);
   const excessQty = p.excessListings.filter((e) => e.supplier.kind !== "CHANNEL_PARTNER").reduce((s, e) => s + e.qty, 0);
   const authorisedStock = authorisedOffers.reduce((s, o) => s + o.stock, 0);
@@ -388,6 +426,8 @@ function analyseLine(line: Prisma.BomLineGetPayload<{ include: typeof lineInclud
     attritionPct,
     required,
     internalQty,
+    heldQty: stores.heldQty,
+    heldLots: stores.held.map((h) => ({ lotId: h.lot.id, bin: h.lot.bin, qty: h.qty, block: h.block })),
     partnerQty,
     excessQty,
     authorisedStock,
@@ -422,25 +462,38 @@ function loadRevision(db: Db, revisionId: string) {
 /**
  * The same line analysis at several build quantities, loaded once and re-run in memory — what a customer quote
  * prices at each quantity. `pins` puts a chosen source first on its line.
+ *
+ * With `compareAt`, the lines are also planned at that quantity under each way of sourcing, with no source chosen by
+ * hand (choosing a way for the whole BoM clears those): the plans the four cards on the Components step compare, so
+ * each card shows the figure the quote will carry once it is chosen — one source for the component cost.
  */
-export async function analyseRevisionAt(db: Db, revisionId: string, currency: Currency, quantities: number[], pins?: Map<string, LinePin>, now = new Date(), strategy?: StrategyKey) {
+export async function analyseRevisionAt(db: Db, revisionId: string, currency: Currency, quantities: number[], pins?: Map<string, LinePin>, now = new Date(), strategy?: StrategyKey, compareAt?: number) {
   const rev = await loadRevision(db, revisionId);
   if (!rev) return null;
   const [rates, liveSince] = await Promise.all([loadDutyRates(db), getLiveSince(db)]);
-  const base = { customerId: rev.bom.project.customerId, currency, nowYear: fractionalYear(now), rates, now, liveSince, pins, strategy };
-  return { revision: rev, byQty: new Map(quantities.map((q) => [q, rev.lines.map((l) => analyseLine(l, { ...base, buildQty: q }))])) };
+  const blocks = revisionBlocks(blockLines(rev.lines), rev.pack);
+  const base = { customerId: rev.bom.project.customerId, currency, nowYear: fractionalYear(now), rates, now, liveSince, pins, strategy, blocks: blocks.byPart };
+  const byStrategy =
+    compareAt === undefined
+      ? null
+      : new Map((Object.keys(STRATEGY) as OrderKey[]).map((key) => [key, rev.lines.map((l) => analyseLine(l, { ...base, pins: undefined, strategy: key === "order" ? undefined : key, buildQty: compareAt }))]));
+  return { revision: rev, byQty: new Map(quantities.map((q) => [q, rev.lines.map((l) => analyseLine(l, { ...base, buildQty: q }))])), byStrategy, blocks };
 }
 
 export async function analyseRevision(db: Db, revisionId: string, currency: Currency, now = new Date(), opts: { buildQty?: number } = {}) {
   const rev = await loadRevision(db, revisionId);
   if (!rev) return null;
   const [rates, liveSince] = await Promise.all([loadDutyRates(db), getLiveSince(db)]);
-  const ctx: Ctx = { buildQty: opts.buildQty ?? rev.buildQty, customerId: rev.bom.project.customerId, currency, nowYear: fractionalYear(now), rates, now, liveSince };
+  // The BoM's blocked lots, read once here: every caller (the BoM's views, the quote, a work order) gets the same stock.
+  const blocks = revisionBlocks(blockLines(rev.lines), rev.pack);
+  const ctx: Ctx = { buildQty: opts.buildQty ?? rev.buildQty, customerId: rev.bom.project.customerId, currency, nowYear: fractionalYear(now), rates, now, liveSince, blocks: blocks.byPart };
   const lines = rev.lines.map((l) => analyseLine(l, ctx));
   const scored = lines.filter((l) => l.scores).map((l) => ({ scores: l.scores!, spend: l.spend }));
   return {
     revision: rev,
     lines,
+    /** Blocked lots against the lines (`byLine`, `orphans`, `missing`) and the blocks that hold each part's lots (`byPart`). */
+    blocks,
     scores: scoreBom(scored),
     totals: {
       toBuy: lines.reduce((s, l) => s + l.toBuyCost, 0),

@@ -43,15 +43,27 @@ export type MountFacts = {
   pads?: Mount | null;
   /** The shape of the body it is drawn with. */
   shape?: BodyShape | null;
+  /** The placement file's own SMD / THT column for this part, when the file has one. */
+  file?: Mount | null;
 };
 
 /**
  * The mount the process route should plan with. A catalogue mount somebody chose (THT, press-fit, chassis, cable,
  * other) stands. An SMD or missing one gives way, in this order, to: the words on the line, drilled pads on the
  * board, the footprint's name, and a body shape that only exists with leads through the board.
+ *
+ * The placement file's own SMD / THT column comes before all of those (Phase 85): it is the land as the CAD tool
+ * drew it, for this designator on this board, where the rest are guesses from words. It says which pass the part
+ * goes through — the mounter, or hand insertion and the wave. Only a mount somebody chose that is no soldering
+ * pass at all stands over it: chassis, cable, other; and press-fit, a kind of through-hole.
  */
 export function resolveMount(f: MountFacts): string | null {
   const c = f.catalogue ?? null;
+  if (f.file) {
+    if (c === "CHASSIS" || c === "CABLE" || c === "OTHER") return c;
+    if (c === "PRESS_FIT" && f.file === "THT") return c;
+    return f.file;
+  }
   if (c && c !== "SMD") return c;
   const said = mountFromText(...(f.text ?? []));
   if (said) return said;

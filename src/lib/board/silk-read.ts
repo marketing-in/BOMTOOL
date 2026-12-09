@@ -5,6 +5,7 @@
  */
 
 import { SILK_GLYPHS, TRUETYPE_GLYPHS } from "./silk-font";
+import { designatorByGrammar, isUsualDesignator } from "./designator-grammar";
 
 export type SilkStroke = { pts: [number, number][]; width: number };
 
@@ -932,6 +933,15 @@ export type SilkOutline = { x0: number; y0: number; x1: number; y1: number; clos
 
 /** A word is taken as lettering when its glyphs are, on average, no more unlike their characters than this. */
 const WORD_MAX = 0.075;
+/** A word whose glyphs are this near their characters (mean and worst together) is read surely: a known font's lettering. */
+const SURE_WORD = 0.024;
+/**
+ * A legend is taken the other way round from how its side is usually drawn (a bottom legend not mirrored, a top one
+ * mirrored) only when that way reads at least this many designators surely, and this many times what the usual way does.
+ */
+const OTHER_WAY_MIN = 3, OTHER_WAY_TIMES = 3;
+/** The fewest usual designators a legend with no 1 of its own must show before its bar is taken for its 1. */
+const BAR_IS_ONE_MIN = 10;
 /** Readings this close in both directions (SOMI / IWOS, 69 / 96) are settled by the way the rest of the board reads. */
 const EITHER_WAY = 0.004;
 
@@ -1381,8 +1391,45 @@ function slantedWords(
  * The lettering and the part outlines of one silkscreen drawing. `lexicon` is what the board is expected to say
  * (the BoM's designators): a word the strokes support is read as its lexicon spelling. `mirrored` says the drawing is
  * a bottom side seen from the top; left out, it is found from which way the lettering reads better.
+ *
+ * `usual` is for a legend whose side is known: how such a side is usually drawn (a bottom legend mirrored, as seen
+ * through the board; a top one not). CAD tools draw it so, but not every file does — a bottom legend drawn to be read
+ * from above, a layer exported mirrored. The usual way is kept unless the lettering clearly reads the other way.
  */
-export function readSilk(svg: string | null | undefined, opts?: { lexicon?: string[]; mirrored?: boolean }): { labels: SilkLabel[]; outlines: SilkOutline[] } {
+export function readSilk(svg: string | null | undefined, opts?: { lexicon?: string[]; mirrored?: boolean; usual?: boolean }): { labels: SilkLabel[]; outlines: SilkOutline[] } {
+  return openSilk(svg, opts).finish();
+}
+
+/**
+ * What one legend shows of how the board writes its designators — what the rule "a bar is this board's 1" goes by.
+ * It is a fact about the board's lettering, not about one side of it: a bottom side whose ten designators happen to
+ * have no 1 in them (C20 … C29) is no legend without a 1 when the top prints R1 with a flagged 1, and a side whose
+ * every name has a 1 in it has no usual designator of its own to count. So each side gives its evidence, and both
+ * are weighed together (`openSilk`, src/lib/board/place-from-silk.ts `readBoardOnSilk`).
+ */
+export type LegendEvidence = {
+  /** A glyph of this legend reads best as the figure 1: the font has a 1 of its own. */
+  ownOne: boolean;
+  /** Words that are designators as usually written ("C10", "TP3"). */
+  usualNames: number;
+  /** Every word the legend says, as read. */
+  texts: string[];
+  /** The letters its usual designators start with. */
+  letters: string[];
+  /** Words that are a designator once a bar in the number is read as a 1 ("CI0", "R2I"). */
+  barWords: number;
+};
+
+/**
+ * `readSilk` in two steps, for a board whose two legends are read together: the strokes are read and the legend's
+ * evidence given; `finish` then settles the look-alikes — with the other side's evidence (`others`) and the words the
+ * other side has already been settled to say (`said`), so that no name is made twice — and gives the labels and
+ * outlines. `finish` is called once. `readSilk` is the two steps for a drawing on its own.
+ */
+export function openSilk(
+  svg: string | null | undefined,
+  opts?: { lexicon?: string[]; mirrored?: boolean; usual?: boolean },
+): { evidence: LegendEvidence; finish: (board?: { others?: LegendEvidence[]; said?: string[] }) => { labels: SilkLabel[]; outlines: SilkOutline[] } } {
   const paths = pathsOf(svg);
   const comps = [...components(paths.filter((p) => p.stroked).flatMap((p) => p.lines.map((pts) => ({ pts, width: p.width })))), ...filledLetters(paths, pathsOf(svg, true))];
   const lexicon = byLength(opts?.lexicon);
@@ -1391,13 +1438,18 @@ export function readSilk(svg: string | null | undefined, opts?: { lexicon?: stri
   const words = all.filter((l) => l.boxes.length >= 2 && !l.lower);
   const cache = new Map<string, Glyph>();
 
-  let mirrored = opts?.mirrored ?? false;
+  let mirrored = opts?.mirrored ?? opts?.usual ?? false;
   let reads = readLines(words, mirrored, lexicon, cache);
   if (opts?.mirrored === undefined) {
-    const flipped = readLines(words, true, lexicon, cache);
+    const flipped = readLines(words, !mirrored, lexicon, cache);
     const sum = (list: Read[]) => list.reduce((n, r) => n + Math.min(r.reading.cost, WORD_MAX), 0);
-    if (sum(flipped) < sum(reads) - 1e-9) {
-      mirrored = true;
+    // Designators read surely: the strokes are a known font's, or near it.
+    const sure = (list: Read[]) => list.filter((r) => (r.reading.cost + r.reading.worst) / 2 <= SURE_WORD && (DESIGNATOR.test(r.reading.text) || known.has(r.reading.text))).length;
+    // With no side given, the way that reads better. With one, the side's usual way stands unless the other way
+    // reads clearly better: names that are their own mirror image (H8, U8) and stray strokes prove nothing.
+    const other = opts?.usual === undefined ? sum(flipped) < sum(reads) - 1e-9 : sure(flipped) >= OTHER_WAY_MIN && sure(flipped) >= OTHER_WAY_TIMES * sure(reads) && sum(flipped) < sum(reads);
+    if (other) {
+      mirrored = !mirrored;
       reads = flipped;
     }
   }
@@ -1438,81 +1490,123 @@ export function readSilk(svg: string | null | undefined, opts?: { lexicon?: stri
       if (next.how === "lexicon") places.set(next.text, [r]);
     }
 
-  // The board's own way of writing designators settles look-alikes the strokes leave open, as a BoM would: on a board
-  // of R016, R051 and R066, a row read ROOS is R005 when each of its glyphs may be that character (the lexicon's rule)
-  // and no other row says R005.
-  const said = new Set(kept.map((r) => r.reading.text).filter((t) => DESIGNATOR.test(t) || known.has(t)));
-  const styles = designatorStyles(said);
-  for (const r of kept) {
-    const { text, costs } = r.reading;
-    if (!costs || costs.length !== text.length || DESIGNATOR.test(text) || known.has(text)) continue;
-    const best = spellByStyle(costs, styles, said);
-    if (!best) continue;
-    said.add(best.text);
-    r.reading = { ...best, raw: r.reading.raw, how: "lexicon", rank: best.cost - LEXICON_BONUS, boxes: r.reading.boxes, fallbacks: [], costs };
-  }
+  // A legend that never draws a 1 of its own draws it as a plain bar, which the strokes read as the letter I: there
+  // the way a designator is written says which it is — letters, then figures — so "CI0" is C10 and "R2I" R21. Once
+  // two words have shown it, a bare "RI" is R1 too — where the board numbers parts with an R: "HI" on a board with
+  // no H1 … is a word. A legend with a 1 of its own means its I: "DI1" and "SPI2" stay the pin names they are.
+  // "Never" needs lettering enough to tell: a board with ten designators numbers one of them with a 1, so ten read
+  // with no 1 among all its words is a legend whose 1 is the bar. All of it is weighed over the whole board — both
+  // sides are one font and one numbering — when the other side's evidence is given.
+  const figureOne = CHARS.indexOf("1");
+  const usual = kept.filter((r) => isUsualDesignator(r.reading.text));
+  const barWord = (r: Read) => r.reading.how !== "lexicon" && !known.has(r.reading.text) && !r.reading.boxes.some((b) => b.mark);
+  const evidence: LegendEvidence = {
+    ownOne: kept.some((r) => r.reading.costs?.some((c) => Number.isFinite(c[figureOne]) && c.every((v) => v >= c[figureOne]))),
+    usualNames: usual.length,
+    texts: kept.map((r) => r.reading.text),
+    letters: [...new Set(usual.map((r) => r.reading.text.replace(/[0-9]+$/, "")))],
+    barWords: kept.filter((r) => barWord(r) && !!designatorByGrammar(r.reading.text)).length,
+  };
 
-  const labels: SilkLabel[] = [];
-  const doubtful = new Set<Comp>();
-  for (const r of kept) {
-    const { cost, worst, how, raw, text } = r.reading;
-    // 1 at a match with a known font (which still costs about 0.01: the grid is not exact), 0 where a word stops
-    // being taken as lettering; less when the lexicon or the rest of the board had to decide what the strokes left open.
-    const fit = Math.max(0, Math.min(1, 1.1 - (cost + worst) / 2 / 0.08));
-    const confidence = Math.round(fit * (how === "lexicon" && raw !== text ? 0.9 : 1) * (settled.has(r) ? 0.85 : 1) * 100) / 100;
-    // A shaky reading that is no designator may as well be two brackets of an outline: they stay outlines too.
-    if (confidence < CONFIDENCE_MIN || (confidence < 0.75 && !DESIGNATOR.test(text) && !known.has(text))) for (const b of r.line.boxes) doubtful.add(b.comp);
-    if (confidence < CONFIDENCE_MIN) continue;
-    // A short line that happens to lie beside a designator (a polarity bar, the end of an outline) is not part of it.
-    let whole = r.reading;
-    const core = text.replace(/^[-_.+]+|[-_.+]+$/g, "");
-    if (core !== text && (DESIGNATOR.test(core) || known.has(core))) {
-      const from = text.indexOf(core);
-      for (const b of [...whole.boxes.slice(0, from), ...whole.boxes.slice(from + core.length)]) doubtful.add(b.comp);
-      whole = { ...whole, text: core, boxes: whole.boxes.slice(from, from + core.length) };
+  const finish = (board?: { others?: LegendEvidence[]; said?: string[] }) => {
+    const others = board?.others ?? [];
+    const ownOne = evidence.ownOne || others.some((e) => e.ownOne);
+    const usualNames = evidence.usualNames + others.reduce((n, e) => n + e.usualNames, 0);
+    const respelt = new Set<Read>();
+    if (!ownOne && usualNames >= BAR_IS_ONE_MIN) {
+      const spoken = new Set([...kept.map((r) => r.reading.text), ...others.flatMap((e) => e.texts), ...(board?.said ?? [])]);
+      const letters = new Set([evidence, ...others].flatMap((e) => e.letters));
+      const respell = (bare: boolean) => {
+        for (const r of kept) {
+          if (respelt.has(r) || !barWord(r)) continue;
+          const as = designatorByGrammar(r.reading.text, { bare });
+          if (!as || spoken.has(as) || (bare && !letters.has(as.replace(/[0-9]+$/, "")))) continue;
+          spoken.add(as);
+          respelt.add(r);
+          r.reading = { ...r.reading, text: as, how: "pattern", fallbacks: [] };
+        }
+      };
+      respell(false);
+      if (respelt.size + others.reduce((n, e) => n + e.barWords, 0) >= 2) respell(true);
     }
-    for (const part of splitDesignators(whole, known)) {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const { comp } of part.boxes) {
-        x0 = Math.min(x0, comp.x0);
-        y0 = Math.min(y0, comp.y0);
-        x1 = Math.max(x1, comp.x1);
-        y1 = Math.max(y1, comp.y1);
+
+    // The board's own way of writing designators settles look-alikes the strokes leave open, as a BoM would: on a board
+    // of R016, R051 and R066, a row read ROOS is R005 when each of its glyphs may be that character (the lexicon's rule)
+    // and no other row says R005.
+    const said = new Set(kept.map((r) => r.reading.text).filter((t) => DESIGNATOR.test(t) || known.has(t)));
+    const styles = designatorStyles(said);
+    for (const r of kept) {
+      const { text, costs } = r.reading;
+      if (!costs || costs.length !== text.length || DESIGNATOR.test(text) || known.has(text)) continue;
+      const best = spellByStyle(costs, styles, said);
+      if (!best) continue;
+      said.add(best.text);
+      r.reading = { ...best, raw: r.reading.raw, how: "lexicon", rank: best.cost - LEXICON_BONUS, boxes: r.reading.boxes, fallbacks: [], costs };
+    }
+
+    const labels: SilkLabel[] = [];
+    const doubtful = new Set<Comp>();
+    for (const r of kept) {
+      const { cost, worst, how, raw, text } = r.reading;
+      // 1 at a match with a known font (which still costs about 0.01: the grid is not exact), 0 where a word stops
+      // being taken as lettering; less when the lexicon or the rest of the board had to decide what the strokes left open.
+      const fit = Math.max(0, Math.min(1, 1.1 - (cost + worst) / 2 / 0.08));
+      const confidence = Math.round(fit * (how === "lexicon" && raw !== text ? 0.9 : 1) * (settled.has(r) ? 0.85 : 1) * (respelt.has(r) ? 0.85 : 1) * 100) / 100;
+      // A shaky reading that is no designator may as well be two brackets of an outline: they stay outlines too.
+      if (confidence < CONFIDENCE_MIN || (confidence < 0.75 && !DESIGNATOR.test(text) && !known.has(text))) for (const b of r.line.boxes) doubtful.add(b.comp);
+      if (confidence < CONFIDENCE_MIN) continue;
+      // A short line that happens to lie beside a designator (a polarity bar, the end of an outline) is not part of it.
+      let whole = r.reading;
+      const core = text.replace(/^[-_.+]+|[-_.+]+$/g, "");
+      if (core !== text && (DESIGNATOR.test(core) || known.has(core))) {
+        const from = text.indexOf(core);
+        for (const b of [...whole.boxes.slice(0, from), ...whole.boxes.slice(from + core.length)]) doubtful.add(b.comp);
+        whole = { ...whole, text: core, boxes: whole.boxes.slice(from, from + core.length) };
       }
-      labels.push({
-        text: part.text,
-        x: r3((x0 + x1) / 2),
-        y: r3((y0 + y1) / 2),
-        rotation: ((r.line.frame + (r.turned !== mirrored ? 180 : 0)) % 360) as SilkLabel["rotation"],
-        height: r3(r.line.height),
-        mirrored,
-        confidence,
-        designator: DESIGNATOR.test(part.text) || known.has(part.text),
-      });
+      for (const part of splitDesignators(whole, known)) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const { comp } of part.boxes) {
+          x0 = Math.min(x0, comp.x0);
+          y0 = Math.min(y0, comp.y0);
+          x1 = Math.max(x1, comp.x1);
+          y1 = Math.max(y1, comp.y1);
+        }
+        labels.push({
+          text: part.text,
+          x: r3((x0 + x1) / 2),
+          y: r3((y0 + y1) / 2),
+          rotation: ((r.line.frame + (r.turned !== mirrored ? 180 : 0)) % 360) as SilkLabel["rotation"],
+          height: r3(r.line.height),
+          mirrored,
+          confidence,
+          designator: DESIGNATOR.test(part.text) || known.has(part.text),
+        });
+      }
     }
-  }
 
-  // Everything else that is big enough is an outline: the two brackets of a chip stand in a row like letters do,
-  // so a row that did not read counts. Small letters are lettering, read or not.
-  const text = new Set<Comp>();
-  for (const c of taken) if (!doubtful.has(c)) text.add(c);
-  for (const l of all) if (l.lower) for (const b of l.boxes) text.add(b.comp);
-  // Then lettering set at an angle, among what is left.
-  // A glyph that stands in a level row of lettering, read or not, is part of that row: two level words beside each
-  // other must not be read across, corner to corner, as one slanted word.
-  const inRows = new Set(all.filter((l) => l.boxes.filter((b) => !b.mark).length >= 2).flatMap((l) => l.boxes.map((b) => b.comp)));
-  const slanted = slantedWords(
-    comps.filter((c) => !text.has(c) && !inRows.has(c)),
-    mirrored,
-    lexicon,
-    known,
-    cache,
-    new Set(labels.map((l) => l.text)),
-  );
-  labels.push(...slanted.labels);
-  for (const c of slanted.used) text.add(c);
-  const free = comps.filter((c) => !text.has(c) && !c.filled);
-  const frames = cornerFrames(free);
-  const outlines = [...frames.outlines, ...free.filter((c) => !frames.used.has(c) && Math.max(c.x1 - c.x0, c.y1 - c.y0) >= OUTLINE_MIN).map(outlineOf)];
-  return { labels, outlines };
+    // Everything else that is big enough is an outline: the two brackets of a chip stand in a row like letters do,
+    // so a row that did not read counts. Small letters are lettering, read or not.
+    const text = new Set<Comp>();
+    for (const c of taken) if (!doubtful.has(c)) text.add(c);
+    for (const l of all) if (l.lower) for (const b of l.boxes) text.add(b.comp);
+    // Then lettering set at an angle, among what is left.
+    // A glyph that stands in a level row of lettering, read or not, is part of that row: two level words beside each
+    // other must not be read across, corner to corner, as one slanted word.
+    const inRows = new Set(all.filter((l) => l.boxes.filter((b) => !b.mark).length >= 2).flatMap((l) => l.boxes.map((b) => b.comp)));
+    const slanted = slantedWords(
+      comps.filter((c) => !text.has(c) && !inRows.has(c)),
+      mirrored,
+      lexicon,
+      known,
+      cache,
+      new Set(labels.map((l) => l.text)),
+    );
+    labels.push(...slanted.labels);
+    for (const c of slanted.used) text.add(c);
+    const free = comps.filter((c) => !text.has(c) && !c.filled);
+    const frames = cornerFrames(free);
+    const outlines = [...frames.outlines, ...free.filter((c) => !frames.used.has(c) && Math.max(c.x1 - c.x0, c.y1 - c.y0) >= OUTLINE_MIN).map(outlineOf)];
+    return { labels, outlines };
+  };
+  return { evidence, finish };
 }

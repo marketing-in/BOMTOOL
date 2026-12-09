@@ -81,6 +81,7 @@ export function keywords(question: string): string {
 
 const inr = (v: number | null | undefined) => (v === null || v === undefined ? "no price" : `₹${v.toLocaleString("en-IN", { maximumFractionDigits: v < 100 ? 2 : 0 })}`);
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const err = (r: ToolResult) => (r.data as { error?: string }).error ?? "That could not be read.";
 
 type Wrote = (r: ToolResult, input: Record<string, unknown>) => string[];
@@ -91,7 +92,8 @@ const WRITE: Record<ToolName, Wrote> = {
     const out: string[] = [];
     if (o.verdict) out.push(`**${o.verdict.title}.** ${o.verdict.detail}`);
     const q = o.quote.find((x) => x.qty === o.buildQty) ?? o.quote[0];
-    if (q) out.push(`At ${plural(q.qty, "board")} the price is ${inr(q.pricePerBoardInr)} per board, delivered in about ${o.delivery.leadDays} days${o.delivery.setBy ? ` — set by ${o.delivery.setBy}` : ""}.`);
+    // The Estimate's own words: a floor while lines are unpriced, and the material wait apart from the line time.
+    if (q) out.push(`At ${plural(q.qty, "board")} the price is ${"pricePerBoardInr" in q ? inr(q.pricePerBoardInr) : `from ${inr(q.pricePerBoardAtLeastInr)}`} per board${q.linesPriced ? ` (${q.linesPriced})` : ""}.${o.material ? ` ${capital(o.material.said)}; the days on our lines are on the Estimate.` : ""}`);
     if (o.riskMix) out.push(`Risk mix: ${o.riskMix.green} low, ${o.riskMix.amber} to watch, ${o.riskMix.red} high${o.riskMix.grey ? `, ${o.riskMix.grey} not assessed` : ""}. ${plural(o.sourcing.linesPinnedByHand, "line has", "lines have")} a source chosen by hand.`);
     if (o.warnings.length) out.push(o.warnings.slice(0, 3).join(" "));
     if (o.toDoFirst?.length) out.push("What to do first:", ...o.toDoFirst.slice(0, 4).map((a) => `- **${a.title}** — ${a.detail}`));
@@ -100,14 +102,16 @@ const WRITE: Record<ToolName, Wrote> = {
   },
   list_bom_lines: (r) => {
     const d = r.data as ReturnType<typeof linesDigest>;
-    const what: Record<string, string> = { all: "BoM lines", risky: "lines carry risk", short: "lines are short everywhere", unmatched: "lines have no catalogue part", pinned: "lines have a source chosen by hand", "long-lead": "lines wait on a lead time", costly: "lines, most expensive first" };
+    const what: Record<string, string> = { all: "BoM lines", risky: "lines carry risk", short: "lines are short everywhere", unmatched: "lines have no catalogue part", pinned: "lines have a source chosen by hand", "long-lead": "lines with a long wait (for the factory, or slower than a seller's stock)", costly: "lines, most expensive first" };
     const total = d.lines.length + (d.notShown ?? 0);
     if (!total && d.filter === "risky") return [];
-    if (!total) return [d.filter === "pinned" ? "No line on this BoM has a source chosen by hand — every line follows the sourcing strategy. Choose one with **Use** in step 6, Components." : `No ${what[d.filter] ?? "lines"} on ${d.bom}.`];
+    const notKnown = d.waitNotKnownLines ? [`${plural(d.waitNotKnownLines, "line has", "lines have")} no catalogue part, so no wait is known for ${d.waitNotKnownLines === 1 ? "it" : "them"}.`] : [];
+    if (!total) return [d.filter === "pinned" ? "No line on this BoM has a source chosen by hand — every line follows the sourcing strategy. Choose one with **Use** in step 6, Components." : `No ${what[d.filter] ?? "lines"} on ${d.bom}.`, ...notKnown];
     return [
       `${total} ${what[d.filter] ?? "lines"} on ${d.bom}:`,
-      ...d.lines.slice(0, 8).map((l) => `- [[line:${l.line}]] ${l.mpn ? `[[part:${l.mpn}]]` : "unmatched"}${l.refs ? ` (${l.refs})` : ""} — ${l.pinnedTo ? `pinned to ${l.pinnedTo}, ` : ""}${l.source ?? "no source"}${l.risk ? `, risk ${l.risk.score} (${l.risk.level})` : ""}${l.leadWeeks ? `, ${l.leadWeeks} wk` : ""}`),
+      ...d.lines.slice(0, 8).map((l) => `- [[line:${l.line}]] ${l.mpn ? `[[part:${l.mpn}]]` : "unmatched"}${l.refs ? ` (${l.refs})` : ""} — ${l.pinnedTo ? `pinned to ${l.pinnedTo}, ` : ""}${l.source ?? "no source"}${l.risk ? `, risk ${l.risk.score} (${l.risk.level})` : ""}${l.wait && l.wait.weeks > 0 ? `, ${l.wait.weeks} wk${l.wait.assumed ? " assumed" : ""}${l.wait.from === "factory" ? " from the factory" : ""}` : ""}`),
       ...(total > 8 ? [`…and ${total - 8} more.`] : []),
+      ...notKnown,
     ];
   },
   get_line: (r) => {

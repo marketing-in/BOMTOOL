@@ -17,7 +17,17 @@ export function BoardFitNote({ fit, className }: { fit: BoardFit | null; classNa
       <div className="min-w-0">
         <p className={cn("font-semibold", red ? "text-risk-red" : "text-risk-amber")}>{red ? "The Gerbers do not fit the placements" : "Some placements are not on the Gerbers"}</p>
         <p className="mt-0.5">{fit.note}</p>
-        {!red && misses.length ? <p className="mt-1 text-xs text-muted-foreground">Each is marked “Do not match” in step 3.</p> : null}
+        {/* Each miss with where it is, in the placement file's own numbers or from the board's corner (never the Gerbers' frame). */}
+        {!red && misses.length ? (
+          <ul className="mt-1.5 space-y-0.5 text-xs">
+            {misses.slice(0, 8).map((ref) => (
+              <li key={ref}>
+                <span className="num font-medium">{ref}</span>: {fit.why[ref.toUpperCase()] ?? "not on the Gerbers"}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {!red && misses.length ? <p className="mt-1 text-xs text-muted-foreground">A part among them is marked “Do not match” in step 3; a fiducial or a test point is listed there to check, a mounting hole or a bare pad with the marks.</p> : null}
         {red ? <p className="mt-1 text-xs text-muted-foreground">Upload this board&apos;s own Gerbers (or its pick-and-place file) before going on.</p> : null}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import type { Lifecycle, SupplierKind } from "@prisma/client";
 import { cn } from "@/lib/utils";
+import { SIMULATED_HINT, SIMULATED_LABEL } from "@/lib/price-source";
 import { LIFECYCLE_LABEL, LIFECYCLE_RISK, SUPPLIER_KIND_LABEL, SUPPLIER_TIER, scoreToRisk, type RiskLevel } from "@/lib/risk";
 
 const DOT: Record<RiskLevel, string> = {
@@ -15,6 +16,21 @@ const PILL: Record<RiskLevel, string> = {
   red: "bg-risk-red-soft text-foreground",
   grey: "bg-muted text-muted-foreground",
 };
+
+/**
+ * The marker for a price or seller from the simulated market: an element of its own after a real space, so the
+ * figure before it reads alone (never "₹8.52mock").
+ */
+export function SimulatedTag({ className }: { className?: string }) {
+  return (
+    <>
+      {" "}
+      <span className={cn("rounded bg-risk-amber-soft px-1 py-0.5 font-sans text-[10px] font-normal whitespace-nowrap text-foreground", className)} title={SIMULATED_HINT}>
+        {SIMULATED_LABEL}
+      </span>
+    </>
+  );
+}
 
 export function RiskDot({ level, className }: { level: RiskLevel; className?: string }) {
   return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", DOT[level], className)} />;

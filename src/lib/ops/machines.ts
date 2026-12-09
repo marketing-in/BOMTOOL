@@ -1,5 +1,7 @@
 import { countJoints, isHidden, type AsmPart } from "@/lib/feasibility/joints";
-import type { LineCapability } from "./planning";
+import { markVerdicts, type JobMarks, type LineCapability, type MarkVerdict } from "./planning";
+import { chipBelowLimit, chipRank, chipSizeOf } from "./chip-size";
+import { CHIP_CODES } from "@/knowledge/chip-sizes";
 
 /**
  * Our lines machine by machine (Phase 19). Each machine carries its own limits in `Machine.specs`; a line's capability
@@ -7,11 +9,12 @@ import type { LineCapability } from "./planning";
  * Pure: the database and the AI live in src/server.
  */
 
-export const CHIP_ORDER = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "2512"] as const;
+/** The chip sizes a placer's smallest-chip limit is given in, smallest first: the one order (src/knowledge/chip-sizes.ts). */
+export const CHIP_ORDER = CHIP_CODES;
 
 export type Level = "green" | "amber" | "red";
 
-export type Stage = "load" | "print" | "spi" | "place" | "reflow" | "aoi" | "xray" | "insert" | "tht-solder" | "press-fit" | "clean" | "mask" | "coat" | "depanel" | "test" | "inspect" | "box" | "ship" | "other";
+export type Stage = "load" | "print" | "spi" | "place" | "reflow" | "aoi" | "xray" | "insert" | "tht-solder" | "press-fit" | "clean" | "mask" | "coat" | "depanel" | "test" | "inspect" | "box" | "ship" | "other" | "mark-leaded" | "mark-class3";
 
 export const STAGE_LABEL: Record<Stage, string> = {
   load: "Board handling",
@@ -33,6 +36,9 @@ export const STAGE_LABEL: Record<Stage, string> = {
   box: "Box build",
   ship: "Dispatch",
   other: "Other",
+  // Not machines: what a person marked the line for (Phase 85) — asked only by a leaded or a class 3 job.
+  "mark-leaded": "Leaded solder",
+  "mark-class3": "IPC Class 3",
 };
 
 export type SpecKey = "maxBoardMm" | "minBoardMm" | "minThicknessMm" | "maxThicknessMm" | "minChip" | "minPitchMm" | "maxComponentMm" | "maxComponentHeightMm" | "cph" | "feederSlots" | "zones" | "nitrogen" | "technology";
@@ -222,7 +228,7 @@ export type EffectiveCapability = LineCapability & {
 };
 
 const sortedPair = (p: [number, number]): [number, number] => (p[0] >= p[1] ? p : [p[1], p[0]]);
-const chipIndex = (c: string) => (CHIP_ORDER as readonly string[]).indexOf(c);
+const chipIndex = chipRank;
 
 /**
  * What the line can do, worked out from its machines: the best placer sets the smallest chip and finest pitch, the
@@ -281,7 +287,7 @@ export function effectiveCapability(line: Pick<LineIn, "type" | "capability" | "
 
 // ── A line's own summary, edited by hand
 
-export type CapField = { key: keyof LineCapability | "nitrogenReflow" | "ict" | "flyingProbe"; label: string; kind: "chip" | "number" | "pair" | "bool"; unit?: string; roles: ("smt" | "tht" | "box")[] };
+export type CapField = { key: keyof LineCapability | "nitrogenReflow" | "ict" | "flyingProbe"; label: string; kind: "chip" | "number" | "pair" | "bool"; unit?: string; roles: ("smt" | "tht" | "box")[]; /** A line under the field, where "not set" has a meaning of its own. */ help?: string };
 
 /** What the line form lets planning set for the whole line — used wherever a machine has no limit of its own on file. */
 export const LINE_CAP_FIELDS: CapField[] = [
@@ -300,6 +306,9 @@ export const LINE_CAP_FIELDS: CapField[] = [
   { key: "ict", label: "In-circuit test", kind: "bool", roles: ["tht"] },
   { key: "flyingProbe", label: "Flying probe", kind: "bool", roles: ["tht"] },
   { key: "harness", label: "Harness assembly", kind: "bool", roles: ["box"] },
+  // Marks, not limits (Phase 85, fix workbook RC-12): no machine's data sheet says them, so only a person can.
+  { key: "leaded", label: "Leaded (Non-RoHS) solder", kind: "bool", roles: ["smt", "tht"], help: "Yes: this line may run leaded work. Not set: a leaded job will not be planned here." },
+  { key: "ipcClass3", label: "IPC Class 3", kind: "bool", roles: ["smt", "tht"], help: "Yes: this line is qualified to build Class 3. Not set: a Class 3 job will not be planned here." },
 ];
 
 export const rolesOfType = (type: string): ("smt" | "tht" | "box")[] => (type === "SMT" ? ["smt"] : type === "THT" ? ["tht"] : type === "MIXED" ? ["smt", "tht"] : type === "BOX_BUILD" ? ["box"] : []);
@@ -321,6 +330,75 @@ export function mergeCapability(existing: unknown, edits: Record<string, unknown
   return out;
 }
 
+/** The marks only a person sets on a line (Phase 85): no machine sheet and no plant file says them. */
+export const LINE_MARK_KEYS = ["leaded", "ipcClass3"] as const;
+
+/**
+ * A line's summary as the plant file gives it, with the marks a person set on the Lines page kept: bringing the
+ * plant file into the database (scripts/plant-sync.ts) must not take a line's "leaded" or "class 3" mark away. A mark
+ * the file states itself wins.
+ */
+export function keepLineMarks(existing: unknown, fromFile: Record<string, unknown>): Record<string, unknown> {
+  const old = existing && typeof existing === "object" && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {};
+  const out = { ...fromFile };
+  for (const k of LINE_MARK_KEYS) if (out[k] === undefined && typeof old[k] === "boolean") out[k] = old[k];
+  return out;
+}
+
+/**
+ * A line's summary without the marks a person set: a copy of a line starts "not set". A leaded permission or a class 3
+ * qualification belongs to one line on the floor, unlike a machine's limits, which a twin machine shares.
+ */
+export function withoutLineMarks(cap: unknown): Record<string, unknown> {
+  const out = cap && typeof cap === "object" && !Array.isArray(cap) ? { ...(cap as Record<string, unknown>) } : {};
+  for (const k of LINE_MARK_KEYS) delete out[k];
+  return out;
+}
+
+/** Whether a line's summary carries either mark, "yes" or "no". */
+export const hasLineMarks = (cap: unknown) => !!cap && typeof cap === "object" && LINE_MARK_KEYS.some((k) => typeof (cap as Record<string, unknown>)[k] === "boolean");
+
+/** The Lines page opened on one line: the page shows the line `?line=` names, else the first one. */
+export const plantLineHref = (code: string) => `/operations/lines?line=${encodeURIComponent(code)}`;
+
+// ── May a line take a job? (Phase 85, fix workbook RC-12)
+
+/** What a board has soldered on a line: parts reflow-soldered, and through-hole parts soldered by wave or selective. */
+export type BoardWork = { smt: number; tht: number };
+
+/** yes: marked for everything the job asks of it. not-confirmed: a mark nobody has set. refused: a mark set to "no". */
+export type LineAnswer = "yes" | "not-confirmed" | "refused";
+
+export type LineTake = {
+  answer: LineAnswer;
+  /** One verdict for each mark the job asks of this line. Empty when it asks nothing. */
+  verdicts: MarkVerdict[];
+  /** Why the answer is not "yes", in the words of the Lines page. */
+  reasons: string[];
+};
+
+/**
+ * May this line take this job? The one rule every view goes by — the line check (step 4), the process route, the
+ * estimate, the schedule and the work order:
+ *
+ *   - the leaded mark is about solder, so it is asked only of a line that solders this board: an SMT line when parts
+ *     are reflowed, a through-hole line when through-hole parts are soldered. Coating, press-fit, a wash and test use
+ *     no solder. With `board` null — the board is not known — every line is taken to solder;
+ *   - the class 3 mark is asked of every SMT and through-hole line;
+ *   - a box-build line is asked neither.
+ *
+ * Only "yes" lets a job be planned, priced, scheduled or offered on the line. "not-confirmed" is a question (amber:
+ * mark the line); "refused" is a stop (red), and such a line is never named for the job.
+ */
+export function lineMayTake(type: string, cap: Pick<LineCapability, "leaded" | "ipcClass3">, job: JobMarks, board: BoardWork | null): LineTake {
+  const smtLine = type === "SMT" || type === "MIXED";
+  const thtLine = type === "THT" || type === "MIXED";
+  const solders = !board || (smtLine && board.smt > 0) || (thtLine && board.tht > 0);
+  const verdicts = markVerdicts(type, cap, { leaded: !!job.leaded && solders, class3: !!job.class3 });
+  const answer: LineAnswer = verdicts.some((v) => v.state === "no") ? "refused" : verdicts.every((v) => v.state === "yes") ? "yes" : "not-confirmed";
+  return { answer, verdicts, reasons: verdicts.filter((v) => v.reason).map((v) => v.reason!) };
+}
+
 // ── What a board needs
 
 export type BuildNeeds = {
@@ -332,19 +410,25 @@ export type BuildNeeds = {
   coating: boolean;
   ict: boolean;
   box: boolean;
+  /** Leaded solder or IPC class 3, when the BoM asks for it: only a line marked for it is eligible. */
+  marks?: JobMarks;
 };
 
-const chipOf = (pkg: string | null) => (pkg ? (CHIP_ORDER.find((c) => new RegExp(`(^|[^0-9])${c}([^0-9]|$)`).test(pkg)) ?? null) : null);
+/** A chip's size from its package name, else from its body (src/lib/ops/chip-size.ts), among the sizes a placer's limit is given in. */
+const chipOf = (p: AsmPart) => {
+  const c = chipSizeOf(p);
+  return c && chipIndex(c) >= 0 ? (c as (typeof CHIP_ORDER)[number]) : null;
+};
 
 /** The board's needs from its parts (heights where known) and its facts. */
 export function buildNeeds(
   parts: (AsmPart & { heightMm?: number | null })[],
   board: { widthMm: number | null; heightMm: number | null; thicknessMm: number | null },
-  flags: { coating?: boolean; ict?: boolean; box?: boolean } = {},
+  flags: { coating?: boolean; ict?: boolean; box?: boolean; leaded?: boolean; class3?: boolean } = {},
 ): BuildNeeds {
   const smt = parts.filter((p) => p.mount === "SMT");
   const joints = countJoints(parts);
-  const chips = smt.filter((p) => p.kind === "chip").map((p) => chipOf(p.pkg)).filter((c): c is (typeof CHIP_ORDER)[number] => !!c).sort((a, b) => chipIndex(a) - chipIndex(b));
+  const chips = smt.filter((p) => p.kind === "chip").map(chipOf).filter((c): c is (typeof CHIP_ORDER)[number] => !!c).sort((a, b) => chipIndex(a) - chipIndex(b));
   const heights = smt.map((p) => p.heightMm).filter((h): h is number => typeof h === "number" && h > 0);
   const largest = smt.map((p) => sortedPair([p.lengthMm, p.widthMm])).sort((a, b) => b[0] * b[1] - a[0] * a[1])[0] ?? null;
   return {
@@ -365,6 +449,7 @@ export function buildNeeds(
     coating: !!flags.coating,
     ict: !!flags.ict,
     box: !!flags.box,
+    marks: { leaded: !!flags.leaded, class3: !!flags.class3 },
   };
 }
 
@@ -372,7 +457,22 @@ export function buildNeeds(
 
 export type StepCheck = { stage: Stage; label: string; level: Level; machines: string[]; reasons: string[]; /** The step is not needed for a good build but is expected (SPI, AOI). */ recommended?: boolean };
 export type LineRole = "smt" | "tht" | "box";
-export type LineCheck = { lineId: string; code: string; name: string; type: string; roles: LineRole[]; level: Level | "na"; steps: StepCheck[]; summary: string };
+export type LineCheck = {
+  lineId: string;
+  code: string;
+  name: string;
+  type: string;
+  roles: LineRole[];
+  level: Level | "na";
+  steps: StepCheck[];
+  summary: string;
+  /** What the job asks beyond the machines (leaded solder, IPC class 3) against the line's marks. Empty when it asks nothing, or the line has no work on this board. */
+  marks: MarkVerdict[];
+  /** False when the job asks for a mark this line does not have: it is not offered as the line to use. */
+  eligible: boolean;
+  /** The rule's answer for this line and this job (lineMayTake), work on this board or not: what the schedule goes by. */
+  take: LineTake;
+};
 
 const worst = (ls: Level[]): Level => (ls.includes("red") ? "red" : ls.includes("amber") ? "amber" : "green");
 const mm = (n: number) => String(Math.round(n * 10) / 10);
@@ -433,7 +533,7 @@ function placeChecks(placers: MachineView[], needs: BuildNeeds, cap: EffectiveCa
   const sizeOwn = best(placers.map((p) => p.specs.maxComponentMm), (a, b) => sortedPair(b)[0] * sortedPair(b)[1] - sortedPair(a)[0] * sortedPair(a)[1]);
   const heightOwn = best(placers.map((p) => p.specs.maxComponentHeightMm), (a, b) => b - a);
   const out: Judged[] = [];
-  if (s.smallestChip) out.push(judge(chipOwn, cap.minChip, (lim) => (chipIndex(s.smallestChip!) < chipIndex(lim) ? `${s.smallestChip} chips are smaller than the ${lim} the placers take` : null), "smallest chip the placers take is not on file"));
+  if (s.smallestChip) out.push(judge(chipOwn, cap.minChip, (lim) => (chipBelowLimit(s.smallestChip, lim) ? `${s.smallestChip} chips are smaller than the ${lim} the placers take` : null), "smallest chip the placers take is not on file"));
   if (s.finestPitchMm) {
     const stated = judge(pitchOwn, cap.minPitchMm, (lim) => (s.finestPitchMm! < lim - 1e-9 ? `${s.finestPitchMm} mm pitch is finer than the placers' ${lim} mm` : null), "finest pitch the placers take is not on file");
     // No finest pitch on the machine's sheet (Yamaha gives none): its placement accuracy answers instead, by the same
@@ -534,31 +634,95 @@ export function checkLine(line: LineIn, needs: BuildNeeds, plant: PlantMachines)
     }
   }
 
+  // What the job asks that no machine answers: leaded solder, IPC class 3 (lineMayTake). A line nobody marked is
+  // amber — we cannot tell — and is not offered; a line marked "no" is red. The leaded mark is asked only where this
+  // board is soldered: a through-hole line that only coats or tests it is not asked.
+  const take = lineMayTake(line.type, cap, needs.marks ?? {}, { smt: needs.smt.placements, tht: needs.tht.parts });
+  const marks = roles.length ? take.verdicts : [];
+  for (const v of marks)
+    steps.push({
+      stage: v.key === "leaded" ? "mark-leaded" : "mark-class3",
+      label: STAGE_LABEL[v.key === "leaded" ? "mark-leaded" : "mark-class3"],
+      level: v.state === "yes" ? "green" : v.state === "no" ? "red" : "amber",
+      machines: [`Marked on the line: ${v.state === "yes" ? "yes" : v.state === "no" ? "no" : "not set"}`],
+      reasons: v.reason ? [`${line.code} is ${v.reason}`] : [],
+    });
+  const eligible = marks.every((v) => v.state === "yes");
+
   if (line.type === "BOX_BUILD" && needs.box) {
     roles.push("box");
     const box = views.filter((v) => kindOf(v.type).stage === "box" || v.type === "FCT" || v.type === "OTHER");
     steps.push(box.length ? stepFrom("box", box, []) : missingStep("box", "amber", "no stations on file for this line"));
   }
 
-  if (!roles.length) return { lineId: line.id, code: line.code, name: line.name, type: line.type, roles, level: "na", steps, summary: "Not needed for this board." };
+  if (!roles.length) return { lineId: line.id, code: line.code, name: line.name, type: line.type, roles, level: "na", steps, summary: "Not needed for this board.", marks: [], eligible: true, take };
   const level = worst(steps.map((s) => s.level));
   const reds = steps.filter((s) => s.level === "red");
   const ambers = steps.filter((s) => s.level === "amber");
   const summary =
     level === "red"
       ? `Cannot build it: ${reds.flatMap((s) => s.reasons).slice(0, 2).join("; ")}.`
-      : level === "amber"
-        ? `Can build it, with ${ambers.length === 1 ? "one thing" : `${ambers.length} things`} to check: ${ambers.flatMap((s) => s.reasons).slice(0, 2).join("; ")}.`
+      : !eligible
+        ? `Not offered for this job: ${marks.filter((v) => v.reason).map((v) => v.reason).join("; ")}.`
+        : level === "amber"
+          ? `Can build it, with ${ambers.length === 1 ? "one thing" : `${ambers.length} things`} to check: ${ambers.flatMap((s) => s.reasons).slice(0, 2).join("; ")}.`
         : `Every step fits${views.length ? "" : " (no machines on file)"}.`;
-  return { lineId: line.id, code: line.code, name: line.name, type: line.type, roles, level, steps, summary };
+  return { lineId: line.id, code: line.code, name: line.name, type: line.type, roles, level, steps, summary, marks, eligible, take };
 }
 
 // ── The plant's answer
 
-export type PlantCheck = { level: Level; summary: string; use: Partial<Record<LineRole, string>>; lines: LineCheck[]; needs: BuildNeeds };
+export type PlantCheck = {
+  level: Level;
+  summary: string;
+  /** The machine check's own best line for each job: green before amber, the planned line winning a tie. */
+  use: Partial<Record<LineRole, string>>;
+  /**
+   * The line the process route plans each job on (`prefer`): the one the price, step 7's shifts and the schedule go
+   * by, and the one step 4 calls "Planned line". It can differ from `use` (review finding 64): the route takes the
+   * high-mix line for a small run and the fastest for production, where the check ranks how well each line fits.
+   */
+  planned: Partial<Record<LineRole, string>>;
+  lines: LineCheck[];
+  needs: BuildNeeds;
+  /**
+   * Set when the job asks for leaded solder or IPC class 3 and no line that can build the board is marked for it yet:
+   * what is asked and the lines that would fit once marked. Nothing is planned on them until somebody marks one
+   * (Factory → Lines & machines). `roles` says it job by job: a board can have its SMT line confirmed and its
+   * through-hole line not.
+   */
+  hold: { need: string; lines: string[]; text: string; roles: HeldRole[] } | null;
+};
+
+/** One job of the board (SMT, through-hole) no confirmed line can do yet. */
+export type HeldRole = {
+  role: LineRole;
+  need: string;
+  /** Lines whose machines fit and nobody has marked: marking one lifts the hold. */
+  lines: string[];
+  /** Lines marked for the job that their own machines stop, with the reason. */
+  marked: { code: string; why: string }[];
+};
 
 const ROLE_WORD: Record<LineRole, string> = { smt: "the surface-mount side", tht: "through-hole, coating and test", box: "box build" };
 const rank = (l: Level | "na") => (l === "green" ? 0 : l === "amber" ? 1 : l === "red" ? 2 : 3);
+
+/**
+ * The hold in words, a sentence pair for each job held. The job is named when the board has more than one that asks
+ * for a mark, so "no line is confirmed" is never said of a board whose other line is.
+ */
+function holdText(held: HeldRole[], wanted: LineRole[]): string {
+  const several = wanted.filter((r) => r !== "box").length > 1;
+  return held
+    .map((h) => {
+      const on = several ? ` on ${ROLE_WORD[h.role]}` : "";
+      const first = h.marked.length
+        ? `No line that can build this board is confirmed for ${h.need}${on}: ${h.marked.map((m) => `${m.code} is marked for it but ${m.why}`).join("; ")}.`
+        : `No line is confirmed for ${h.need}${on} yet.`;
+      return `${first} ${h.lines.join(", ")} would fit: mark ${h.lines.length === 1 ? "it" : "one"} on Factory → Lines & machines.`;
+    })
+    .join(" ");
+}
 
 /**
  * Which lines to use: for each role the board needs, the best line that can do it (green before amber). A role
@@ -573,9 +737,30 @@ export function checkPlant(lines: LineIn[], needs: BuildNeeds, prefer: Partial<R
   const use: Partial<Record<LineRole, string>> = {};
   const gaps: string[] = [];
   const watch: string[] = [];
+  const held: HeldRole[] = [];
+  const firstRed = (c: LineCheck) => c.steps.filter((s) => s.level === "red").flatMap((s) => s.reasons)[0] ?? "a step does not fit";
   for (const role of wanted) {
-    const cands = checks.filter((c) => c.roles.includes(role)).sort((a, b) => rank(a.level) - rank(b.level) || Number(b.code === prefer[role]) - Number(a.code === prefer[role]));
-    const best = cands[0];
+    const all = checks.filter((c) => c.roles.includes(role)).sort((a, b) => rank(a.level) - rank(b.level) || Number(b.code === prefer[role]) - Number(a.code === prefer[role]));
+    // Only a line marked for what the job asks (leaded solder, class 3) is offered as the line to use — and only one
+    // its machines do not stop: a marked line that cannot build the board must not hide an unmarked one that can.
+    const cands = all.filter((c) => c.eligible && c.level !== "red");
+    if (all.length && !cands.length) {
+      // Lines that could do the work, none marked for it. One nobody marked is a question, not a refusal: amber,
+      // and the way out is to mark it. All marked "no" is a stop.
+      const open = all.filter((c) => !c.eligible && !c.marks.some((m) => m.state === "no") && !c.steps.some((s) => s.level === "red"));
+      const need = [...new Set(all.flatMap((c) => c.marks.filter((m) => m.state !== "yes").map((m) => m.need)))].join(" and ");
+      if (open.length) {
+        const marked = all.filter((c) => c.eligible && c.marks.length).map((c) => ({ code: c.code, why: firstRed(c) }));
+        held.push({ role, need, lines: open.map((c) => c.code), marked });
+        continue;
+      }
+      if (all.every((c) => c.marks.some((m) => m.state === "no"))) {
+        gaps.push(`no line may do ${ROLE_WORD[role]} with ${need}: every line is marked "no"`);
+        continue;
+      }
+      // Otherwise the lines fail on their machines as well: a marked line's own reason is given below.
+    }
+    const best = cands[0] ?? all.find((c) => c.eligible) ?? all[0];
     if (!best) {
       // No line on file for the job. Surface-mount needs one. Through-hole parts and a box are bench work a plant
       // does without a line — inserted and soldered by hand, assembled at a bench — so they are a point to check,
@@ -590,18 +775,62 @@ export function checkPlant(lines: LineIn[], needs: BuildNeeds, prefer: Partial<R
       continue;
     }
     if (best.level === "red") {
-      gaps.push(`no line can do ${ROLE_WORD[role]} — ${best.code}: ${best.steps.filter((s) => s.level === "red").flatMap((s) => s.reasons)[0] ?? "a step does not fit"}`);
+      gaps.push(`no line can do ${ROLE_WORD[role]} — ${best.code}: ${firstRed(best)}`);
       continue;
     }
     use[role] = best.code;
     if (best.level === "amber") watch.push(`${best.code}: ${best.steps.filter((s) => s.level === "amber").flatMap((s) => s.reasons)[0]}`);
   }
-  const level: Level = gaps.length ? "red" : watch.length ? "amber" : "green";
+  const hold = held.length ? { need: [...new Set(held.map((h) => h.need))].join(" and "), lines: [...new Set(held.flatMap((h) => h.lines))], text: holdText(held, wanted), roles: held } : null;
+  const level: Level = gaps.length ? "red" : watch.length || hold ? "amber" : "green";
   const plan = (Object.entries(use) as [LineRole, string][]).map(([r, c]) => `${c} for ${ROLE_WORD[r]}`);
   const summary = !wanted.length
     ? "Nothing to assemble yet — the BoM has no placed parts."
     : level === "red"
       ? `Our machines cannot build it as it stands: ${gaps.join("; ")}.`
-      : `Our machines can build it: ${plan.join(", ")}.${watch.length ? ` To check: ${watch.join("; ")}.` : ""}`;
-  return { level, summary, use, lines: checks, needs };
+      : hold
+        ? `${hold.text}${plan.length ? ` Planned so far: ${plan.join(", ")}.` : ""}${watch.length ? ` To check: ${watch.join("; ")}.` : ""}`
+        : `Our machines can build it: ${plan.join(", ")}.${watch.length ? ` To check: ${watch.join("; ")}.` : ""}`;
+  const planned = Object.fromEntries(Object.entries(prefer).filter(([, code]) => !!code)) as Partial<Record<LineRole, string>>;
+  return { level, summary, use, planned, lines: checks, needs, hold };
+}
+
+// ── The schedule's line (Phase 85): the same answer as the line check, for a work order
+
+/** "Factory → Lines & machines", where a line is marked. */
+const MARK_IT = "mark one on Factory → Lines & machines";
+
+/**
+ * The line a work order with no line is put on, from the plant's answer for its BoM: the SMT line the process route
+ * plans it on (the "Planned line" of step 4, which the price follows) when the rule answers "yes" for it and its
+ * machines do not stop the board; else the SMT line the line check picked; where the board has no SMT side, the first
+ * SMT line the rule answers "yes" for (lineMayTake). Never a line that is not confirmed or is refused: then no line,
+ * and `why` says so in a few words for the planner.
+ */
+export function lineToSchedule(plant: Pick<PlantCheck, "use" | "hold" | "lines"> & Partial<Pick<PlantCheck, "planned">>, lines: { id: string; code: string; type: string }[]): { lineId: string | null; why: string | null } {
+  const check = new Map(plant.lines.map((c) => [c.lineId, c]));
+  const yes = (l: { id: string }) => check.get(l.id)?.take.answer === "yes";
+  const route = plant.planned?.smt ? lines.find((l) => l.code === plant.planned!.smt && yes(l) && check.get(l.id)?.level !== "red") : undefined;
+  if (route) return { lineId: route.id, why: null };
+  const planned = plant.use.smt ? lines.find((l) => l.code === plant.use.smt && yes(l)) : undefined;
+  if (planned) return { lineId: planned.id, why: null };
+  // A job of the board is held for a mark: nothing is planned until a line is marked for it.
+  if (plant.hold) return { lineId: null, why: `no line is confirmed for ${plant.hold.need} — ${MARK_IT}` };
+  const smt = lines.filter((l) => l.type === "SMT" || l.type === "MIXED");
+  const free = smt.find(yes);
+  if (free) return { lineId: free.id, why: null };
+  const asked = smt.flatMap((l) => check.get(l.id)?.take.verdicts ?? []).filter((v) => v.state !== "yes");
+  if (!asked.length) return { lineId: null, why: null };
+  const need = [...new Set(asked.map((v) => v.need))].join(" and ");
+  const allNo = smt.every((l) => check.get(l.id)?.take.answer === "refused");
+  return { lineId: null, why: allNo ? `every SMT line is marked "no" for ${need}` : `no line is confirmed for ${need} — ${MARK_IT}` };
+}
+
+/**
+ * Why a work order may not be put on this line, or null when it may: the line is not confirmed for what the job asks,
+ * or is marked "no" for it. The words are the line check's own.
+ */
+export function scheduleRefusal(plant: Pick<PlantCheck, "lines">, lineId: string): string | null {
+  const c = plant.lines.find((x) => x.lineId === lineId);
+  return !c || c.take.answer === "yes" ? null : `${c.code} is ${c.take.reasons.join("; ")}`;
 }

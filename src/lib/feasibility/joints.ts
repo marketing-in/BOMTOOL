@@ -39,6 +39,11 @@ export type AsmPart = {
   lengthMm: number;
   widthMm: number;
   cls?: PartClass | null;
+  /**
+   * The body's size is only its kind's usual one, or none was drawn (src/lib/board/bodies.ts `assumed`): no evidence
+   * of a chip's size, so the smallest chip, the foil and the paste never go by it (src/lib/ops/chip-size.ts).
+   */
+  assumed?: boolean;
 };
 
 /** How many times a part's pins count: 2 for the classes the plant counts double. */

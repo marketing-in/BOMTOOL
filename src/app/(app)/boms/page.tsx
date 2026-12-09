@@ -35,7 +35,8 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
       void all().catch(() => undefined);
     }
   }
-  const [all, filters, user] = await Promise.all([bomCards(), searchParams, requireUser()]);
+  // The cards come at once; each works out its own steps after (the board check of 24 boards held the whole list back).
+  const [all, filters, user] = await Promise.all([bomCards(undefined, { progress: "later" }), searchParams, requireUser()]);
   // Who may delete a BoM or its Gerbers sees the delete buttons on every card.
   const manage = can(user.role, "bom.write");
   const query = filters.q?.trim().toLowerCase() ?? "";

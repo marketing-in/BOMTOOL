@@ -42,9 +42,9 @@ describe("a placement file's pin count and SMD column", () => {
 });
 
 describe("a BoM line that says nothing is fitted", () => {
-  it("reads 'not installed' and 'open jumper' as not fitted", () => {
+  it("reads 'not installed' and 'open jumpers' as not fitted", () => {
     const aliases = buildAliasIndex([]);
-    const rows = [["Ref", "Qty", "Description"], ["U6 R1", "2", "NOT INSTALLED COMPONENTS"], ["JP5", "1", "OPEN JUMPER"], ["R2", "1", "10K 0805 RESISTOR"]];
+    const rows = [["Ref", "Qty", "Description"], ["Q4 C17", "2", "PARTS NOT INSTALLED"], ["JP22", "1", "OPEN JUMPERS"], ["R2", "1", "10K 0805 RESISTOR"]];
     const lines = scrubRows(rows, 0, autoMap(rows[0]).mapping, aliases);
     expect(lines.map((l) => l.dnp)).toEqual([true, true, false]);
   });
@@ -62,13 +62,13 @@ describe("the placement file's pin count against the line", () => {
   it("flags a line describing another pin count than the footprint has, and leaves strips cut to length alone", async () => {
     const { pinsCheck } = await import("@/lib/board/footprint-match");
     const line = (description: string, mpn = "") => ({ mpn, rawMpn: mpn, description });
-    expect(pinsCheck(line("3 PIN MALE RMC STRAIGHT CONNECTOR"), 4)?.text).toBe("the placement file gives 4 pins; the line describes a 3-pin part");
-    // A description that slipped a row: an 8-pin chip's words on a 160-pin part.
-    expect(pinsCheck(line("NEGATIVE VOLTAGE CONVERTER 8 PIN SOIC"), 160)?.level).toBe("mismatch");
+    expect(pinsCheck(line("RMC HEADER 3 WAY, STRAIGHT"), 4)?.text).toBe("the placement file gives 4 pins; the line describes a 3-pin part");
+    // A description that slipped a row: an 8-pin chip's words on a 144-pin part.
+    expect(pinsCheck(line("CURRENT SENSE AMPLIFIER 8 PIN SOIC"), 144)?.level).toBe("mismatch");
     expect(pinsCheck(line("IC OPAMP SO14"), 14)).toBeNull();
     // An exposed pad may add one; a strip sold long is cut to the board; words that say no count are not compared.
     expect(pinsCheck(line("IC BUCK QFN-16 3X3"), 17)).toBeNull();
-    expect(pinsCheck(line("1 X 40 BERG STICK (2MM)"), 2)).toBeNull();
+    expect(pinsCheck(line("1 X 36 BERG STRIP (2MM)"), 2)).toBeNull();
     expect(pinsCheck(line("CUSTOM TRANSFORMER"), 6)).toBeNull();
   });
 });

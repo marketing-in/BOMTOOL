@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { ARTICLES } from "@/knowledge";
 import { DICTIONARY } from "@/knowledge/dictionary";
-import { articleDigest, boardDigest, boardPartsDigest, filterLines, findLine, lineDetail, lineRow, overviewDigest, pinLabel, refsOf, someRefs } from "@/lib/assistant/digest";
+import { articleDigest, boardDigest, boardPartsDigest, filterLines, findLine, lineDetail, lineRow, linesDigest, overviewDigest, pinLabel, refsOf, someRefs } from "@/lib/assistant/digest";
 import { keywords, mockAdapter, planCalls, searchQueries } from "@/lib/assistant/mock";
 import { SYSTEM_PROMPT, userTurn } from "@/lib/assistant/prompt";
 import { linkAnswer, marksIn, parseInline, plainRef, refKey, toBlocks, type RefLookup } from "@/lib/assistant/refs";
 import { TOOLS, isToolName, runStep, runTool, stepLabel } from "@/lib/assistant/tools";
 import { TOOL_NAMES, type AssistantSources, type BuildLike, type Step, type ToolContext } from "@/lib/assistant/types";
 import { checkPlant, type LineIn } from "@/lib/ops/machines";
+import { lineWait, materialFor, type LineWait } from "@/lib/costing/lead";
 
 // Two lines: L1 places everything down to 0201 / 0.4 mm; L2 stops at 0603.
 const FIT_LINES: LineIn[] = [
@@ -43,22 +44,30 @@ const line = (over: Partial<Line> & Pick<Line, "id" | "lineNo" | "refDes">): Lin
   dnp: false,
   excluded: null,
   required: 100,
-  cost: { cost: 0, moqExcess: 0, unit: 1, mainTier: 4, priced: true, unpricedQty: 0 },
+  cost: { cost: 0, moqExcess: 0, unit: 1, mainTier: 4, priced: true, unpricedQty: 0, counted: true, stock: 0, onOrder: 0, shortQty: 0 },
   perBoard: 1,
   sourceLabel: "Distributor",
   pinned: false,
   pin: null,
   plan: [],
   leadWeeks: 0,
+  wait: null,
+  drivesWait: false,
   risk: { score: 10, level: "green", summary: "Low risk." },
   riskFactors: [],
   missing: [],
   stock: { ours: 0, partners: 0, distributors: 5000, market: 0 },
+  blocked: [],
   ...over,
 });
 
+// The waits by the one rule (src/lib/costing/lead.ts): U1 is short at every seller (14 wk from the factory), U2/U3 come
+// from a seller's stock (a week), the caps are on our shelf.
+const WAIT_U1 = lineWait({ id: "l1", label: "U1 STM32F103C8T6", shortfall: 60, factoryLeadWeeks: 14, mfrLeadWeeks: null, allocations: [{ tier: 4, offerId: "o-1", leadWeeks: 14, qty: 40 }] });
+const WAIT_U2 = lineWait({ id: "l2", label: "U2 LM358DR", shortfall: 0, factoryLeadWeeks: 6, mfrLeadWeeks: null, allocations: [{ tier: 4, offerId: "o-9", leadWeeks: 6, qty: 200 }] });
+const WAIT_C1: LineWait = lineWait({ id: "l3", label: "C1 CL10B104KB8NNNC", shortfall: 0, factoryLeadWeeks: null, mfrLeadWeeks: null, allocations: [{ tier: 1, offerId: null, leadWeeks: 0, qty: 400 }] });
 const LINES: Line[] = [
-  line({ id: "l1", lineNo: 1, refDes: "U1", mpn: "STM32F103C8T6", manufacturer: "ST", description: "MCU 32-bit", perBoard: 180, leadWeeks: 14, risk: { score: 72, level: "red", summary: "Long lead and one source." }, riskFactors: [{ key: "leadTime", label: "Lead time", score: 80, level: "red", reason: "14 weeks from the factory.", action: "Order now." }], stock: { ours: 0, partners: 0, distributors: 40, market: 0 } }),
+  line({ id: "l1", lineNo: 1, refDes: "U1", mpn: "STM32F103C8T6", manufacturer: "ST", description: "MCU 32-bit", perBoard: 180, leadWeeks: 14, wait: WAIT_U1, risk: { score: 72, level: "red", summary: "Long lead and one source." }, riskFactors: [{ key: "leadTime", label: "Lead time", score: 80, level: "red", reason: "14 weeks from the factory.", action: "Order now." }], stock: { ours: 0, partners: 0, distributors: 40, market: 0 } }),
   line({
     id: "l2",
     lineNo: 2,
@@ -71,10 +80,12 @@ const LINES: Line[] = [
     pinned: true,
     pin: { offerId: "o-9" },
     plan: [{ tier: 4, kind: "AUTHORISED", source: "Mouser", qty: 200, orderQty: 250, unit: 7, offerId: "o-9", excessListingId: null }],
+    leadWeeks: 1,
+    wait: WAIT_U2,
     risk: { score: 35, level: "amber", summary: "Price rising." },
   }),
-  line({ id: "l3", lineNo: 3, refDes: "C1 C2 C3 C4", mpn: "CL10B104KB8NNNC", qtyPerBoard: 4, required: 400, perBoard: 0.8 }),
-  line({ id: "l4", lineNo: 4, refDes: "J1", partId: null, description: "USB-C receptacle", cost: { cost: 0, moqExcess: 0, unit: null, mainTier: null, priced: false, unpricedQty: 100 }, perBoard: 0, sourceLabel: null, risk: null, leadWeeks: null, stock: { ours: 0, partners: 0, distributors: 0, market: 0 } }),
+  line({ id: "l3", lineNo: 3, refDes: "C1 C2 C3 C4", mpn: "CL10B104KB8NNNC", qtyPerBoard: 4, required: 400, perBoard: 0.8, wait: WAIT_C1 }),
+  line({ id: "l4", lineNo: 4, refDes: "J1", partId: null, description: "USB-C receptacle", cost: { cost: 0, moqExcess: 0, unit: null, mainTier: null, priced: false, unpricedQty: 100, counted: true, stock: 0, onOrder: 0, shortQty: 0 }, perBoard: 0, sourceLabel: null, risk: null, leadWeeks: null, stock: { ours: 0, partners: 0, distributors: 0, market: 0 } }),
 ];
 
 type Placed = BuildLike["viewer"]["parts"][number];
@@ -83,6 +94,7 @@ const placed = (refDes: string, lineId: string, lineNo: number, pkg: string, pin
 
 const asm = (refDes: string, pkg: string, pins: number, pitchMm: number, mount: "SMT" | "THT" = "SMT", side: "TOP" | "BOTTOM" = "TOP") => ({ refDes, side, mount, kind: (pins > 2 ? "ic" : "chip") as never, pkg, pins, pitchMm, lengthMm: 5, widthMm: 5 });
 
+const COVERAGE = { lines: 4, priced: 3, unpriced: 1, inStock: 134.8, onOrder: 60, shortLines: 1, onOrderLines: 1 };
 const BUILD = {
   revisionId: "rev1",
   title: "GW-200 Main Board rev A",
@@ -90,8 +102,10 @@ const BUILD = {
   refQty: 100,
   quantities: [100, 1000],
   lines: LINES,
-  sourcing: { qty: 100, lines: 3, active: "order", pinned: 1, perBoardNow: 194.8, strategies: [{ key: "order", perBoard: 194.8, leadWeeks: 14, short: 1, changes: 0 }] },
-  quotes: [{ qty: 100, unitPrice: 412.345, lotPrice: 41234.5, nreTotal: 9000, byGroup: { board: 60, components: 194.8 }, unpriced: 1 }],
+  sourcing: { qty: 100, lines: 3, active: "order", pinned: 1, perBoardNow: 194.8, coverage: COVERAGE, strategies: [{ key: "order", perBoard: 194.8, leadWeeks: 14, stockWeeks: 1, factory: { label: "U1 STM32F103C8T6", weeks: 14, qty: 60, held: 40, assumed: false }, short: 1, changes: 0 }] },
+  // J1 has no part: 3 of 4 lines priced, so the price is a floor.
+  quotes: [{ qty: 100, unitPrice: 412.345, lotPrice: 41234.5, nreTotal: 9000, byGroup: { board: 60, components: 194.8 }, unpriced: 1, coverage: COVERAGE }],
+  material: materialFor({ parts: [WAIT_U1, WAIT_U2, WAIT_C1], board: { days: 12, name: "Fab One" }, box: null, unknownLines: 1 }),
   leadDays: 105,
   leadDriver: "U1 STM32F103C8T6 — 14 wk",
   warnings: ["1 line has no price yet — match it or search the distributors."],
@@ -180,10 +194,40 @@ describe("assistant digests", () => {
   it("summarises a BoM without the customer's name", () => {
     const o = overviewDigest(BUILD, DEEP);
     expect(o.verdict?.title).toBe("Not ready to build");
-    expect(o.quote[0]).toMatchObject({ qty: 100, pricePerBoardInr: 412.35, nreInr: 9000 });
+    expect(o.quote[0]).toMatchObject({ qty: 100, nreInr: 9000 });
     expect(o.sourcing.linesPinnedByHand).toBe(1);
     expect(JSON.stringify(o)).not.toContain("Acme");
     expect(overviewDigest(BUILD, null)).not.toHaveProperty("verdict");
+  });
+
+  it("states the price as the Estimate does: a floor with the lines priced while a line has none, exact when all do", () => {
+    const o = overviewDigest(BUILD, null);
+    expect(o.quote[0]).toMatchObject({ pricePerBoardAtLeastInr: 410, lotAtLeastInr: 41000, linesPriced: "3 of 4 lines priced", linesWithoutPrice: 1 });
+    expect(o.quote[0]).not.toHaveProperty("pricePerBoardInr");
+    const all = { ...BUILD, quotes: [{ ...BUILD.quotes[0], unpriced: 0, coverage: { ...COVERAGE, priced: 4, unpriced: 0 } }] } as BuildLike;
+    expect(overviewDigest(all, null).quote[0]).toMatchObject({ pricePerBoardInr: 412.35, lotInr: 41235, linesPriced: "4 of 4 lines priced" });
+  });
+
+  it("gives the material wait apart from the line time, never one merged delivery figure", () => {
+    const o = overviewDigest(BUILD, null);
+    expect(o.material).toMatchObject({ longestWaitWeeks: 14, atLeast: true, waitNotKnownFor: "1 line with no part", setBy: "U1 STM32F103C8T6 — 60 pcs from the factory, 14 wk" });
+    expect(o.material?.said).toBe("material to at least 14 wk (longest: U1 STM32F103C8T6; not known for 1 line with no part)");
+    expect(o.material?.fromTheFactory).toEqual({ pcs: 60, heldBySources: 40, why: "no source holds the last 60 pcs, so no way of sourcing shortens it" });
+    expect(o).not.toHaveProperty("delivery");
+    expect(JSON.stringify(o)).not.toMatch(/leadDays|delivered/);
+    expect(o.sourcing.strategies[0]).toMatchObject({ waitForStockWeeks: 1, factoryWait: { part: "U1 STM32F103C8T6", weeks: 14, pcs: 60 } });
+  });
+
+  it("lists long waits — the factory or slower than a seller's week — not every line bought from a seller", () => {
+    // U2/U3 come from Mouser's stock: a week, like every bought line. Only U1 waits long.
+    expect(filterLines(LINES, "long-lead").map((l) => l.lineNo)).toEqual([1]);
+    // A part short everywhere with no lead on file (leadWeeks null: assumed) is a long wait too, said as assumed.
+    const assumed = line({ id: "l9", lineNo: 9, refDes: "Q9", mpn: "ZZ-FET-9", leadWeeks: null, wait: lineWait({ id: "l9", label: "Q9 ZZ-FET-9", shortfall: 100, factoryLeadWeeks: null, mfrLeadWeeks: null, allocations: [] }) });
+    expect(filterLines([...LINES, assumed], "long-lead").map((l) => l.lineNo)).toEqual([1, 9]);
+    expect(lineRow(assumed).wait).toEqual({ weeks: 12, from: "factory", assumed: true });
+    // J1 has no part: no wait is known for it, and the list says so.
+    expect(linesDigest(BUILD, "long-lead", 10)).toMatchObject({ waitNotKnownLines: 1 });
+    expect(linesDigest(BUILD, "risky", 10)).not.toHaveProperty("waitNotKnownLines");
   });
 
   it("counts pins and joints on the board and says there is no netlist", () => {
@@ -381,6 +425,9 @@ describe("mock assistant", () => {
     expect(a.text).toContain("Not ready to build");
     expect(a.text).toContain("[[line:1]]");
     expect(a.text).toContain("[[part:STM32F103C8T6]]");
+    // The Estimate's words: a floor with its lines priced, the material wait apart — no "delivered in about N days".
+    expect(a.text).toContain("the price is from ₹410 per board (3 of 4 lines priced). Material to at least 14 wk (longest: U1 STM32F103C8T6; not known for 1 line with no part); the days on our lines are on the Estimate.");
+    expect(a.text).not.toMatch(/delivered|412/);
     expect(a.steps.map((s) => s.tool)).toEqual(["get_bom_overview", "list_bom_lines"]);
     expect(steps).toEqual(a.steps);
   });

@@ -6,6 +6,7 @@ import { CircuitBoard } from "lucide-react";
 import type { MatchStatus, RefResult } from "@/lib/board/footprint-match";
 import type { PartBody } from "@/lib/board/placement-film";
 import { planFlyIn } from "@/lib/board/fly-in";
+import { markKindsLabel, notFittedCounts } from "@/lib/board/placement-class";
 import { FilmLegend, LegendGlyph, PlacementFilm, type BoardArt } from "@/components/bom/placement-film";
 import { ORDER, STATUS } from "@/components/bom/footprint-status";
 import type { ViewerData } from "@/components/viewer/types";
@@ -67,8 +68,14 @@ export function FootprintBoard({
   bodies,
   mask,
   viewer,
+  matchLabel,
+  plain = false,
 }: {
   refs: RefResult[];
+  /** What a match is called on this board, where it is not a footprint match. */
+  matchLabel?: string;
+  /** Nothing was checked (the BoM was read off this board): a part that was read is drawn as it is, with no green pass mark. */
+  plain?: boolean;
   counts: Record<MatchStatus, number>;
   board: { widthMm: number; heightMm: number } | null;
   art: BoardArt | null;
@@ -114,31 +121,33 @@ export function FootprintBoard({
   }, [can3D]);
   /** Where the fly-in is: the feeder strip turns red as it ends (at once with reduced motion). */
   const [phase, setPhase] = useState<"wait" | "start" | "end">("wait");
-  /** Parts drawn as not fitted (a DNP line only; a designator the check judged is drawn fitted). */
-  const dnp = useMemo(() => {
-    if (!viewer) return 0;
-    const judged = new Set(refs.map((r) => r.ref.toUpperCase()));
-    return viewer.parts.filter((p) => p.dnp && !judged.has(p.refDes.toUpperCase())).length;
-  }, [viewer, refs]);
+  /**
+   * What the 3D board draws dashed, as two different things: parts a BoM line says do not populate, and marks of the
+   * board (fiducials, test points, bare pads) where nothing is ever fitted. A designator the check judged is drawn fitted.
+   */
+  const dashed = useMemo(() => notFittedCounts(viewer?.parts ?? [], new Set(refs.map((r) => r.ref.toUpperCase()))), [viewer, refs]);
+  // With nothing checked, the 3D board lays no result on a part that was only read: no green glow, no outline. The
+  // parts still fly in (the plan keeps them); only findings about the reading itself keep their marks.
+  const studioRefs = useMemo(() => (plain ? shown.filter((r) => r.status !== "match") : shown), [plain, shown]);
   const switcher = can3D ? <ModeSwitch mode={mode} onChange={setMode} /> : null;
 
-  if (!viewer || !can3D) return <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} />;
+  if (!viewer || !can3D) return <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} matchLabel={matchLabel} plain={plain} />;
 
   const bottoms = refs.filter((r) => r.x !== null && r.y !== null && (r.side ?? "").toUpperCase() === "BOTTOM").length;
   const label = `The board in 3D, part by part: ${ORDER.filter((s) => counts[s])
-    .map((s) => `${counts[s]} ${STATUS[s].label.toLowerCase()}`)
+    .map((s) => `${counts[s]} ${(s === "match" && matchLabel ? matchLabel : STATUS[s].label).toLowerCase()}`)
     .join(", ")}`;
   // The 3D board stays mounted (hidden) while the 2D film shows: switching back keeps its scene and its board pictures.
   return (
     <div>
-      {mode === "2D" ? <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} /> : null}
+      {mode === "2D" ? <PlacementFilm refs={shown} board={board} art={art} bodies={bodies} mask={mask} counts={counts} tools={switcher} matchLabel={matchLabel} plain={plain} /> : null}
       <figure ref={figure} className={cn("scroll-mt-24 overflow-hidden rounded-xl border bg-card", mode === "2D" && "hidden")} aria-label={label}>
         <figcaption className="flex items-center gap-2 px-5 pt-4 text-sm font-semibold">
           <CircuitBoard className="size-4 text-primary" aria-hidden /> The board, part by part
           <span className="ml-auto font-normal">{switcher}</span>
         </figcaption>
         <div className="px-2 pt-3 sm:px-5">
-          <FootprintStudio data={viewer} refs={shown} plan={plan} onIntro={setPhase} onFail={fail} zoom={zoom} />
+          <FootprintStudio data={viewer} refs={studioRefs} plan={plan} onIntro={setPhase} onFail={fail} zoom={zoom} matchLabel={matchLabel} plain={plain} />
         </div>
 
         {plan.feeder.length ? (
@@ -162,7 +171,7 @@ export function FootprintBoard({
           </div>
         ) : null}
 
-        <FilmLegend counts={counts} bottoms={bottoms} bottomNote={bottoms ? "flip the board to see them" : undefined} flip dnp={dnp} />
+        <FilmLegend counts={counts} bottoms={bottoms} bottomNote={bottoms ? "flip the board to see them" : undefined} flip dnp={dashed.dnp} marks={dashed.marks.total ? { count: dashed.marks.total, label: markKindsLabel(dashed.marks) } : undefined} matchLabel={matchLabel} plain={plain} />
       </figure>
     </div>
   );

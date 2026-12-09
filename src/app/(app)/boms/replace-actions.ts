@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { MAX_BOM_BYTES } from "@/lib/bom/parse";
@@ -10,6 +10,7 @@ import { readJobPack, summarisePack, summaryWorthKeeping } from "@/lib/bom/workb
 import { mappingProblem } from "@/lib/bom/fields";
 import { certainMapping } from "@/lib/bom/certain-mapping";
 import { matchWithReadColumns } from "@/server/auto-match";
+import { packWithJob, readJobSpec } from "@/lib/bom/job-spec";
 
 type Template = { signature: string; mapping: (string | null)[] };
 const MAX_ROWS = 20_000;
@@ -26,7 +27,7 @@ export async function replaceBomFile(revisionId: string, form: FormData): Promis
   const file = form.get("file");
   if (!(file instanceof File) || !file.size) return { error: "Choose the BoM file." };
   if (file.size > MAX_BOM_BYTES) return { error: "File is larger than 10 MB." };
-  const rev = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { sourceFileName: true, bom: { select: { project: { select: { customer: { select: { bomTemplates: true } } } } } } } });
+  const rev = await db.bomRevision.findUnique({ where: { id: revisionId }, select: { sourceFileName: true, pack: true, bom: { select: { project: { select: { customer: { select: { bomTemplates: true } } } } } } } });
   if (!rev) return { error: "BoM revision not found." };
   const open = await db.workOrder.count({ where: { bomRevisionId: revisionId, status: { notIn: ["DONE", "CANCELLED"] } } });
   if (open) return { error: "A work order is building this BoM: complete or remove it before replacing the file." };
@@ -52,10 +53,15 @@ export async function replaceBomFile(revisionId: string, form: FormData): Promis
   const summary = summaryWorthKeeping(read.summary) ? read.summary : null;
   const sure = !mappingProblem(mapping) && certainMapping({ rows, headerRow, mapping, confidence: auto.confidence, bomFound: pack.bomFound, template: !!template }).certain;
 
-  // The old lines go with the old file (part positions keep their place and are linked to the new lines).
-  await db.$transaction([
-    db.bomLine.deleteMany({ where: { revisionId } }),
-    db.bomRevision.update({
+  // The old lines go with the old file (part positions keep their place and are linked to the new lines). The new
+  // file replaces what was read from the old one; the BoM's own process fields (RoHS / Non-RoHS, IPC class, blocked
+  // lots, manual operations) are not from a file and stay (src/lib/bom/job-spec.ts). They are read under the row's
+  // lock, as a job save reads them (job-actions.ts): a save made while the file was being read is kept, not undone.
+  await db.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ pack: unknown }[]>`SELECT "pack" FROM "BomRevision" WHERE "id" = ${revisionId} FOR UPDATE`;
+    const packToKeep = packWithJob(summary, readJobSpec(locked[0]?.pack ?? rev.pack));
+    await tx.bomLine.deleteMany({ where: { revisionId } });
+    await tx.bomRevision.update({
       where: { id: revisionId },
       data: {
         status: "DRAFT",
@@ -64,10 +70,10 @@ export async function replaceBomFile(revisionId: string, form: FormData): Promis
         rawRows: rows,
         headerRow,
         columnMapping: mapping,
-        pack: (summary ?? null) as Prisma.InputJsonValue,
+        pack: packToKeep ? (packToKeep as Prisma.InputJsonValue) : Prisma.DbNull,
       },
-    }),
-  ]);
+    });
+  });
   await db.auditLog.create({ data: { userId: user.id, action: "bom.replaceFile", entity: "BomRevision", entityId: revisionId, data: { from: rev.sourceFileName, to: file.name, rows: rows.length, template: !!template, sure } } });
 
   let matched = false;

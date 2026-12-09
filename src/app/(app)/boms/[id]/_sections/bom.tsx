@@ -22,6 +22,10 @@ import { BuildQtyForm } from "@/components/bom/build-qty-form";
 import type { GridRow } from "@/components/bom/types";
 import { readPackSummary } from "@/lib/bom/workbook";
 import { PackStrip } from "@/components/bom/pack-strip";
+import { JobSpecPanel } from "@/components/bom/job-spec-panel";
+import { blockedByLine, jobInEffect, readJobSpec } from "@/lib/bom/job-spec";
+import { manualOpsInRoute } from "@/lib/ops/route";
+import { routeOf } from "@/server/lines";
 
 
 export default async function BomSection({ id }: { id: string }) {
@@ -34,6 +38,16 @@ export default async function BomSection({ id }: { id: string }) {
   // Every page of the customer's file, as read at upload: folded, so the BoM stays first.
   const pack = readPackSummary(rev.pack);
   const editable = can(user.role, "bom.write");
+  // How the BoM is built — process, IPC class, blocked lots, manual operations — kept beside the file's own summary.
+  const job = readJobSpec(rev.pack);
+  const jobNow = jobInEffect(job, (rev.bom.project.boardSpec as { ipcClass?: unknown } | null)?.ipcClass);
+  // The lines as the blocks are judged against them: here for the blocks no line carries, and in the panel for a
+  // designator that left the BoM or a place that now carries another part (src/lib/bom/job-spec.ts).
+  const blockLines = lines.map((l) => ({ id: l.id, lineNo: l.lineNo, refDes: l.refDes, mpn: l.part?.mpn ?? l.rawMpn ?? null, partId: l.partId }));
+  const orphanBlocks = blockedByLine(blockLines, job.blockedLots).orphans.map((b) => b.id);
+  // Each manual operation against the route as the build makes it now: "in the route" only where a step does it. The
+  // route is built only for a BoM that asks for an operation; without the route the panel says "on the BoM".
+  const route = job.manualOps.length ? await routeOf(rev.id) : null;
   const impact = editable ? await revisionImpact(db, id) : null;
   // The board's files, for the Files panel.
   const boardOnFile = editable ? await db.bomRevision.findUnique({ where: { id }, select: { board: { select: { source: true, layerCount: true, widthMm: true, heightMm: true } }, _count: { select: { placements: true } } } }) : null;
@@ -214,6 +228,8 @@ export default async function BomSection({ id }: { id: string }) {
         />
       ) : null}
       {pack ? <PackStrip pack={pack} compact className="mb-4" /> : null}
+
+      <JobSpecPanel revisionId={rev.id} job={job} now={jobNow} orphans={orphanBlocks} lines={blockLines} inRoute={route ? manualOpsInRoute(route, job.manualOps) : undefined} editable={editable} />
 
       <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-5" aria-label="Figures">
         <div className="col-span-2 bg-card p-5 lg:col-span-1">

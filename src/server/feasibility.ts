@@ -3,22 +3,23 @@ import { db } from "@/lib/db";
 import { getBuild } from "@/server/build";
 import { countDnp, countJoints } from "@/lib/feasibility/joints";
 import { ASSEMBLY } from "@/data/assembly";
-import { dnpPasteGrams, pasteByPackage, pasteForLot, solderForLot } from "@/lib/feasibility/paste";
+import { dnpPasteGrams, pasteByPackage, pasteForLot, pasteRate, solderForLot } from "@/lib/feasibility/paste";
+import { SOLDER_ALLOYS } from "@/knowledge/solder-alloys";
 import { panelise } from "@/lib/feasibility/panel";
 import { smtLineSheet } from "@/lib/feasibility/smt-line";
 import { consumablesForLot, maskedParts } from "@/lib/feasibility/consumables";
 import { analyseExpenses } from "@/lib/costing/expenses";
-import { planCapacity } from "@/lib/feasibility/capacity";
+import { handStage, planCapacity } from "@/lib/feasibility/capacity";
 import { feederSetups, lineFits, type JobNeeds } from "@/lib/ops/planning";
 import { effectiveCapability } from "@/lib/ops/machines";
+import { smallestChip as smallestChipOf } from "@/lib/ops/chip-size";
+import { measuredCph, smtSecondsPerSide } from "@/lib/ops/line-time";
 
 /**
  * The figures of one build (Phase 15) for one BoM revision at one quantity: joints, paste, shifts and cost gathered
  * from the build's costing, the process route and our lines. The nine sign-off gates that judged them were removed on
  * 1 Dec 2026 (Phase 54): each step of the BoM shows its own checks.
  */
-
-const CHIPS = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "2512"];
 
 export async function getFeasibility(revisionId: string, wantQty?: number) {
   const [b, lines] = await Promise.all([
@@ -42,8 +43,9 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
 
   // ── Lines
   const lineByCode = new Map(lines.map((l) => [l.code, l]));
-  const chipNames = smt.filter((p) => p.kind === "chip" && p.pkg).map((p) => CHIPS.find((c) => new RegExp(`(^|[^0-9])${c}([^0-9]|$)`).test(p.pkg!))).filter((x): x is string => !!x);
-  const smallestChip = [...chipNames].sort((x, y) => CHIPS.indexOf(x) - CHIPS.indexOf(y))[0] ?? null;
+  // A chip's size by its package name, else by its body when that is evidence (src/lib/ops/chip-size.ts, D-32): every
+  // size of the one chip order, 1812 and 2010 included.
+  const smallestChip = smallestChipOf(smt);
   const needs: JobNeeds = {
     smallestChip,
     finestPitchMm: joints.finestPitchMm,
@@ -52,6 +54,8 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
     doubleSided: joints.smt.TOP.placements > 0 && joints.smt.BOTTOM.placements > 0,
     hasTht: joints.tht.parts > 0,
     smdLines: smt.length,
+    leaded: b.job.now.leaded,
+    class3: b.job.now.class3,
   };
   const smtLines = lines.filter((l) => l.type === "SMT" || l.type === "MIXED");
   const fits = smtLines.map((l) => ({ l, fit: lineFits(l.type, effectiveCapability(l), needs) }));
@@ -66,6 +70,14 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
   const feeders = smt.length ? feederSetups([...uniqueSmd.values()], smtLine?.feederSlots ?? null) : null;
 
   // ── Capacity
+  // Placement seconds a side on the line the route planned: the rule step 4 times every line by, with the rate the
+  // plant measured on that line when it has one (src/lib/ops/line-time.ts) — so this lot has one line time on that
+  // line in step 4 and in step 7 (fix workbook D-19). No line on file: the quote's own seconds.
+  const placeSeconds = (s: (typeof placeSteps)[number]) => {
+    const line = lineByCode.get(s.where?.line ?? "");
+    if (line) return smtSecondsPerSide(s.refs.length, { capacityCph: line.capacityCph, actualCph: measuredCph(line.machines) }, b.rates);
+    return b.process.steps.find((p) => p.key === s.key)?.seconds ?? b.rates.smtMinCycleSec;
+  };
   const thtLine = lines.find((l) => l.type === "THT" || l.type === "MIXED") ?? null;
   const boxLine = lines.find((l) => l.type === "BOX_BUILD") ?? null;
   const coat = step("coat");
@@ -76,7 +88,7 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
       side: s.side ?? "TOP",
       line: s.where?.line ?? null,
       placements: s.refs.length,
-      secondsPerBoard: b.process.steps.find((p) => p.key === s.key)?.seconds ?? b.rates.smtMinCycleSec,
+      secondsPerBoard: placeSeconds(s),
       setupHours: b.rates.smtSetupHoursPerSide,
       shiftsPerDay: lineByCode.get(s.where?.line ?? "")?.shiftsPerDay ?? 2,
     })),
@@ -85,6 +97,8 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
     maskParts: masked.length,
     test: { nets: joints.inspection.probeNets, ict: !!step("ict"), program: !!step("program"), line: thtLine?.code ?? null, shiftsPerDay: thtLine?.shiftsPerDay ?? 2 },
     box: b.box.chosen ? { minutesPerUnit: b.rates.boxBuildMinutes, line: boxLine?.code ?? null, shiftsPerDay: boxLine?.shiftsPerDay ?? 1 } : null,
+    // Hand work the BoM's process, class and manual operations add (Phase 85, fix workbook RC-12): in the lot's hours.
+    hand: handStage(b.process.steps, { line: thtLine?.code ?? boxLine?.code ?? null, shiftsPerDay: thtLine?.shiftsPerDay ?? boxLine?.shiftsPerDay ?? 2 }),
   });
   const smtHas = (type: string) => !!smtLine && smtLine.machines.some((m) => m.type === type);
   const smtSheet = placeSteps.length
@@ -93,16 +107,21 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
         parts,
         paste: b.paste.sides,
         panel,
-        passes: placeSteps.map((s) => ({ side: s.side ?? "TOP", secondsPerBoard: b.process.steps.find((p) => p.key === s.key)?.seconds ?? b.rates.smtMinCycleSec, setupHours: b.rates.smtSetupHoursPerSide })),
+        passes: placeSteps.map((s) => ({ side: s.side ?? "TOP", secondsPerBoard: placeSeconds(s), setupHours: b.rates.smtSetupHoursPerSide })),
         line: smtLine ? { code: smtLine.code, name: smtLine.name, capacityCph: smtLine.capacityCph, feederSlots: smtLine.feederSlots, hasSpi: smtHas("SPI"), hasAoi: smtHas("AOI"), hasXray: smtHas("XRAY") } : null,
         feeders,
         moistureSensitive: step("kitting")?.refs.length ?? 0,
         board: { layers: b.board.facts.layers, thicknessMm: b.board.facts.thicknessMm },
+        leaded: b.job.now.leaded,
       })
     : null;
-  const smtShifts = capacity.stages.filter((s) => s.key.startsWith("smt-")).reduce((s, x) => s + x.shifts, 0);
-  const pasteLot = pasteForLot(b.paste, qty, smtShifts, b.rates.pastePerKg);
-  const solderLot = solderForLot(joints.tht.joints, qty);
+  // Each side's stencil is on the printer for that side's shifts only.
+  const shiftsOf = (side: "top" | "bottom") => capacity.stages.find((s) => s.key === `smt-${side}`)?.shifts ?? 0;
+  // The paste and the bar of the job's own alloy (fix workbook RC-12): the build weighed the paste for its process,
+  // and the lot, the bar, the consumables and their cost follow it.
+  const solderProcess = b.job.now.process;
+  const pasteLot = pasteForLot(b.paste, qty, { TOP: shiftsOf("top"), BOTTOM: shiftsOf("bottom") }, pasteRate(solderProcess, b.rates).inrPerKg);
+  const solderLot = solderForLot(joints.tht.joints, qty, undefined, solderProcess);
 
   const pastePerBoard = quote.rows.filter((r) => r.key.startsWith("p:print-")).reduce((sum, r) => sum + r.perBoard, 0);
 
@@ -116,11 +135,14 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
     quote,
     joints,
     paste: b.paste,
+    /** The alloy the paste and the bar of this job are weighed and costed as: name, wet density used, and what to say beside a cost when no price of this alloy is on file. */
+    solderAlloy: { process: solderProcess, paste: b.paste.alloy, pasteDensityGPerCm3: b.paste.densityGPerCm3, meltsC: SOLDER_ALLOYS[solderProcess].meltsC, priceNote: SOLDER_ALLOYS[solderProcess].priceNote },
     pasteLot,
     pasteByPackage: pasteByPackage(ASSEMBLY.dnp.inPaste ? [...parts, ...b.assembly.dnp] : parts, b.paste),
     pinCount,
     solderLot,
-    dnp: { ...dnp, pasteG: dnpPasteGrams(b.assembly.dnp), counted: ASSEMBLY.dnp.inPinCount, printed: ASSEMBLY.dnp.inPaste },
+    // The pads of do-not-populate parts on a side that is printed: a side with only such pads is not printed at all.
+    dnp: { ...dnp, pasteG: dnpPasteGrams(b.assembly.dnp.filter((p) => b.paste.sides.some((s) => s.side === p.side)), undefined, solderProcess), counted: ASSEMBLY.dnp.inPinCount, printed: ASSEMBLY.dnp.inPaste },
     panel,
     smtSheet,
     panels: Math.ceil(qty / panel.boards),
@@ -128,8 +150,9 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
     coating: !!coat,
     consumables: consumablesForLot({
       qty,
+      process: solderProcess,
       boardAreaCm2: (b.board.facts.widthMm * b.board.facts.heightMm) / 100,
-      paste: b.paste.sides.length ? { perBoardG: b.paste.gramsPerBoard, issueG: pasteLot.issueG, cost: pasteLot.cost, jars: pasteLot.jars } : null,
+      paste: b.paste.sides.length ? { perBoardG: b.paste.gramsPerBoard, lot: pasteLot } : null,
       solder: joints.tht.joints ? solderLot : null,
       wave: joints.tht.parts > 0,
       sides: b.paste.sides.length,
@@ -140,7 +163,7 @@ export async function getFeasibility(revisionId: string, wantQty?: number) {
     }),
     smtLine: smtLine ? { code: smtLine.code, name: smtLine.name, shiftsPerDay: smtLine.shiftsPerDay } : null,
     /** What we spend against what we charge, at every quoted quantity. */
-    expenses: b.quotes.map((q) => analyseExpenses(q, { chargeMoqExcess: b.rates.chargeMoqExcess, solderLot: solderForLot(joints.tht.joints, q.qty).cost })),
+    expenses: b.quotes.map((q) => analyseExpenses(q, { chargeMoqExcess: b.rates.chargeMoqExcess, solderLot: solderForLot(joints.tht.joints, q.qty, undefined, solderProcess).cost })),
     holes: b.viewer.board.fab?.holes ?? null,
     capacity,
     /** Solder paste in the assembly cost of one board. */

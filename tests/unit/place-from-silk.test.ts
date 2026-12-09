@@ -636,18 +636,18 @@ describe("a connector nothing describes, on its own pin field (Phase 75)", () =>
 describe("a BoM whose descriptions slipped a row against its part numbers (Phase 76)", () => {
   // Every description tells of the line before: typed or pasted a row out of step.
   const lines: PlaceLine[] = [
-    { refDes: "U1", mpn: "HEF4013BT", description: "LM 339 SO14 150 QUAD COMPARATOR" },
-    { refDes: "U2", mpn: "MAX3100CEE+", description: "CD4013, SO14 SOIC 14 PIN" },
-    { refDes: "U3", mpn: "HEF4051BT", description: "IC MAX3100CEE+ SPI UART" },
-    { refDes: "U4", mpn: "TL034CDR", description: "CD 4051, SO16, 150mil" },
-    { refDes: "U5", mpn: "MAU404", description: "TL 034, QUAD J-FET OPAMP, 14-PIN SOP" },
-    { refDes: "R1,R2", mpn: "RC0805FR-0710KL", description: "MOSFET IRF9540 TO-220" },
+    { refDes: "U1", mpn: "MC14094BDG", description: "LM 2901 SO14 QUAD COMPARATOR" },
+    { refDes: "U2", mpn: "SC16IS740IPW", description: "CD4094, SOIC-16 NARROW" },
+    { refDes: "U3", mpn: "HEF4052BT", description: "IC SC16IS740IPW SPI UART" },
+    { refDes: "U4", mpn: "LMV324IDR", description: "MUX 4052, SO16, 150mil" },
+    { refDes: "U5", mpn: "RO-0505S", description: "LMV 324, QUAD OPAMP, 14-PIN SOP" },
+    { refDes: "R1,R2", mpn: "RC0805FR-0710KL", description: "MOSFET IRFZ44N TO-220" },
     { refDes: "C1", mpn: "CL21B104KBCNNNC", description: "CAP CER 100NF 50V X7R 0805" },
   ];
 
   it("knows them by the BoM alone: a neighbour's part named, a run of such lines, a passive described as a power part", () => {
     const off = wordsOfAnother(lines);
-    // (U2's "CD4013" against HEF4013BT shares too little to say, and no slipped line stands before it.)
+    // (U2's "CD4094" against MC14094BDG shares too little to say, and no slipped line stands before it.)
     expect(lines.filter((l) => off.has(l)).map((l) => l.refDes)).toEqual(["U3", "U4", "U5", "R1,R2"]);
     // A sound BoM has none.
     expect(wordsOfAnother([lines[6], { refDes: "U9", mpn: "LM358DR", description: "LM358 DUAL OPAMP SOIC-8" }, { refDes: "U10", mpn: "LM358PWR", description: "IC OPAMP LM358 TSSOP-8" }]).size).toBe(0);

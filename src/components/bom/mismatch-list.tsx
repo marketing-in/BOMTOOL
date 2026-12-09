@@ -26,18 +26,20 @@ export function MismatchList({ id, match, lines }: { id: string; match: Footprin
   const m = useMemo(() => findMismatches(waiveRefs(match, accepted), lines, accepted), [match, lines, accepted]);
   const t = TONE[m.level];
   const reds = m.groups.filter((g) => g.level === "red").reduce((s, g) => s + g.items.length, 0);
+  // A BoM read off the board itself, with nothing found: said plainly, with no green "clear" (there was nothing to check against).
+  const neutral = !!m.ownBom && !m.total;
   return (
     <>
       <section aria-label="Result" className="flex flex-wrap items-end gap-x-10 gap-y-4">
         <Figures
           items={[
-            { label: "Must settle", value: reds, tone: reds ? "red" : "green" },
-            { label: "To check", value: m.total - reds, tone: m.total - reds ? "amber" : "green" },
+            { label: "Must settle", value: reds, tone: reds ? "red" : neutral ? undefined : "green" },
+            { label: "To check", value: m.total - reds, tone: m.total - reds ? "amber" : neutral ? undefined : "green" },
           ]}
         />
-        <p className={cn("flex min-w-0 flex-1 items-center gap-2 text-sm font-medium", t.text)} title={m.summary}>
-          <t.Icon className="size-4 shrink-0" aria-hidden />
-          {m.total ? m.summary : "No mismatches"}
+        <p className={cn("flex min-w-0 flex-1 items-center gap-2 text-sm font-medium", neutral ? "text-muted-foreground" : t.text)} title={m.summary}>
+          {neutral ? null : <t.Icon className="size-4 shrink-0" aria-hidden />}
+          {m.total || neutral ? m.summary : "No mismatches"}
         </p>
         {!m.hasBoard ? (
           <Link href={`/boms/${id}/board`} className="inline-flex h-10 items-center rounded-md border bg-card px-3.5 text-sm font-medium outline-none hover:bg-part-soft focus-visible:ring-2 focus-visible:ring-ring">Add Gerbers</Link>

@@ -5,13 +5,38 @@
 import { THROUGH_HOLE_SHAPES, type BodySpec } from "@/lib/board/bodies";
 import { classifyPart, type AsmPart, type Mount } from "./joints";
 
-type PartIn = { refDes: string; side: "TOP" | "BOTTOM"; body: BodySpec; pkg: string | null; dnp: boolean; description?: string | null; kind?: { slug: string; name: string } | null };
+type PartIn = {
+  refDes: string;
+  side: "TOP" | "BOTTOM";
+  body: BodySpec;
+  pkg: string | null;
+  dnp: boolean;
+  description?: string | null;
+  kind?: { slug: string; name: string } | null;
+  /** A fiducial, test point or bare pad (src/lib/board/placement-class.ts): not fitted, and not a do-not-populate part. */
+  mark?: string;
+  /** How the route plans the part (SMD, THT, PRESS_FIT …), where it is known: for a part left off, the pool it was in. */
+  mount?: string | null;
+};
 
 const textOf = (p: PartIn) => `${p.kind?.name ?? ""} ${p.description ?? ""}`;
 
-/** A part the route never saw (do-not-populate): leaded shapes and packages are through-hole, the rest surface-mount. */
+/**
+ * A part the route never saw (do-not-populate), in the pool it was left out of: the mount the route would have
+ * planned it with (the placement file's own SMD / THT column first) — a through-hole part left off is not a
+ * surface-mount pad without a part. Where that is not known: leaded shapes and packages are through-hole, the rest
+ * surface-mount.
+ */
 const mountOf = (p: PartIn): Mount =>
-  (p.body.shape && THROUGH_HOLE_SHAPES.has(p.body.shape)) || /^(P?DIP|TO-?(92|220|247)|Header|Radial|Axial)/i.test(p.pkg ?? "") ? "THT" : "SMT";
+  p.mount === "THT"
+    ? "THT"
+    : p.mount === "PRESS_FIT"
+      ? "PRESS_FIT"
+      : p.mount === "SMD"
+        ? "SMT"
+        : (p.body.shape && THROUGH_HOLE_SHAPES.has(p.body.shape)) || /^(P?DIP|TO-?(92|220|247)|Header|Radial|Axial)/i.test(p.pkg ?? "")
+          ? "THT"
+          : "SMT";
 type StepIn = { key: string; side: "TOP" | "BOTTOM" | null; refs: string[] };
 
 export function asmParts(parts: PartIn[], route: StepIn[]): { parts: AsmPart[]; dnp: AsmPart[]; assumed: number } {
@@ -39,11 +64,14 @@ export function asmParts(parts: PartIn[], route: StepIn[]): { parts: AsmPart[]; 
       lengthMm: p?.body.length ?? 2,
       widthMm: p?.body.width ?? 1.2,
       cls: classifyPart({ refDes: ref, kind: p?.body.kind ?? "generic", shape: p?.body.shape, text: p ? textOf(p) : null }),
+      // A size nothing gave (the kind's usual body, or no part drawn) is no chip size.
+      ...(!p || p.body.assumed ? { assumed: true } : {}),
     });
   }
   // Do-not-populate parts are not on the route; they are classified here so they can be counted on their own.
+  // A fiducial or a test point is not one of them: nothing was ever going to be fitted there.
   const dnp: AsmPart[] = parts
-    .filter((p) => p.dnp)
+    .filter((p) => p.dnp && !p.mark)
     .map((p) => ({
       refDes: p.refDes,
       side: p.side,
@@ -55,6 +83,7 @@ export function asmParts(parts: PartIn[], route: StepIn[]): { parts: AsmPart[]; 
       lengthMm: p.body.length,
       widthMm: p.body.width,
       cls: classifyPart({ refDes: p.refDes, kind: p.body.kind, shape: p.body.shape, text: textOf(p) }),
+      ...(p.body.assumed ? { assumed: true } : {}),
     }));
   return { parts: out, dnp, assumed };
 }
@@ -76,6 +105,7 @@ export function asmPartsFromFound(found: { ref: string; side: "TOP" | "BOTTOM"; 
       lengthMm: b?.length ?? 2,
       widthMm: b?.width ?? 1.2,
       cls: classifyPart({ refDes: f.ref, kind: b?.kind ?? "generic", shape: b?.shape }),
+      ...(!b || b.assumed ? { assumed: true } : {}),
     };
   });
 }

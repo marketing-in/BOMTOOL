@@ -19,8 +19,10 @@ import { placementText } from "@/lib/board/centroid";
 import { openArchives } from "@/lib/board/archive";
 import { removeBoardFiles } from "@/server/bom-delete";
 import { fromDrawings, hasRealDesignators, linkPlacements, placeFromBoard, renderGerbers, saveGerbers, savePlacements, savePlacementsFromFile, savePlacementsFromFound, wasGuessed } from "@/server/board";
-import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, partsFromPlacements, type FoundParts } from "@/lib/board/find-parts";
+import { bomRowsFromFound, findParts, FOUND_BOM_MAPPING, FROM_GERBERS, partsFromPlacements, type FoundParts } from "@/lib/board/find-parts";
 import { lookUpAfterMatch } from "@/server/jobs";
+import { choiceCheck } from "@/server/found-parts";
+import { EMPTY_JOB, carriedJob, packWithJob, readJobSpec } from "@/lib/bom/job-spec";
 
 export type ActionState = { error?: string } | undefined;
 
@@ -108,7 +110,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     if (!preview) return { error: "That quick look is gone — upload the Gerbers again." };
     if (!found?.parts.length) return { error: "No components were found on that board — upload its BoM file instead." };
     rows = bomRowsFromFound(found);
-    fileName = `${preview.name} — components from the Gerbers`;
+    fileName = `${preview.name} — ${FROM_GERBERS}`;
   } else if (!bomFile && board?.gerbers.length) {
     // Gerbers only: read the parts off the board (designators from a pick-and-place file or the Gerbers, else from the silkscreen and the pads).
     try {
@@ -129,7 +131,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     if (!found?.parts.length) return { error: "No components could be read off these Gerbers. Add the BoM file as well, or a pick-and-place file." };
     fromBoard = true;
     rows = bomRowsFromFound(found);
-    fileName = `${input.bomName} — components from the Gerbers`;
+    fileName = `${input.bomName} — ${FROM_GERBERS}`;
   } else {
     if (!bomFile) return { error: "Choose a BoM file, or Gerber files, to upload." };
     if (bomFile.size > MAX_BOM_BYTES) return { error: "File is larger than 10 MB." };
@@ -238,6 +240,12 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
   // page is skipped and the footprint match opens (src/lib/bom/certain-mapping.ts).
   const columns: Certainty | null = pack ? certainMapping({ rows, headerRow, mapping, confidence: auto.confidence, bomFound: pack.bomFound, template: !!template }) : null;
 
+  // A new revision of a BoM that already has one starts with that product's process, IPC class, manual operations
+  // and blocked lots (src/lib/bom/job-spec.ts) — a leaded class 3 product does not go back to the defaults because
+  // its BoM was revised. They are marked as carried over until somebody sets them here.
+  const earlier = await db.bomRevision.findFirst({ where: { bomId: bom.id }, orderBy: { createdAt: "desc" }, select: { revision: true, pack: true } });
+  const packToKeep = packWithJob(summary, earlier ? carriedJob(readJobSpec(earlier.pack), earlier.revision) : EMPTY_JOB);
+
   const revision = await db.bomRevision.create({
     data: {
       bomId: bom.id,
@@ -248,7 +256,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
       rawRows: rows,
       headerRow,
       columnMapping: mapping,
-      pack: (summary ?? undefined) as Prisma.InputJsonValue | undefined,
+      pack: (packToKeep ?? undefined) as Prisma.InputJsonValue | undefined,
       // The file's own notes (scope, build remarks), each with where it was read.
       notes: pack?.details.notes.length ? pack.details.notes.map((n) => `${n.text} — ${n.from}`).join("\n").slice(0, 8000) : undefined,
       buildQty: input.buildQty,
@@ -292,7 +300,7 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     }
     // No pick-and-place file among the board files: the workbook's own placement sheet says where the parts sit.
     else if (pack?.placements.length) await savePlacements(db, revision.id, pack.placements);
-    else if (fromBoard && found) await savePlacementsFromFound(db, revision.id, found.parts, { onPads: found.reader === "silk" });
+    else if (fromBoard && found) await savePlacementsFromFound(db, revision.id, found.parts, { onPads: found.reader === "silk", marks: found.marks, readerVersion: found.readerVersion });
     else {
       // No pick-and-place file: Gerbers that name their pads (X2) or carry a component layer still say where each part sits.
       // Parts a quick look read off the silkscreen are not saved here: with the BoM's lines known they are read again
@@ -419,20 +427,34 @@ export async function confirmMapping(input: z.infer<typeof mappingSchema>): Prom
   redirect(`/boms/${revisionId}/match`);
 }
 
-export async function selectMatch(lineId: string, partId: string | null): Promise<ActionState> {
+/**
+ * Takes one of the matcher's candidates for a line (the BoM grid's "Use this"), or clears the line's part. The same
+ * check as the Components step (fix workbook RC-3, src/server/found-parts.ts `choiceCheck`): a candidate that is not
+ * the line's own part and not a drop-in for what it asks — an equivalent by value, a near part number, a part taken
+ * before as a deviation — is never written with one call. The caller has to send `deviation`; the line is then marked
+ * for review and the reasons are kept on the match.
+ */
+export async function selectMatch(lineId: string, partId: string | null, deviation = false): Promise<{ error?: string; message?: string; needsDeviation?: boolean } | undefined> {
   const user = await requireUser("bom.write");
   const line = await db.bomLine.findUnique({ where: { id: lineId }, include: { matches: true } });
   if (!line) return { error: "Line not found." };
-  if (partId && !line.matches.some((m) => m.partId === partId)) return { error: "That part is not a candidate for this line." };
+  const match = partId ? line.matches.find((m) => m.partId === partId) : null;
+  if (partId && !match) return { error: "That part is not a candidate for this line." };
+
+  const check = partId ? await choiceCheck(lineId, partId) : null;
+  if (check && !check.direct && !deviation) return { error: `Not the part line ${line.lineNo} asks for (${check.why.join("; ")}). Confirm it as a deviation.`, needsDeviation: true };
+  const deviates = !!check && !check.direct;
+  const reason = deviates ? `Deviation from ${check!.asked ?? "the BoM's part"}: ${check!.why.join("; ")} — taken on the BoM by ${user.name ?? user.email}, needs engineering approval` : null;
 
   await db.$transaction([
     db.bomLineMatch.updateMany({ where: { bomLineId: lineId }, data: { selected: false } }),
-    ...(partId ? [db.bomLineMatch.updateMany({ where: { bomLineId: lineId, partId }, data: { selected: true } })] : []),
-    db.bomLine.update({ where: { id: lineId }, data: { partId, needsReview: !partId } }),
+    ...(partId ? [db.bomLineMatch.updateMany({ where: { bomLineId: lineId, partId }, data: { selected: true, ...(reason ? { reason } : {}) } })] : []),
+    db.bomLine.update({ where: { id: lineId }, data: { partId, needsReview: !partId || deviates } }),
   ]);
   await scoreRevision(db, line.revisionId);
-  await db.auditLog.create({ data: { userId: user.id, action: "bom.selectMatch", entity: "BomLine", entityId: lineId, data: { partId } } });
+  await db.auditLog.create({ data: { userId: user.id, action: "bom.selectMatch", entity: "BomLine", entityId: lineId, data: { partId, ...(deviates ? { deviation: check!.why } : {}) } } });
   revalidatePath(`/boms/${line.revisionId}`);
+  return deviates ? { message: "Taken as a deviation — marked for engineering review" } : undefined;
 }
 
 const ALT_REASON = { DROP_IN: "Drop-in", PIN_TO_PIN: "Pin-to-pin", FUNCTIONAL: "Functional", UPGRADE: "Upgrade" } as const;

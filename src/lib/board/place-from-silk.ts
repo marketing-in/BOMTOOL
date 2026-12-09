@@ -15,14 +15,15 @@
 import { pinsOf } from "./lands";
 import { copperPads, type CopperPad } from "./copper-pads";
 import { enclosedBy, findFootprints, type Footprint } from "./footprints";
-import { readSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
+import { openSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
+import { DESIGNATOR_PREFIXES } from "./designator-grammar";
 import { signature, signatureLabel } from "./footprint-match";
 import { bodyForLine, pinsToCopper, THROUGH_HOLE_SHAPES, type BodySpec } from "./bodies";
 import { kicadBody } from "./kicad-body";
 import { bodyFromFacts, parseFacts } from "./distributor-body";
-import type { FoundPart, FoundParts } from "./find-parts";
+import type { FoundMark, FoundPart, FoundParts } from "./find-parts";
 import { inferType, type CfType } from "@/vendor/circuitflow/gerber-entry";
-import { boardRefs } from "@/lib/refdes";
+import { boardRefs, compressRefs } from "@/lib/refdes";
 
 // ───────────────────────────── What goes in and what comes out ─────────────────────────────
 
@@ -107,7 +108,41 @@ export type PlaceReport = {
   respelt?: { refDes: string; printed: string }[];
 };
 
-export type PlaceResult = { placements: SilkPlacement[]; report: PlaceReport };
+/**
+ * A land that is no part (Phase 85): a fiducial — the mark a machine's camera finds the board by — or a test point,
+ * one exposed pad to probe. Nothing is fitted there and no BoM line is owed for it, so it is no placement of a part;
+ * it is still on the board, and a count of what the board carries includes it.
+ */
+export type BoardMark = {
+  /**
+   * Its name on the silkscreen ("FID2", "TP14"). With none printed at it, a name made up here, written so that no
+   * designator can ever be the same: the number in brackets ("FID(3)", "PAD(1)"). A board's lettering has no
+   * brackets and a BoM's designator cell drops them as remarks (src/lib/refdes.ts), so a made-up name never meets a
+   * real one — not one printed that the reader missed, not one a BoM lists later.
+   */
+  refDes: string;
+  /**
+   * What it is, as far as something on the board says so. fiducial: named one, or a small round pad standing clear
+   * of everything. test-point: named one — nothing else says that a pad is probed. pad: a bare pad the board draws
+   * on its own (a box or a ring round the one pad) and names nothing: on the board, and what it is for is not known.
+   */
+  kind: "fiducial" | "test-point" | "pad";
+  x: number;
+  y: number;
+  side: "TOP" | "BOTTOM";
+  /** What the copper reads as ("1 pad, 1.5 × 1.5 mm"). */
+  copper: string;
+  /** label: its name is printed at it; unlettered: named here. */
+  how: "label" | "unlettered";
+  footprintId: string;
+};
+
+/**
+ * `marks`: the fiducials, test points and bare pads among the lands, apart from the parts.
+ * `lonePads`: pads standing alone that nothing names and nothing draws as an item of its own — halves of a land the
+ * copper could not group, jumper pads, contacts. Counted, and no placement: nobody can say from the Gerbers what one is.
+ */
+export type PlaceResult = { placements: SilkPlacement[]; report: PlaceReport; marks?: BoardMark[]; lonePads?: number };
 
 // ───────────────────────────── Geometry ─────────────────────────────
 
@@ -299,7 +334,12 @@ function canPitchCost(body: BodySpec, pitch: number | null | undefined): number 
 function prefixFit(kind: CfType, ref: string, f: Footprint): number | null {
   const two = f.pads.length === 2;
   const ic = f.kind === "dual" || f.kind === "quad" || f.kind === "grid";
-  if (/^(TP|TEST)\d/.test(ref)) return f.kind === "single" ? 0 : two || f.pads.length > 4 ? null : 0.9;
+  // A fiducial's name stands at one lone pad with nothing through it, and at nothing else.
+  if (FIDUCIAL_NAME.test(ref)) return (f.kind === "fiducial" || f.kind === "single") && !f.tht ? 0 : null;
+  if (f.kind === "fiducial") return null;
+  // A test point's name stands at a lone pad — one of a probe pad's size before a large one (a part's tab left on its
+  // own, whose drawn outline may take the name in).
+  if (/^(TP|TEST)\d/.test(ref)) return f.kind === "single" ? (!f.tht && Math.max(f.pads[0].w, f.pads[0].h) > MARK_PAD_MAX ? 0.6 : 0) : two || f.pads.length > 4 ? null : 0.9;
   // A lone pad is a test point; of lettered parts only a connector's own pad can stand alone.
   if (f.kind === "single") return kind === "connector" ? 0.9 : null;
   switch (kind) {
@@ -333,7 +373,9 @@ function prefixFit(kind: CfType, ref: string, f: Footprint): number | null {
  * (a 144-pin part on two pads, a through-hole part on a surface land).
  */
 function misfit(w: Want | null, kind: CfType, ref: string, f: Footprint): number | null {
-  if (f.kind === "mount-hole" || f.kind === "fiducial") return null;
+  if (f.kind === "mount-hole") return null;
+  // A fiducial is no part's land: only its own name is printed at it.
+  if (f.kind === "fiducial" || FIDUCIAL_NAME.test(ref)) return prefixFit(kind, ref, f);
   if (!w) return prefixFit(kind, ref, f);
   if (w.tht !== null && w.tht !== f.tht) return null;
   if (f.pads.length === 1 && (w.pins ?? 2) >= 2) return null;
@@ -966,19 +1008,29 @@ export function seatByPins(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec,
 // ───────────────────────────── The whole board ─────────────────────────────
 
 const DESIGNATOR = /^([A-Z]{1,3})([0-9]{1,4})$/;
-/**
- * Letters that start a reference designator. A board read on its own prints pin and net names too ("PB1", "CH3",
- * "INT1", "REV3"); only lettering that starts like a designator is taken as one.
- */
-const PREFIXES = new Set(
-  "A AE ANT AR B BT BZ C CN CON CP CR D DS DZ E F FB FL FID H HS IC J JP K L LED LD LS M MH MK MOD P PS Q R RN RT RV RY S SP SW T TB TH TP TR U VR X XP Y Z ZD".split(" "),
-);
+/** Letters that start a reference designator (src/lib/board/designator-grammar.ts). */
+const PREFIXES = DESIGNATOR_PREFIXES;
+
+/** The names a board gives its fiducials and its test points: "FID3", "FD1"; "TP12", "TPT4", "TEST2". */
+const FIDUCIAL_NAME = /^(?:FID|FD)\d+$/;
+const TEST_POINT_NAME = /^(?:TP|TPT|TEST)\d+$/;
 
 /**
  * A designator with the characters a silkscreen font draws alike folded together (O and 0, I and 1, S and 5, B and 8,
  * Z and 2), after its first letter: DO1 and D01 are the same word to the eye.
  */
 const lookAlike = (ref: string) => ref[0] + ref.slice(1).replace(/O/g, "0").replace(/I/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2");
+
+/** The letters a mark's made-up name starts with, by what it is. */
+const MADE_UP_LETTERS: Record<BoardMark["kind"], string> = { fiducial: "FID", "test-point": "TP", pad: "PAD" };
+/**
+ * The name of a mark nothing is printed at: its kind's letters and a running number in brackets — "FID(3)", "PAD(1)".
+ * No real designator is written so: the silkscreen reader knows no bracket, and a BoM's designator cell drops what
+ * stands in brackets as a remark (`expandRefDes`). So a made-up name can never be, or become, the name of a part.
+ */
+export const madeUpMarkName = (kind: BoardMark["kind"], n: number): string => `${MADE_UP_LETTERS[kind]}(${n})`;
+/** Whether a placement's name is one the reader made up for a mark (`madeUpMarkName`). */
+export const isMadeUpMarkName = (ref: string): boolean => /^[A-Z]+\(\d+\)$/.test(ref);
 
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 /** Footprints that are not parts on their own: a screw hole, a fiducial, a lone pad (a test point, an open via). */
@@ -1037,13 +1089,13 @@ function groupWords(run: Footprint[]): string {
   return [...count].map(([w, n]) => (n > 1 ? `${n} × ${w}` : w)).join(" + ");
 }
 
-/** A part-number-like word in a description: letters and at least two digits, five characters or more ("ICL7660", "74HC00"). */
+/** A part-number-like word in a description: letters and at least two digits, five characters or more ("LM2903", "74HC04"). */
 const PART_WORD = /\b(?=[A-Z0-9-]*[A-Z])(?=(?:[A-Z-]*\d){2})[A-Z0-9][A-Z0-9-]{4,}\b/g;
 const plain = (t: string | null | undefined) => (t ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /**
  * Whether a description and another line's part number share a part's own name: six characters or more in a row, with
- * a letter and two digits among them ("74HC00", "ICL7660"), that this line's own part number does not have.
+ * a letter and two digits among them ("74HC04", "LM2903"), that this line's own part number does not have.
  */
 function sharedPartWord(text: string, other: string, own: string): boolean {
   if (other.length < 6 || other === own) return false;
@@ -1066,8 +1118,8 @@ function sharedPartWord(text: string, other: string, own: string): boolean {
  * BoM lines whose description is not their own. A BoM typed or pasted by hand can have its descriptions a row out of
  * step with its part numbers over a block of lines; each such description then tells of the next line's part. Two
  * signs, both from the BoM alone:
- *   - the description names a part number that is another line's and not this line's ("ICL7660 VOLTAGE CONVERTER"
- *     beside the part number MC56F8367, on a BoM where another line's part number is ICL7660CSA+);
+ *   - the description names a part number that is another line's and not this line's ("LM2903 DUAL COMPARATOR"
+ *     beside the part number STM32F103C8T6, on a BoM where another line's part number is LM2903DR);
  *   - a passive's designators (R, C, L) on a line whose words describe a part of three or more leads (a "TO-220").
  */
 export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
@@ -1089,7 +1141,7 @@ export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
       if (of >= 0) step.set(line, of - here);
       continue;
     }
-    // The same with the part written apart ("IC 74 HC 00 SOP14" beside a neighbour's SN74HC00DRG4): rows slip against
+    // The same with the part written apart ("IC 74 HC 04 SOP14" beside a neighbour's SN74HC04DR): rows slip against
     // their neighbours, so only the lines just before and after are looked at.
     const at = lines.indexOf(line);
     const text = plain(description);
@@ -1106,7 +1158,7 @@ export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
     }
   }
   // Rows slip in runs: a line between two slipped lines of one run (the same step, no more than three lines either
-  // way), whose description does not name its own part, has slipped with them ("CD 4051, SO16" beside TL034CDR, in a
+  // way), whose description does not name its own part, has slipped with them ("CD 4053, SO16" beside TL074CDR, in a
   // block where every description around it tells of the line before).
   lines.forEach((line, at) => {
     if (out.has(line) || !line.description || !plain(line.mpn)) return;
@@ -1197,9 +1249,88 @@ function joinPinGroups(footprints: Footprint[], labels: SilkLabel[], lines: Plac
   return extra.length ? [...footprints.filter((f) => !joined.has(f)), ...extra] : footprints;
 }
 
+/**
+ * One pad as a land of its own, read as the copper reader reads any lone pad. Undefined for a pad too thin to stand
+ * alone (a fine-pitch lead, under a quarter of a millimetre wide): the copper reader makes no land of one.
+ */
+const loneLand = (pad: CopperPad, side: "TOP" | "BOTTOM"): Footprint | undefined => findFootprints(side === "TOP" ? { top: [pad], bottom: [] } : { top: [], bottom: [pad] })[0];
+
+/** A mark's name is printed right at its pad: no further from it than this, mm. */
+const MARK_REACH = 3;
+/** An outline is a pad's own when it stands no further than this from the pad all round, mm. */
+const OWN_OUTLINE = 1.2;
+/** The largest pad that is a fiducial, a test point or a bare pad of its own when nothing names it, mm: probe pads are 0.8 – 2.5 mm, fiducials 1 – 3 mm. */
+const MARK_PAD_MAX = 3.2;
+
+const padBox = (p: CopperPad): Box => ({ x0: p.x - p.w / 2, y0: p.y - p.h / 2, x1: p.x + p.w / 2, y1: p.y + p.h / 2 });
+const isMarkName = (text: string) => TEST_POINT_NAME.test(text) || FIDUCIAL_NAME.test(text);
+
+/**
+ * Test points standing side by side at a chip's spacing: the copper alone pairs two alike lone pads into one two-pad
+ * land. Where each of the two pads has a mark's own name printed at it (TP1 at one, TP2 at the other; the name's
+ * nearest pad on the whole side is that pad), they are two marks and not one part.
+ *
+ * Only where everything says so. A test point's name also stands beside a part it probes — over each end of a sense
+ * resistor, the test points themselves vias or pads on the other side. So the land stays one part when its own
+ * designator is printed at it, when paste is printed on a pad (a part is soldered there), when a pad is larger than
+ * a probe pad or too thin to stand alone, or when the two names are not one for each pad.
+ */
+function splitNamedMarks(footprints: Footprint[], sides: Record<"TOP" | "BOTTOM", SilkSide>): Footprint[] {
+  const named = new Map<CopperPad, string[]>();
+  const partNamed = new Set<Footprint>();
+  for (const side of ["TOP", "BOTTOM"] as const) {
+    const labels = sides[side].labels;
+    if (!labels.some((l) => isMarkName(l.text))) continue;
+    const lands = footprints.filter((f) => f.side === side || f.tht);
+    for (const l of labels) {
+      const mark = isMarkName(l.text);
+      if (!mark && !l.designator) continue;
+      const box = labelBox(l);
+      let best: { f: Footprint; pad: CopperPad } | null = null;
+      let gap = MARK_REACH;
+      for (const f of lands) {
+        if (boxGap(box, f.box) > gap) continue;
+        for (const p of f.pads) {
+          const d = boxGap(box, padBox(p));
+          if (d < gap) [best, gap] = [{ f, pad: p }, d];
+        }
+      }
+      if (!best) continue;
+      // A mark's name names the pad it stands at; any other designator names the land it stands at.
+      if (mark) named.set(best.pad, [...(named.get(best.pad) ?? []), l.text]);
+      else partNamed.add(best.f);
+    }
+  }
+  if (!named.size) return footprints;
+  return footprints.flatMap((f) => {
+    if (f.tht || f.pads.length !== 2 || partNamed.has(f)) return [f];
+    const [a, b] = f.pads.map((p) => named.get(p) ?? []);
+    if (a.length !== 1 || b.length !== 1 || a[0] === b[0]) return [f];
+    if (f.pads.some((p) => p.paste === true || Math.max(p.w, p.h) > MARK_PAD_MAX)) return [f];
+    const lone = f.pads.map((p) => loneLand(p, f.side));
+    return lone.every((k): k is Footprint => !!k) ? lone : [f];
+  });
+}
+
+/**
+ * Whether the two pads of a land each stand in a drawn outline of their own — a box or a ring round the one pad that
+ * does not take in the other. One of the two outlines must be the pad's own size; the other may have run into a
+ * neighbour's. (A part's outline goes round both its pads; a "+" box round one pad leaves the other in no outline.)
+ * Some parts are drawn so too — a box round each pad of a diode, of a power jack — so this says something only of a
+ * land that no designator names, with pads of a probe pad's size and no paste on them.
+ */
+function boxedApart(f: Footprint, closed: SilkOutline[]): boolean {
+  if (f.tht || f.pads.length !== 2 || f.pads.some((p) => p.paste === true || Math.max(p.w, p.h) > MARK_PAD_MAX)) return false;
+  const [a, b] = f.pads;
+  const ownSize = (o: SilkOutline, p: CopperPad) => o.x1 - o.x0 <= p.w + 2 * OWN_OUTLINE && o.y1 - o.y0 <= p.h + 2 * OWN_OUTLINE;
+  const round = (p: CopperPad, q: CopperPad) => closed.filter((o) => enclosedBy(o, p.x, p.y) && !enclosedBy(o, q.x, q.y));
+  const [ra, rb] = [round(a, b), round(b, a)];
+  return ra.length > 0 && rb.length > 0 && (ra.some((o) => ownSize(o, a)) || rb.some((o) => ownSize(o, b)));
+}
+
 export function placeFromSilk(input: PlaceInput): PlaceResult {
   const sides = { TOP: input.top ?? { labels: [], outlines: [] }, BOTTOM: input.bottom ?? { labels: [], outlines: [] } };
-  const footprints = joinPinGroups(input.footprints, [...sides.TOP.labels, ...sides.BOTTOM.labels], input.lines ?? []);
+  const footprints = splitNamedMarks(joinPinGroups(input.footprints, [...sides.TOP.labels, ...sides.BOTTOM.labels], input.lines ?? []), sides);
   const hull = {
     TOP: footprints.map((f) => (f.side === "TOP" ? hullOf(f, sides.TOP.outlines) : null)),
     BOTTOM: footprints.map((f) => (f.side === "BOTTOM" || f.tht ? hullOf(f, sides.BOTTOM.outlines) : null)),
@@ -1378,6 +1509,16 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   // A board read on its own: a lettered lone pad is a test point, not a part to buy and place.
   const placements = (withBom ? own : [...own, ...others].filter((t) => !notAPart(t.f))).map((t) => place(t.row.ref, t.f, t.f.tht ? t.row.side : t.f.side, "label", sure(t)));
 
+  // A mark's land: one exposed pad with no paste on it. A fiducial has nothing through it either (a camera finds it
+  // by its bare copper); a test point may be drilled — a loop or a pin to clip a probe on — and is one only by name.
+  const lonePad = (f: Footprint) => (f.kind === "single" || f.kind === "fiducial") && f.pads.length === 1 && f.pads[0].paste !== true;
+  const isMark = (f: Footprint) => lonePad(f) && !f.tht;
+  const markName = (ref: string): "fiducial" | "test-point" | null => (FIDUCIAL_NAME.test(ref) ? "fiducial" : TEST_POINT_NAME.test(ref) ? "test-point" : null);
+  const isNamedMark = (t: Tie) => {
+    const kind = markName(t.row.ref);
+    return kind === "test-point" ? lonePad(t.f) : kind === "fiducial" ? isMark(t.f) : false;
+  };
+
   const report: PlaceReport = { missing: [], extra: [], unlettered: [], mismatches: [], unchecked: [] };
   if (withBom) {
     // Designators whose label was not read. One takes a footprint only when the footprints still free that fit its
@@ -1404,7 +1545,11 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       });
     }
     report.missing = [...lineOf.keys()].filter((ref) => !placed.has(ref)).sort(natural);
-    report.extra = others.map((t) => ({ refDes: t.row.ref, x: t.f.x, y: t.f.y, side: t.f.tht ? t.row.side : t.f.side, copper: t.f.read.label })).sort((a, b) => natural(a.refDes, b.refDes));
+    // A fiducial or a test point by name, at a lone pad, is no part the BoM forgot: it is listed with the marks.
+    report.extra = others
+      .filter((t) => !isNamedMark(t))
+      .map((t) => ({ refDes: t.row.ref, x: t.f.x, y: t.f.y, side: t.f.tht ? t.row.side : t.f.side, copper: t.f.read.label }))
+      .sort((a, b) => natural(a.refDes, b.refDes));
     const byId = new Map(footprints.map((f) => [f.id, f]));
     for (const p of placements) {
       const want = wantFor(p.refDes);
@@ -1419,6 +1564,85 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   }
   const left = footprints.filter((f) => !taken.has(f) && !notAPart(f));
   report.unlettered = left.map((f) => ({ id: f.id, x: f.x, y: f.y, side: f.side, copper: f.read.label, kind: f.kind }));
+
+  // The marks: lone exposed pads with no paste on them, each said to be only what something on the board says it is.
+  //  - A fiducial's or a test point's name printed at it: that. (A name the BoM lists is a placement already.)
+  //  - No name, a small round pad standing clear of everything (the copper reader's own rule): a fiducial.
+  //  - No name, and the board draws the pad as an item of its own — a box or a ring round this one pad: a bare pad.
+  //    It is on the board; nothing says it is probed, so it is not called a test point.
+  // Any other lone pad is counted and no more (`lonePads`): half of a land the copper could not group, a jumper pad,
+  // a contact — and one with another part's name printed at it (W1, BT1) is that part's, not a mark. A larger lone pad
+  // is a part's (a tab, a shield's land).
+  const boardMarks: BoardMark[] = [];
+  const markAt = (f: Footprint, side: "TOP" | "BOTTOM", kind: BoardMark["kind"], refDes: string | null): BoardMark => ({ refDes: refDes ?? "", kind, x: f.x, y: f.y, side, copper: f.read.label, how: refDes ? "label" : "unlettered", footprintId: f.id });
+  const marked = new Set<Footprint>();
+  for (const t of withBom ? others : [...own, ...others]) {
+    if (!isNamedMark(t)) continue;
+    // A drilled pad is on both sides: it is probed from the side its name is printed on.
+    boardMarks.push(markAt(t.f, t.f.tht ? t.row.side : t.f.side, markName(t.row.ref)!, t.row.ref));
+    marked.add(t.f);
+  }
+  const closed = { TOP: sides.TOP.outlines.filter((o) => o.closed), BOTTOM: sides.BOTTOM.outlines.filter((o) => o.closed) };
+  const padsOn = { TOP: footprints.filter((f) => f.side === "TOP" || f.tht).flatMap((f) => f.pads), BOTTOM: footprints.filter((f) => f.side === "BOTTOM" || f.tht).flatMap((f) => f.pads) };
+  /** A drawn outline of the pad's own size goes round this pad and round no other. */
+  const drawnAlone = (p: CopperPad, side: "TOP" | "BOTTOM") =>
+    closed[side].some((o) => o.x1 - o.x0 <= p.w + 2 * OWN_OUTLINE && o.y1 - o.y0 <= p.h + 2 * OWN_OUTLINE && enclosedBy(o, p.x, p.y) && !padsOn[side].some((q) => q !== p && enclosedBy(o, q.x, q.y)));
+  /**
+   * Another part's designator is printed at the land — a name that found no land of its own (a wire pad's W1, a
+   * battery contact's BT1: no part's name is tied to a lone pad), nearer to this land than to any other and within a
+   * mark's reach.
+   */
+  const tiedLabels = new Set([...own, ...others].map((t) => t.row.label));
+  const otherwiseNamed = new Set<Footprint>();
+  for (const side of ["TOP", "BOTTOM"] as const)
+    for (const l of sides[side].labels) {
+      if (!l.designator || isMarkName(l.text) || tiedLabels.has(l)) continue;
+      const box = labelBox(l);
+      let best: Footprint | null = null;
+      let gap = MARK_REACH;
+      for (const f of footprints) {
+        if (f.side !== side && !f.tht) continue;
+        const d = boxGap(box, f.box);
+        if (d < gap) [best, gap] = [f, d];
+      }
+      if (best) otherwiseNamed.add(best);
+    }
+  let lonePads = 0;
+  for (const f of footprints) {
+    if (taken.has(f) || marked.has(f) || !isMark(f) || Math.max(f.pads[0].w, f.pads[0].h) > MARK_PAD_MAX || otherwiseNamed.has(f)) continue;
+    if (f.kind === "fiducial") boardMarks.push(markAt(f, f.side, "fiducial", null));
+    else if (drawnAlone(f.pads[0], f.side)) boardMarks.push(markAt(f, f.side, "pad", null));
+    else lonePads++;
+  }
+  // On a board read on its own, a land nobody named is no part to fit where the board says so: each of its two pads
+  // stands in a drawn box or ring of its own (two bare pads), or the stencil leaves all its pads bare (the paste
+  // layer is on file and has paste elsewhere) — pads of a probe pad's size, not the fine leads of a connector nobody
+  // named, which stay the land they are.
+  const padSized = (f: Footprint) => f.pads.every((p) => Math.max(p.w, p.h) <= MARK_PAD_MAX && !!loneLand(p, f.side));
+  const bare = withBom ? new Set<Footprint>() : new Set(left.filter((f) => !f.tht && (f.pads.every((p) => p.paste === false) || boxedApart(f, closed[f.side])) && padSized(f)));
+  for (const f of bare) {
+    const boxed = boxedApart(f, closed[f.side]);
+    for (const p of f.pads) {
+      if (boxed || drawnAlone(p, f.side)) boardMarks.push(markAt(loneLand(p, f.side)!, f.side, "pad", null));
+      else lonePads++;
+    }
+  }
+  // A name made up here is written as no designator is — the number in brackets — so it can meet none: not one the
+  // board prints and the reader missed, not one a BoM lists. Fiducials go on after the highest number the board (or
+  // the BoM) uses for one, so "FID(3)" reads as the third; bare pads have a run of their own.
+  const numbered = { fiducial: 0, "test-point": 0, pad: 0 };
+  const count = (text: string) => {
+    const kind = markName(text);
+    if (kind) numbered[kind] = Math.max(numbered[kind], Number(text.match(/\d+$/)![0]));
+  };
+  for (const side of ["TOP", "BOTTOM"] as const) for (const l of sides[side].labels) count(l.text);
+  for (const ref of lineOf.keys()) count(ref);
+  const byPlace = (a: { side: string; x: number; y: number }, b: { side: string; x: number; y: number }) => (a.side === b.side ? b.y - a.y || a.x - b.x : a.side === "TOP" ? -1 : 1);
+  for (const m of boardMarks.filter((k) => k.how === "unlettered").sort(byPlace)) m.refDes = madeUpMarkName(m.kind, ++numbered[m.kind]);
+  // In the order of their names, a made-up one after the printed ones of its number: FID1, FID2, FID(3).
+  const plain = (m: BoardMark) => m.refDes.replace(/[()]/g, "");
+  boardMarks.sort((a, b) => natural(plain(a), plain(b)) || Number(a.how === "unlettered") - Number(b.how === "unlettered"));
+
   if (!withBom) {
     // Numbered top-left to bottom-right, after the highest number the silkscreen already uses for the prefix.
     const next = new Map<string, number>();
@@ -1426,7 +1650,7 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       const m = p.refDes.match(DESIGNATOR);
       if (m) next.set(m[1], Math.max(next.get(m[1]) ?? 0, Number(m[2])));
     }
-    for (const f of [...left].sort((a, b) => (a.side === b.side ? b.y - a.y || a.x - b.x : a.side === "TOP" ? -1 : 1))) {
+    for (const f of left.filter((k) => !bare.has(k)).sort(byPlace)) {
       const round = [...sides.TOP.outlines, ...sides.BOTTOM.outlines].some((o) => o.round && o.x1 - o.x0 <= 40 && enclosedBy(o, f.x, f.y));
       const prefix = runningPrefix(f, round);
       const n = (next.get(prefix) ?? 0) + 1;
@@ -1463,7 +1687,7 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   const placedRefs = new Set(placements.map((p) => p.refDes));
   const respelt = [...printedAs].filter(([, ref]) => placedRefs.has(ref)).map(([printed, refDes]) => ({ refDes, printed }));
   if (respelt.length) report.respelt = respelt.sort((a, b) => natural(a.refDes, b.refDes));
-  return { placements, report };
+  return { placements, report, marks: boardMarks, lonePads };
 }
 
 type Layer = { type: string; side: string; svg: string };
@@ -1482,12 +1706,18 @@ type Layer = { type: string; side: string; svg: string };
 export function readBoardOnSilk(layers: Layer[] | null | undefined, lines?: PlaceLine[] | null): { footprints: Footprint[]; top: SilkSide; bottom: SilkSide; result: PlaceResult } {
   const svg = (side: string) => layers?.find((l) => l.type === "silkscreen" && l.side === side)?.svg;
   const lexicon = [...new Set((lines ?? []).flatMap((l) => boardRefs(l.refDes)))];
-  const read = (side: "top" | "bottom"): SilkSide => {
+  // A bottom legend is drawn as seen through the board, mirrored; one drawn to be read from above is read so.
+  const open = (side: "top" | "bottom") => {
     const drawing = svg(side);
-    if (!drawing) return { labels: [], outlines: [], marks: [] };
-    return { ...readSilk(drawing, { lexicon, mirrored: side === "bottom" }), marks: silkMarks(strokesFromSvg(drawing)) };
+    return drawing ? { drawing, ...openSilk(drawing, { lexicon, usual: side === "bottom" }) } : null;
   };
-  const [top, bottom] = [read("top"), read("bottom")];
+  // Both legends are opened before either is settled: how the board writes a 1 is told from the two together, and
+  // no name is made on the bottom that the top already says.
+  const [a, b] = [open("top"), open("bottom")];
+  const side = (own: typeof a, other: typeof a, said?: string[]): SilkSide =>
+    own ? { ...own.finish({ others: other ? [other.evidence] : [], said }), marks: silkMarks(strokesFromSvg(own.drawing)) } : { labels: [], outlines: [], marks: [] };
+  const top = side(a, b);
+  const bottom = side(b, a, top.labels.map((l) => l.text));
   // A part's outline holds at most its own designator; a frame round a group of parts holds several.
   const partOutlines = (s: SilkSide) =>
     s.outlines.filter((o) => s.labels.filter((l) => l.designator && enclosedBy(o, l.x, l.y)).length <= 1);
@@ -1580,8 +1810,36 @@ function housingOnPins(copper: { label: string; length: number | null; width: nu
   return { kind: "connector", shape: "housing", length: Math.round(long * 100) / 100, width: Math.round(short * 100) / 100, height: Math.round(Math.max(4, Math.min(13, short * 0.6)) * 100) / 100, color: "#1c1c1f", pins: pads, pitch: 2.54 };
 }
 
+/** `marks`: the board's fiducials, test points and bare pads, beside its parts — they are on the board and no BoM line is owed for them. */
+export type FoundOnBoard = FoundParts & { marks: FoundMark[] };
+
+const MARK_WORDS: Record<BoardMark["kind"], [string, string]> = { fiducial: ["fiducial", "fiducials"], "test-point": ["test point", "test points"], pad: ["bare pad", "bare pads"] };
+const listed = (items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+/**
+ * What a reading says of the board's marks, for a person: each kind's count, the names the board prints, and how
+ * many carry no name. A made-up name is not shown as if the board printed it.
+ */
+export function marksNote(marks: Pick<FoundMark, "ref" | "kind" | "named">[], lonePads = 0): string[] {
+  const said = (["fiducial", "test-point", "pad"] as const).flatMap((kind) => {
+    const of = marks.filter((m) => m.kind === kind);
+    if (!of.length) return [];
+    const printed = of.filter((m) => m.named).map((m) => m.ref);
+    const unnamed = of.length - printed.length;
+    const names =
+      kind === "pad"
+        ? `drawn on ${of.length === 1 ? "its" : "their"} own, no name printed`
+        : printed.length
+          ? `${compressRefs(printed)}${unnamed ? ` and ${unnamed} with no name printed` : ""}`
+          : "no name printed";
+    return [`${of.length} ${MARK_WORDS[kind][of.length === 1 ? 0 : 1]} (${names})`];
+  });
+  const left = lonePads === 1 ? "1 lone pad was left out: nothing on the board names it or draws it as an item of its own." : `${lonePads} lone pads were left out: nothing on the board names them or draws them as items of their own.`;
+  return [...(said.length ? [`Also on the board, and no parts to fit: ${listed(said)}.`] : []), ...(lonePads ? [left] : [])];
+}
+
 /** Placements of a board read on its own, as the parts the quick look and the "components from the Gerbers" BoM use. */
-export function foundFromSilk(res: PlaceResult): FoundParts {
+export function foundFromSilk(res: PlaceResult): FoundOnBoard {
   const parts: FoundPart[] = res.placements.map((p) => {
     const lettered = p.how !== "unlettered";
     const twoPad = !p.tht && p.pads === 2;
@@ -1608,5 +1866,8 @@ export function foundFromSilk(res: PlaceResult): FoundParts {
   });
   const lettered = res.placements.filter((p) => p.how !== "unlettered").length;
   const notes = parts.length ? [lettered ? `${lettered} of ${parts.length} parts carry the designator printed beside them; the rest are numbered by kind.` : "No designators could be read off the silkscreen; the parts are numbered by kind."] : [];
-  return { source: !parts.length ? "none" : lettered ? "silkscreen" : "guessed", parts, notes, reader: "silk" };
+  const marks: FoundMark[] = (res.marks ?? []).map((m) => ({ ref: m.refDes, kind: m.kind, x: m.x, y: m.y, side: m.side, named: m.how === "label" }));
+  // Said beside the parts: the marks are on the board too, and nobody should look for them in the BoM.
+  if (parts.length) notes.push(...marksNote(marks, res.lonePads ?? 0));
+  return { source: !parts.length ? "none" : lettered ? "silkscreen" : "guessed", parts, notes, reader: "silk", marks };
 }

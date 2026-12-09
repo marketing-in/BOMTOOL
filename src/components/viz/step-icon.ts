@@ -1,20 +1,26 @@
 import {
   ArrowDownToLine,
   ArrowRightToLine,
+  BadgeCheck,
   Binary,
   Boxes,
+  Cable,
   CircuitBoard,
   ClipboardCheck,
   Cog,
   Droplet,
   Droplets,
+  Fan,
   Flame,
+  FlaskConical,
   Gauge,
   Hand,
   Microchip,
   MonitorCheck,
   Package,
+  PaintBucket,
   Radiation,
+  Search,
   ScanEye,
   ScanLine,
   Scissors,
@@ -64,6 +70,14 @@ const STEP: Record<string, { icon: LucideIcon; short: string }> = {
   inspect: { icon: ClipboardCheck, short: "Inspection" },
   pack: { icon: Package, short: "Packing" },
   dispatch: { icon: Truck, short: "Dispatch" },
+  // Process, class and manual operations the BoM carries (Phase 85).
+  "leaded-changeover": { icon: FlaskConical, short: "Leaded set-up" },
+  "clean-smt": { icon: Droplets, short: "Wash" },
+  heatsink: { icon: Fan, short: "Heatsink" },
+  "mech-assembly": { icon: Wrench, short: "Mechanical" },
+  "cable-solder": { icon: Cable, short: "Cables" },
+  stake: { icon: PaintBucket, short: "Glue" },
+  "class3-inspect": { icon: Search, short: "Class 3 check" },
 };
 
 export function stepIcon(key: string): LucideIcon {
@@ -98,6 +112,8 @@ const STAGE: Record<Stage, LucideIcon> = {
   box: Wrench,
   ship: Truck,
   other: Cog,
+  "mark-leaded": FlaskConical,
+  "mark-class3": BadgeCheck,
 };
 
 export function stageIcon(stage: Stage): LucideIcon {
