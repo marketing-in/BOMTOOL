@@ -41,8 +41,8 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
   return (
     <form onSubmit={onSubmit} className="mt-8 space-y-5">
       <div className="space-y-1.5">
-        <Label htmlFor="email">Email</Label>
-        <Input id="email" name="email" type="email" autoComplete="username" required aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined} className="h-12" />
+        <Label htmlFor="email">Email or user name</Label>
+        <Input id="email" name="email" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined} className="h-12" />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="password">Password</Label>

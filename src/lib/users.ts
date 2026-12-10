@@ -12,10 +12,20 @@ export const passwordSchema = z
 
 export const roleSchema = z.enum(ROLES as [Role, ...Role[]], { message: "Choose a role" });
 
+/** A plain user name to sign in with, where a person has no email address here: letters, digits and . _ - */
+const USER_NAME = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+
+/** How a person signs in: an email address, or a plain user name. Kept, lower-cased, in the account's email field. */
+export const loginNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((s) => z.string().email().safeParse(s).success || USER_NAME.test(s), "Enter an email address or a user name (letters, digits, . _ -)");
+
 export const newUserSchema = z
   .object({
     name: z.string().trim().min(2, "Enter the person's name").max(80, "Keep the name under 80 characters"),
-    email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+    email: loginNameSchema,
     role: roleSchema,
     password: passwordSchema,
   })

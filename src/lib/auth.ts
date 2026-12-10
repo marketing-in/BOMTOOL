@@ -11,7 +11,8 @@ import { can, type Permission } from "@/lib/rbac";
 import { sessionStillValid } from "@/lib/users";
 
 const credentialsSchema = z.object({
-  email: z.string().email(),
+  // An email address or a plain user name (src/lib/users.ts loginNameSchema); looked up as typed, lower-cased.
+  email: z.string().trim().min(1).max(254),
   password: z.string().min(1),
 });
 

@@ -62,8 +62,8 @@ export function AddUserForm() {
         <input id="u-name" name="name" required autoComplete="off" className={field} />
       </div>
       <div className="space-y-1.5">
-        <Label htmlFor="u-email">Email</Label>
-        <input id="u-email" name="email" type="email" required autoComplete="off" className={field} placeholder="name@company.com" />
+        <Label htmlFor="u-email">Email or user name</Label>
+        <input id="u-email" name="email" type="text" required autoComplete="off" autoCapitalize="none" spellCheck={false} className={field} placeholder="name@company.com or a user name" />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="u-role">Role</Label>

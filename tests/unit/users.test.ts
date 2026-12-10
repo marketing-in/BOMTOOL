@@ -14,10 +14,19 @@ describe("new user validation", () => {
   it("rejects short passwords, bad emails, unknown roles and the email as password", () => {
     const msg = (v: object) => newUserSchema.safeParse({ ...ok, ...v }).error?.issues[0]?.message;
     expect(msg({ password: "short1" })).toMatch(/at least 10/);
-    expect(msg({ email: "not-an-email" })).toMatch(/valid email/);
+    expect(msg({ email: "not an email" })).toMatch(/email address or a user name/);
+    expect(msg({ email: "half@" })).toMatch(/email address or a user name/);
+    expect(msg({ email: "x" })).toMatch(/email address or a user name/);
     expect(msg({ role: "SUPERUSER" })).toMatch(/role/i);
     expect(msg({ name: "P" })).toMatch(/name/);
     expect(msg({ email: "a.longer@ems.local", password: "A.Longer@ems.local" })).toMatch(/email address/);
+  });
+
+  it("takes a plain user name where a person has no email address, lower-cased", () => {
+    const r = newUserSchema.safeParse({ ...ok, email: "  Ravi_K ", password: "reel-2026-feeder" });
+    expect(r.success).toBe(true);
+    expect(r.data?.email).toBe("ravi_k");
+    expect(newUserSchema.safeParse({ ...ok, email: "ravi.k-2" }).success).toBe(true);
   });
 });
 
