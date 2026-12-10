@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
@@ -34,6 +35,7 @@ function toBuy(l: LineRow, m: ReturnType<typeof moneyIn>): string {
  */
 export default async function QuotePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const currency = await getDisplayCurrency();
   const [a, b] = await Promise.all([analyseRevision(db, id, currency), getBuild(id)]);
   if (!a || !b) notFound();

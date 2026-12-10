@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { matchWithReadColumns } from "@/server/auto-match";
+import { upToDate } from "@/server/up-to-date-once";
 
 /** A step page opens only for a revision that exists and whose columns are mapped (else the mapping page). */
 export async function openRevision(id: string): Promise<{ name: string }> {
@@ -16,6 +17,8 @@ export async function openRevision(id: string): Promise<{ name: string }> {
     const matched = await matchWithReadColumns(db, id, { userId: user.id, via: "opened-with-board", needBoard: true });
     redirect(matched ? `/boms/${id}/match` : `/boms/${id}/map`);
   }
+  // Brought up to date before the step reads anything of it (the layout's run, shared: src/server/up-to-date-once.ts).
+  await upToDate(id);
   return { name: `${rev.bom.name} rev ${rev.revision}` };
 }
 

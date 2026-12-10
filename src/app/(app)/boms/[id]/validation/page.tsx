@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Check, CircleAlert, Download, TriangleAlert } from "lucide-react";
@@ -28,6 +29,7 @@ const ADAPTER_OF: Record<string, string> = { digikey: "digikey", newark: "newark
 export default async function ValidationPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const data = await validationFor(id);
   if (!data) notFound();
   if (data.revision.status === "DRAFT") redirect(`/boms/${id}/map`);

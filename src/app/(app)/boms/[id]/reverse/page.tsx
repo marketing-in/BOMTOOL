@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, Check, CircleAlert, TriangleAlert } from "lucide-react";
@@ -28,6 +29,7 @@ const refs = (r: string[], max = 6) => (r.length <= max ? r.join(", ") : `${r.sl
 export default async function ReversePage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser();
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const [data, currency] = await Promise.all([getReverse(id), getDisplayCurrency()]);
   if (!data) notFound();
   const r = data.report;

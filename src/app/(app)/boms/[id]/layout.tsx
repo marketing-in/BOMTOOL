@@ -3,7 +3,7 @@ import { ensureLookedUp } from "@/server/jobs";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
-import { bringUpToDate } from "@/server/up-to-date";
+import { upToDate } from "@/server/up-to-date-once";
 
 /** A look-up or a price refresh started from a BoM's page runs on after the page is sent: give it the time. */
 export const maxDuration = 300;
@@ -18,7 +18,8 @@ export default async function BomLayout({ children, params }: { children: React.
   const { id } = await params;
   // A BoM saved before the tool learned something (a maker's spelling, a better board reader) is brought up to date
   // here, once, before anything of it is shown: fixed rules, no AI, the same for every BoM (src/server/up-to-date.ts).
-  await bringUpToDate(db, id);
+  // The page waits for the same run (it renders beside this layout, not after it).
+  await upToDate(id);
   const wf = await workflowFor(id);
   if (!wf) return <>{children}</>;
   // For the foot of the last step: the work order this BoM already has in the Factory part, and who may start one.

@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Box, Check, CircleDot, Cpu, Layers, X } from "lucide-react";
@@ -52,6 +53,7 @@ function FitCell({ fits, gaps }: { fits: boolean; gaps: string[] }) {
 export default async function SupplyChainPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser();
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const currency = await getDisplayCurrency();
   const r = await getDeepAnalysis(id, currency);
   if (!r) notFound();

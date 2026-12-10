@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Lifecycle } from "@prisma/client";
@@ -46,6 +47,7 @@ const swatch = (className: string) => <span aria-hidden className={cn("size-2.5 
 
 export default async function AnalysisPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const currency = (await getDisplayCurrency()) as Currency;
   const res = await getDeepAnalysis(id, currency);
   if (!res) notFound();

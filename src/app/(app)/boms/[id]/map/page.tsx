@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -16,6 +17,7 @@ export const metadata = { title: "Map columns" };
 export default async function MapPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ template?: string; boardError?: string; matchError?: string; noRefDes?: string }> }) {
   await requireUser("bom.write");
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const { template, boardError, matchError, noRefDes } = await searchParams;
   const rev = await db.bomRevision.findUnique({ where: { id }, include: { bom: { include: { project: { include: { customer: true } } } }, board: { select: { source: true, layerCount: true, widthMm: true, heightMm: true } } } });
   if (!rev) notFound();

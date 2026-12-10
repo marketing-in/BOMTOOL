@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getDisplayCurrency } from "@/lib/prefs";
@@ -15,6 +16,7 @@ export const metadata = { title: "3D view" };
 export default async function BomViewerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string; smt?: string; qty?: string }> }) {
   await requireUser();
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const sp = await searchParams;
   const { step } = sp;
   const [data, fit] = await Promise.all([getDisplayCurrency().then((c) => getViewerData(id, c)), boardFitFor(id).catch(() => null)]);

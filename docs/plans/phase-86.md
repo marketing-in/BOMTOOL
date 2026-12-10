@@ -23,6 +23,11 @@ fixed by a general rule with a made-up test, never by a rule for this board or c
 - `BOARD_EDGE = 1` in the bring-up-to-date stamp (`src/server/up-to-date.ts` `measureEdgeAgain`): the board measured again.
 - `LINE_CHECKS_VERSION` 4 → 5, `SUBSTITUTION_VERSION` 2 → 3: the new BoM flags.
 
+Found while checking the screens: the first view of a saved board after an update could show the old figures (step 2
+showed the old board size once, then the new one on reload). Next renders a page beside its layout, not after it, and
+only the layout waited for the update. Now the layout and every BoM page wait for the same run, once per request
+(`src/server/up-to-date-once.ts`, called from the layout, `openRevision` and the view pages).
+
 A saved board whose XY file was read with every angle 0° keeps 0°: the file's bytes are not stored, so it must be
 uploaded again. The viewer now says so on such a board.
 

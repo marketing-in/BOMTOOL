@@ -1,3 +1,4 @@
+import { upToDate } from "@/server/up-to-date-once";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { getDisplayCurrency } from "@/lib/prefs";
@@ -20,6 +21,7 @@ const KIND: Record<DiffChange["kind"], { label: string; level: "green" | "red" |
 
 export default async function DiffPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ against?: string }> }) {
   const { id } = await params;
+  await upToDate(id); // the layout's run, shared: nothing read before the revision is brought up to date
   const { against } = await searchParams;
   const currency = await getDisplayCurrency();
   const rev = await db.bomRevision.findUnique({ where: { id }, include: { bom: { include: { revisions: { orderBy: { createdAt: "asc" }, select: { id: true, revision: true } } } } } });
