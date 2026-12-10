@@ -6,17 +6,22 @@ import { expandRefDes } from "@/lib/refdes";
 import { classifyLayer, type LayerInfo } from "@/lib/board/layers";
 import { readPlacementFile, type PlacementRow } from "@/lib/board/centroid";
 import { findParts, markPlacement, type FoundMark, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
-import { measureFab } from "@/lib/board/fab-measure";
+import { measureFab, readFab } from "@/lib/board/fab-measure";
+import { BOARD_EDGE, boardEdge, edgeFacts, reframeFace, type BoardEdge } from "@/lib/board/board-edge";
 import type { PanelFacts } from "@/lib/board/panel";
 import { alignPlacements } from "@/server/placement-align";
 import { NOT_MANUAL } from "@/lib/board/manual-snap";
 import { SILK_READER, markSilkFailure, placeFromSilkscreen, stampOwnReading, type SilkRun } from "@/server/placement-silk";
 import { foundFromSilk, placeFromLayers } from "@/lib/board/place-from-silk";
 
-/** What was measured off the files, with the panel's figures when the Gerbers were a panel. */
-function fabOf(files: { name: string; text: string }[], panel?: PanelFacts | null) {
+/**
+ * What was measured off the files, with the panel's figures when the Gerbers were a panel and what the board's size
+ * was measured on (its edge).
+ */
+function fabOf(files: { name: string; text: string }[], panel?: PanelFacts | null, edge?: BoardEdge | null) {
   const fab = measureFab(files);
-  return panel ? { paste: fab?.paste ?? { top: null, bottom: null }, holes: fab?.holes ?? null, panel } : fab;
+  if (!panel && !edge) return fab;
+  return { paste: fab?.paste ?? { top: null, bottom: null }, holes: fab?.holes ?? null, ...(panel ? { panel } : {}), ...(edge ? { edge: edgeFacts(edge) } : {}) };
 }
 
 type Db = PrismaClient;
@@ -26,12 +31,19 @@ export type BoardArtwork = {
   bottom: string | null;
   /** `head`: the start of a large drawing, kept when `svg` is only its address (src/server/board-art.ts). */
   layers: { key: string; type: LayerInfo["type"]; side: LayerInfo["side"]; index?: number; svg: string; head?: string }[];
-  /** Board bounding box in mm (Gerber coordinates). */
-  box: { x: number; y: number; w: number; h: number } | null;
+  /** The board in mm (Gerber coordinates): its closed edge (src/lib/board/board-edge.ts), else the drawing's extent. */
+  box: Box | null;
+  /** The frame the two faces were drawn in, when it is larger than the board (notes or rails drawn outside it). */
+  drawn?: Box | null;
 };
 
+type Box = { x: number; y: number; w: number; h: number };
+
 /** Renders Gerber/drill files with tracespace pcb-stackup into per-layer and composite SVGs. */
-export async function renderGerbers(files: { name: string; text: string }[], opts: { maskColor: string; finish: string }): Promise<{ artwork: BoardArtwork; files: (LayerInfo & { name: string })[] }> {
+export async function renderGerbers(
+  files: { name: string; text: string }[],
+  opts: { maskColor: string; finish: string },
+): Promise<{ artwork: BoardArtwork; files: (LayerInfo & { name: string })[]; edge: BoardEdge | null }> {
   const { default: pcbStackup } = (await import("pcb-stackup")) as unknown as { default: PcbStackupFn };
   const read = files.map((f) => ({ ...f, info: classifyLayer(f.name, f.text) }));
   const classified = read.filter((f) => f.info.type !== "unknown" && f.info.type !== "drawing");
@@ -61,15 +73,32 @@ export async function renderGerbers(files: { name: string; text: string }[], opt
   });
   const vb = stack.top.viewBox as number[] | undefined;
   const scale = stack.top.units === "in" ? 25.4 : 1;
-  return {
-    artwork: {
-      top: stack.top.svg,
-      bottom: stack.bottom.svg,
-      layers,
-      box: vb ? { x: (vb[0] / 1000) * scale, y: (vb[1] / 1000) * scale, w: (vb[2] / 1000) * scale, h: (vb[3] / 1000) * scale } : null,
-    },
-    files: [...classified, ...drawings].map((f) => ({ name: f.name, ...f.info })),
-  };
+  const drawn = vb ? { x: (vb[0] / 1000) * scale, y: (vb[1] / 1000) * scale, w: (vb[2] / 1000) * scale, h: (vb[3] / 1000) * scale } : null;
+  const artwork: BoardArtwork = { top: stack.top.svg, bottom: stack.bottom.svg, layers, box: drawn };
+  // The board is its closed outline, not the outermost thing a layer draws (src/lib/board/board-edge.ts).
+  let edge: BoardEdge | null = null;
+  try {
+    edge = boardEdge(layers, drawn);
+  } catch (e) {
+    console.error("Measuring the board's edge failed:", e);
+  }
+  return { artwork: edge ? onEdge(artwork, edge) : artwork, files: [...classified, ...drawings].map((f) => ({ name: f.name, ...f.info })), edge };
+}
+
+/**
+ * The artwork framed on the board's edge: its box is the board, and the two faces are cut to it. The frame the faces
+ * were drawn in is kept (`drawn`), so a later edge can frame them again. Unchanged when the edge is the frame.
+ */
+export function onEdge(artwork: BoardArtwork, edge: BoardEdge): BoardArtwork {
+  const frame = artwork.drawn ?? artwork.box;
+  if (!frame) return artwork;
+  // No closed edge: the board is the drawing's frame (as it was before any edge was found).
+  const b = edge.from === "extent" ? frame : edge.box;
+  const same = (p: Box, q: Box) => Math.abs(p.x - q.x) < 1e-3 && Math.abs(p.y - q.y) < 1e-3 && Math.abs(p.w - q.w) < 1e-3 && Math.abs(p.h - q.h) < 1e-3;
+  if (artwork.box && same(artwork.box, b)) return artwork;
+  const { drawn: _old, ...rest } = artwork;
+  void _old;
+  return { ...rest, top: reframeFace(artwork.top, frame, b, "top"), bottom: reframeFace(artwork.bottom, frame, b, "bottom"), box: b, ...(same(frame, b) ? {} : { drawn: frame }) };
 }
 
 type PcbStackupFn = (
@@ -191,12 +220,54 @@ function partsFromDrawings(layers: Layer[] | null | undefined): FoundParts | nul
   }
 }
 
+/** A board measured on its edge by today's rule (`BOARD_EDGE`), as its kept measures say. */
+export const edgeIsCurrent = (fab: unknown) => readFab(fab)?.edge?.version === BOARD_EDGE;
+
+/**
+ * A saved board measured again on its edge, from the layer drawings it kept (the raw files are not kept), when its
+ * measures were taken by an older rule or none: its box, its two faces and its size follow today's rule, and the rule's
+ * version is kept with its measures, so it is measured once. `which` is a BoM revision's board or a quick look.
+ * Returns whether the size changed. Never throws.
+ */
+export async function measureEdgeAgain(db: Db, which: { revisionId: string } | { previewId: string }): Promise<boolean> {
+  try {
+    // The small measures first: a board measured by today's rule costs no read of its drawings.
+    const head =
+      "revisionId" in which
+        ? await db.boardModel.findUnique({ where: { revisionId: which.revisionId }, select: { source: true, fab: true, updatedAt: true } })
+        : await db.boardPreview.findUnique({ where: { id: which.previewId }, select: { fab: true } }).then((r) => (r ? { ...r, source: "gerber", updatedAt: null } : null));
+    if (!head || head.source !== "gerber" || edgeIsCurrent(head.fab)) return false;
+    const drawings =
+      "revisionId" in which
+        ? await db.boardModel.findUnique({ where: { revisionId: which.revisionId }, select: { artwork: true } })
+        : await db.boardPreview.findUnique({ where: { id: which.previewId }, select: { artwork: true } });
+    const row = { ...head, artwork: drawings?.artwork ?? null };
+    const art = row.artwork as BoardArtwork | null;
+    if (!art?.layers?.length) return false;
+    const edge = boardEdge(art.layers, art.drawn ?? art.box);
+    if (!edge) return false;
+    const next = onEdge(art, edge);
+    const kept = readFab(row.fab);
+    const fab = { paste: kept?.paste ?? { top: null, bottom: null }, holes: kept?.holes ?? null, ...(kept?.panel ? { panel: kept.panel } : {}), edge: edgeFacts(edge) } as unknown as Prisma.InputJsonValue;
+    const changed = next !== art && !!next.box;
+    const size = changed ? { artwork: next as unknown as Prisma.InputJsonValue, widthMm: next.box!.w, heightMm: next.box!.h } : {};
+    if ("revisionId" in which) {
+      // Only the measures: the drawings' version (updatedAt) stays, so nothing cached of them is thrown away.
+      await db.boardModel.update({ where: { revisionId: which.revisionId }, data: { ...size, fab, ...(changed || !row.updatedAt ? {} : { updatedAt: row.updatedAt }) } });
+    } else await db.boardPreview.update({ where: { id: which.previewId }, data: { ...size, fab } });
+    return changed;
+  } catch (e) {
+    console.error(`Measuring the edge of board ${JSON.stringify(which)} again failed:`, e);
+    return false;
+  }
+}
+
 export async function saveGerbers(db: Db, revisionId: string, files: { name: string; text: string }[], opts: { panel?: PanelFacts | null } = {}) {
   const rev = await db.bomRevision.findUniqueOrThrow({ where: { id: revisionId }, include: { bom: { include: { project: true } } } });
   const spec = (rev.bom.project.boardSpec ?? {}) as { layers?: number; thicknessMm?: number; finish?: string; mask?: string; silk?: string; sizeMm?: [number, number] };
   const maskColor = spec.mask ?? "green";
   const finish = spec.finish ?? "ENIG";
-  const { artwork, files: info } = await renderGerbers(files, { maskColor, finish });
+  const { artwork, files: info, edge } = await renderGerbers(files, { maskColor, finish });
   const copper = info.filter((f) => f.type === "copper").length;
   const data = {
     source: "gerber",
@@ -210,7 +281,7 @@ export async function saveGerbers(db: Db, revisionId: string, files: { name: str
     files: info as unknown as Prisma.InputJsonValue,
     artwork: artwork as unknown as Prisma.InputJsonValue,
     // Paste apertures and drill counts, measured now because the raw files are not kept.
-    fab: (fabOf(files, opts.panel) ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+    fab: (fabOf(files, opts.panel, edge) ?? Prisma.JsonNull) as Prisma.InputJsonValue,
   };
   await db.boardModel.upsert({ where: { revisionId }, create: { revisionId, ...data }, update: data });
   // New copper under placements already saved: put the parts on these pads.
@@ -256,7 +327,7 @@ export async function saveBoardPreview(
     panel?: PanelFacts | null;
   },
 ) {
-  const { artwork, files: info } = await renderGerbers(input.files, { maskColor: input.maskColor, finish: input.finish });
+  const { artwork, files: info, edge } = await renderGerbers(input.files, { maskColor: input.maskColor, finish: input.finish });
   if (!artwork.layers.length) throw new Error("None of the files could be drawn — are they RS-274X Gerbers?");
   const copper = info.filter((f) => f.type === "copper").length;
   // Raw files aren't kept, so the components are read now: designators from the files when they carry any (a
@@ -283,7 +354,7 @@ export async function saveBoardPreview(
       files: info as unknown as Prisma.InputJsonValue,
       artwork: artwork as unknown as Prisma.InputJsonValue,
       components: components as unknown as Prisma.InputJsonValue,
-      fab: (fabOf(input.files, input.panel) ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+      fab: (fabOf(input.files, input.panel, edge) ?? Prisma.JsonNull) as Prisma.InputJsonValue,
     },
   });
 }

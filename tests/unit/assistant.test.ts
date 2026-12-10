@@ -205,7 +205,10 @@ describe("assistant digests", () => {
     expect(o.quote[0]).toMatchObject({ pricePerBoardAtLeastInr: 410, lotAtLeastInr: 41000, linesPriced: "3 of 4 lines priced", linesWithoutPrice: 1 });
     expect(o.quote[0]).not.toHaveProperty("pricePerBoardInr");
     const all = { ...BUILD, quotes: [{ ...BUILD.quotes[0], unpriced: 0, coverage: { ...COVERAGE, priced: 4, unpriced: 0 } }] } as BuildLike;
-    expect(overviewDigest(all, null).quote[0]).toMatchObject({ pricePerBoardInr: 412.35, lotInr: 41235, linesPriced: "4 of 4 lines priced" });
+    // The lot as the Estimate shows it, to the paisa (100 × ₹412.345), and the group adds up (accuracy report defect 7).
+    expect(overviewDigest(all, null).quote[0]).toMatchObject({ pricePerBoardInr: 412.35, lotInr: 41234.5, linesPriced: "4 of 4 lines priced" });
+    const q = overviewDigest(all, null).quote[0] as { lotInr: number; nreInr: number; gstInr: number; totalWithGstInr: number };
+    expect(Math.round((q.lotInr + q.nreInr + q.gstInr) * 100)).toBe(Math.round(q.totalWithGstInr * 100));
   });
 
   it("gives the material wait apart from the line time, never one merged delivery figure", () => {

@@ -92,8 +92,13 @@ const PartG = memo(function PartG({ p, f, uid, art, plain }: { p: FilmPart; f: F
   const e = extent(p.pads);
   const R = Math.max(Math.hypot(e.hx, e.hy), f.mark);
   const hit = Math.max(e.hx, e.hy, f.mark * 1.2);
+  // The part as data, for anyone checking the drawing against the placement file (Phase 86): where it is drawn and
+  // where the file has it, both in the file's own frame (mm, the file's origin, y up), the angles as drawn and as
+  // written, and why they differ.
+  const at = p.file;
+  const data = at ? { "data-x": at.x, "data-y": at.y, "data-rotation": at.rotation, "data-file-x": at.fileX, "data-file-y": at.fileY, "data-file-rotation": at.fileRotation, ...(at.note ? { "data-note": at.note } : {}) } : {};
   return (
-    <g data-i={p.i} transform={`translate(${p.x} ${p.y})`}>
+    <g data-i={p.i} data-ref={p.ref} data-side={p.bottom ? "bottom" : "top"} {...data} transform={`translate(${p.x} ${p.y})`}>
       <g transform={`rotate(${p.rot})`}>
         {!art && !p.bottom ? <path d={padsPath(p.pads)} fill={PAD} /> : null}
         {p.bottom || p.status === "not-in-bom" ? null : <rect data-k="shadow" x={-p.chip.l / 2} y={-p.chip.w / 2} width={p.chip.l} height={p.chip.w} rx={Math.min(p.chip.l, p.chip.w) * 0.15} fill="#000" opacity="0" />}
@@ -409,6 +414,8 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, m
         <svg
           ref={svgRef}
           viewBox={vb}
+          data-units="mm"
+          data-frame="data-x, data-y: where a part is drawn; data-file-x, data-file-y: where its placement file puts it — both in the file's own frame (its origin, y up). data-rotation: as drawn, counter-clockwise seen from above (a bottom part mirrored about its own length, turning the other way); data-file-rotation: as the file writes it."
           className="dark mx-auto block h-auto max-h-[min(62vh,520px)] w-full touch-manipulation select-none"
           role="img"
           aria-label={label}
@@ -448,6 +455,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, m
             ) : (
               <RefCard r={tipRef} bottom={tipPart.bottom} matchLabel={matchLabel} plain={plain} />
             )}
+            {tipPart.file?.note ? <p className="mt-1.5 border-t pt-1.5 text-muted-foreground">{tipPart.file.note}</p> : null}
           </div>
         ) : null}
       </div>

@@ -7,9 +7,23 @@ import { buildSheets, layerPlace, type Sheet } from "@/lib/board/layer-place";
 import { expandRefDes } from "@/lib/refdes";
 import { boardFrameFor } from "@/server/workflow";
 import { slimArtwork, SVG_HEAD } from "@/server/board-art";
+import { filedAt, type FiledAt, type FileAngles, type PlacedNote } from "@/lib/board/placed-note";
+import { MANUAL } from "@/lib/board/manual-snap";
 
 /** A placed part as the small board picture needs it: where it sits and what its body looks like from above. */
-export type ThumbPart = { refDes: string; x: number; y: number; rotation: number; side: "TOP" | "BOTTOM"; body: BodySpec; dnp: boolean; /** What is printed on the body. */ mark: string | null };
+export type ThumbPart = {
+  refDes: string;
+  x: number;
+  y: number;
+  rotation: number;
+  side: "TOP" | "BOTTOM";
+  body: BodySpec;
+  dnp: boolean;
+  /** What is printed on the body. */
+  mark: string | null;
+  /** Where its placement file has it, beside where it is drawn, and why they differ (Phase 86). */
+  file?: FiledAt;
+};
 export type BoardThumb = { width: number; height: number; thickness: number; artwork: boolean; maskColor: string; parts: ThumbPart[] };
 
 const loadPackages = cache(() => db.package.findMany());
@@ -22,9 +36,9 @@ const loadPackages = cache(() => db.package.findMany());
  */
 export const boardThumbFor = cache(async (revisionId: string): Promise<BoardThumb | null> => {
   const [board, frame, placements, lines, packages] = await Promise.all([
-    db.boardModel.findUnique({ where: { revisionId }, select: { widthMm: true, heightMm: true, thicknessMm: true, maskColor: true } }),
+    db.boardModel.findUnique({ where: { revisionId }, select: { widthMm: true, heightMm: true, thicknessMm: true, maskColor: true, alignment: true } }),
     boardFrameFor(revisionId).catch(() => null),
-    db.placement.findMany({ where: { revisionId }, select: { refDes: true, x: true, y: true, rotation: true, side: true, footprint: true, bomLineId: true } }),
+    db.placement.findMany({ where: { revisionId }, select: { refDes: true, x: true, y: true, rotation: true, side: true, footprint: true, bomLineId: true, cadX: true, cadY: true, cadRotation: true, snap: true } }),
     db.bomLine.findMany({ where: { revisionId }, select: { id: true, refDes: true, dnp: true, part: { select: { mpn: true, category: { select: { slug: true } }, package: true } } } }),
     loadPackages(),
   ]);
@@ -35,6 +49,9 @@ export const boardThumbFor = cache(async (revisionId: string): Promise<BoardThum
   const byRef = new Map<string, (typeof lines)[number]>();
   for (const l of lines) for (const r of expandRefDes(l.refDes)) byRef.set(r, l);
 
+  // Where the placement file has each part (Phase 86): the offset the aligner lined the file up by, and its notes.
+  const aligned = (board.alignment ?? {}) as { dx?: number; dy?: number; placed?: Record<string, PlacedNote>; angles?: FileAngles };
+  const registration = { dx: aligned.dx ?? 0, dy: aligned.dy ?? 0 };
   const parts = placements.map((pl): ThumbPart => {
     const line = (pl.bomLineId && byId.get(pl.bomLineId)) || byRef.get(pl.refDes) || null;
     const p = line?.part ?? null;
@@ -42,7 +59,9 @@ export const boardThumbFor = cache(async (revisionId: string): Promise<BoardThum
     // No part yet (a footprint read off the Gerbers): size the body from the footprint's own name.
     const kind = pl.footprint ? kindForLine(pl.refDes, pl.footprint, null, null) : null;
     const body = !pkg && !p && pl.footprint ? bodyFromFootprint(pl.footprint, kind && kind !== "passive" ? kind : undefined) : bodyFor(pkg, { category: p?.category.slug ?? null, mpn: p?.mpn });
-    return { refDes: pl.refDes, x: pl.x - box.x - box.w / 2, y: pl.y - box.y - box.h / 2, rotation: squareUp(pl.rotation), side: pl.side === "BOTTOM" ? "BOTTOM" : "TOP", body, dnp: line?.dnp ?? false, mark: p?.mpn ?? null };
+    const side = pl.side === "BOTTOM" ? "BOTTOM" : "TOP";
+    const file = pl.snap !== "silk" && pl.snap !== MANUAL ? filedAt({ ...pl, side }, { registration, note: aligned.placed?.[pl.refDes] ?? null, angles: aligned.angles ?? null }) : null;
+    return { refDes: pl.refDes, x: pl.x - box.x - box.w / 2, y: pl.y - box.y - box.h / 2, rotation: squareUp(pl.rotation), side, body, dnp: line?.dnp ?? false, mark: p?.mpn ?? null, ...(file ? { file } : {}) };
   });
   return { width: box.w, height: box.h, thickness: board.thicknessMm, artwork: !!frame?.hasTop, maskColor: board.maskColor, parts };
 });

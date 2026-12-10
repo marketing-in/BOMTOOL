@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Box, ChevronDown, Files, Layers, Upload } from "lucide-react";
+import { Box, ChevronDown, Files, Layers, Ruler, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { boardStackFor } from "@/server/board-thumb";
@@ -15,6 +15,8 @@ import { Figures } from "@/components/bom/figures";
 import { StudioLoader } from "@/components/viewer/studio-loader";
 import { getViewerData } from "@/server/board-view";
 import { getDisplayCurrency } from "@/lib/prefs";
+import { readFab } from "@/lib/board/fab-measure";
+import { edgeSaid } from "@/lib/board/board-edge";
 
 
 /**
@@ -26,7 +28,7 @@ export default async function GerbersSection({ id }: { id: string }) {
   await requireUser("bom.write");
   const rev = await db.bomRevision.findUnique({
     where: { id },
-    include: { board: { select: { source: true, files: true, widthMm: true, heightMm: true, layerCount: true, updatedAt: true } }, _count: { select: { placements: true } } },
+    include: { board: { select: { source: true, files: true, widthMm: true, heightMm: true, layerCount: true, updatedAt: true, fab: true } }, _count: { select: { placements: true } } },
   });
   if (!rev) notFound();
   const files = (rev.board?.files ?? []) as { name: string; type: string; side: string; label?: string }[];
@@ -35,6 +37,8 @@ export default async function GerbersSection({ id }: { id: string }) {
   const gerbers = rev.board?.source === "gerber";
   const placements = rev._count.placements;
   const uploaded = gerbers || placements > 0;
+  // What the board's size was measured on: its closed outline, or only the extent of the drawing (report defect 3).
+  const edge = gerbers ? edgeSaid(readFab(rev.board?.fab)?.edge) : null;
   const [stack, viewer, fit] = uploaded
     ? await Promise.all([boardStackFor(id).catch(() => null), getDisplayCurrency().then((c) => getViewerData(id, c)).catch(() => null), boardFitFor(id).catch(() => null)])
     : [null, null, null];
@@ -79,7 +83,7 @@ export default async function GerbersSection({ id }: { id: string }) {
         <div className="space-y-5">
           <Figures
             items={[
-              { label: "Board size", value: rev.board ? `${rev.board.widthMm.toFixed(1)} × ${rev.board.heightMm.toFixed(1)}` : "—", unit: "mm" },
+              { label: "Board size", value: rev.board ? `${rev.board.widthMm.toFixed(1)} × ${rev.board.heightMm.toFixed(1)}` : "—", unit: "mm", note: edge?.note, tone: edge?.warn ? "amber" : undefined, title: edge?.text },
               { label: "Copper layers", value: rev.board?.layerCount ?? "—" },
               { label: "Layer files", value: gerbers ? files.length : "none", tone: gerbers ? undefined : "amber", note: gerbers ? (drawings ? `incl. ${drawings} fab drawing${drawings === 1 ? "" : "s"}, not drawn` : undefined) : "drawn from the project spec" },
               {
@@ -90,6 +94,12 @@ export default async function GerbersSection({ id }: { id: string }) {
               },
             ]}
           />
+          {edge ? (
+            <p className={edge.warn ? "-mt-2 flex items-start gap-1.5 text-xs font-medium text-risk-amber" : "-mt-2 flex items-start gap-1.5 text-xs text-muted-foreground"}>
+              <Ruler className="mt-px size-3.5 shrink-0" aria-hidden />
+              <span>Board size: {edge.text}</span>
+            </p>
+          ) : null}
           <BoardFitNote fit={fit} />
           {viewer ? (
             <section aria-label="The assembled board">

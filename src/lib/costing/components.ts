@@ -139,3 +139,58 @@ export function priceShown(inr: number, c: Pick<Coverage, "lines" | "unpriced"> 
   const s = supportedPrice(convert(inr, "INR", currency), c, PRICE_PRECISION);
   return s.exact ? exact(inr) : `from ${formatMoney(s.value, currency)}`;
 }
+
+/**
+ * The figures of one price shown side by side, in the display currency, made to add up (accuracy report defect 7):
+ * a board, the lot (a board × the quantity), the one-off, what goes on the invoice (lot + one-off), its GST and the
+ * total (invoice + GST). Each figure cut to its own two figures did not: "₹49,00,000 + ₹8,90,000 = ₹58,00,000".
+ *
+ * While lines are unpriced the price of a board is the one figure cut (to the figures its coverage supports, cut
+ * down, in the display currency); every other figure is worked out from what is shown — the lot is the board shown ×
+ * the quantity, the GST is the shown invoice's GST at the rate, the total is the shown parts added — each to the cent
+ * and never above its exact figure, so all of them are floors ("from …") that add up. The one-off is known: it is
+ * no floor. With every line priced the figures are the exact ones, to the cent, and the total is still the shown
+ * parts added.
+ */
+export type ShownPrices = {
+  currency: Currency;
+  /** Every line priced: the figures are exact. Else every figure but the one-off is a floor. */
+  exact: boolean;
+  unit: number;
+  lot: number;
+  nre: number;
+  invoice: number;
+  gst: number;
+  total: number;
+};
+
+const cents = (v: number) => Math.round(v * 100) / 100;
+/** Down to the cent, never up — a floor stays a floor (the small allowance takes binary noise off a whole cent). */
+const centsDown = (v: number) => Math.floor(v * 100 + 1e-6) / 100;
+
+export function shownPrices(
+  q: { unitPrice: number; qty: number; nreTotal: number },
+  gstPct: number,
+  c: Pick<Coverage, "lines" | "unpriced"> | null | undefined,
+  currency: Currency,
+): ShownPrices {
+  const qty = Math.max(1, q.qty);
+  const unitExact = convert(q.unitPrice, "INR", currency);
+  const cut = supportedPrice(unitExact, c, PRICE_PRECISION);
+  const round = cut.exact ? cents : centsDown;
+  const unit = cut.exact ? unitExact : cut.value;
+  const lot = cut.exact ? cents(convert(q.unitPrice * qty, "INR", currency)) : centsDown(unit * qty);
+  const nre = round(convert(q.nreTotal, "INR", currency));
+  const invoice = cents(lot + nre);
+  const gst = round((invoice * gstPct) / 100);
+  return { currency, exact: cut.exact, unit, lot, nre, invoice, gst, total: cents(invoice + gst) };
+}
+
+/**
+ * One figure of `shownPrices` as text: "from ₹49,00,000" while the price is a floor, else the figure. The one-off is
+ * never a floor. `unit`: a price a board, which may run to fractions of a cent.
+ */
+export function saidShown(s: ShownPrices, key: Exclude<keyof ShownPrices, "currency" | "exact">, opts: { unit?: boolean } = {}): string {
+  const text = formatMoney(s[key], s.currency, { unit: opts.unit });
+  return s.exact || key === "nre" ? text : `from ${text}`;
+}

@@ -31,6 +31,6 @@ export default async function CompareSection({ id }: { id: string }) {
   const viewer = match.hasBoard ? viewerData : null;
   // Each placed part's body (from its package) and turn, so the board film draws real sizes.
   const bodies: Record<string, PartBody> = {};
-  for (const p of thumb?.parts ?? []) bodies[p.refDes.toUpperCase()] = { kind: p.body.kind, l: p.body.length, w: p.body.width, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, rot: p.rotation };
+  for (const p of thumb?.parts ?? []) bodies[p.refDes.toUpperCase()] = { kind: p.body.kind, l: p.body.length, w: p.body.width, pins: p.body.pins, pitch: p.body.pitch, color: p.body.color, rot: p.rotation, ...(p.file ? { file: p.file } : {}) };
   return <FootprintMatchView match={match} revisionId={id} board={rev.board} art={frame?.hasTop ? { href: `/boms/${id}/picture`, box: frame.box } : null} bodies={bodies} mask={thumb?.maskColor ?? null} viewer={viewer} choices={choices} mayChoose={can(user.role as Role, "bom.write")} />;
 }

@@ -21,6 +21,8 @@ function slim(p: ViewerPart): ViewerPart {
     ...(p.mark ? { mark: p.mark } : {}),
     // A part on the board with no BoM line is placed and flagged, not left out (Phase 85, RC-1).
     ...(p.noLine ? { noLine: p.noLine } : {}),
+    // Where its placement file has it, and why it is drawn elsewhere (Phase 86).
+    ...(p.file ? { file: p.file } : {}),
     lineId: null,
     lineNo: null,
     partId: null,

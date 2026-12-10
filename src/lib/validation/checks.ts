@@ -14,12 +14,13 @@ import { checkSupplierPn, type Distributor } from "@/knowledge/distributor-pns";
 import type { FootprintMatch } from "@/lib/board/footprint-match";
 import { classifyPlacements, isMark } from "@/lib/board/placement-class";
 
-export type Check = "part" | "footprint" | "pins" | "placement" | "availability" | "visibility" | "distributor" | "competitor";
+export type Check = "part" | "quantity" | "footprint" | "pins" | "placement" | "availability" | "visibility" | "distributor" | "competitor";
 export type Level = "red" | "amber";
 export type CallState = "open" | "accepted" | "prohibited";
 
 export const CHECK_LABEL: Record<Check, string> = {
   part: "Part number",
+  quantity: "Quantity",
   footprint: "Footprint",
   pins: "Pin count",
   placement: "Placement",
@@ -206,6 +207,12 @@ const ISSUE_LEVEL: Record<string, Level> = {
   MPN_SPEC_DIFF: "amber",
   MPN_UNREADABLE: "amber",
   GENERIC_MPN: "amber",
+  // Where the BoM contradicts itself (accuracy report, defects 5 and 6): two part numbers or two makers for one line,
+  // a quantity that is not its designators' count — a line of test points too — and "J3 to J5" read two ways.
+  MPN_CONFLICT: "red",
+  MAKER_CONFLICT: "amber",
+  QTY_REFDES_MISMATCH: "amber",
+  REFDES_TO_RANGE: "amber",
 };
 
 // ───────────────────────────── Flags ─────────────────────────────
@@ -243,7 +250,9 @@ export function validate(input: ValidationInput): Validation {
     for (const stored of l.issues ?? []) {
       const { code, detail, info } = readIssue(stored);
       const level = ISSUE_LEVEL[code];
-      if (level) flags.push({ key: `part:${l.lineNo}-${code}`, check: "part", level, subject, lineNo: l.lineNo, refs: l.refs, text: detail ?? info?.help ?? code });
+      // A quantity its designators do not give is the line's count, not its part number (same key as step 3's list).
+      const check: Check = code === "QTY_REFDES_MISMATCH" || code === "REFDES_TO_RANGE" ? "quantity" : "part";
+      if (level) flags.push({ key: `part:${l.lineNo}-${code}`, check, level, subject, lineNo: l.lineNo, refs: l.refs, text: detail ?? info?.help ?? code });
     }
   }
 

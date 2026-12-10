@@ -5,9 +5,10 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Currency } from "@/lib/currency";
 import { MECHANICAL_SHAPES, bodyFor, bodyForLine, packageFromFootprint, type BodySpec, type CopperFacts } from "@/lib/board/bodies";
-import { fromDrawings, placeFromBoard, readByOlderReader, wasGuessed } from "@/server/board";
+import { fromDrawings, measureEdgeAgain, placeFromBoard, readByOlderReader, wasGuessed } from "@/server/board";
 import { landWords } from "@/lib/board/place-from-silk";
 import { drawnBody, type FiledPart } from "@/lib/board/drawn-body";
+import { anglesNote, filedAt, type FileAngles, type PlacedNote } from "@/lib/board/placed-note";
 import { resolveMount } from "@/lib/board/mount";
 import { bodyFromFootprint, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
@@ -241,8 +242,18 @@ export async function viewerDataWithAnalysis(
   // The route covers every designator, even ones an approximate layout had no room to draw.
   let routeSource: ViewerPart[];
   let approximateLayout = false;
+  let placementNote: string | null = null;
   if (placements.length) {
-    parts = placements.map((pl) => toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, pl.side === "BOTTOM" ? "BOTTOM" : "TOP", pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null, pl.snap !== "silk" && pl.snap !== MANUAL, { pins: pl.pins, mount: pl.mount }, pl.snap === MANUAL ? "component" : (kinds.get(pl.refDes.toUpperCase()) ?? "component")));
+    // Where the placement file has each part, beside where it is drawn, and why they differ (Phase 86).
+    const aligned = (board?.alignment ?? {}) as { dx?: number; dy?: number; placed?: Record<string, PlacedNote>; angles?: FileAngles };
+    const registration = { dx: aligned.dx ?? 0, dy: aligned.dy ?? 0 };
+    parts = placements.map((pl) => {
+      const side = pl.side === "BOTTOM" ? "BOTTOM" : "TOP";
+      const part = toPart(pl.refDes, pl.x - box.x - box.w / 2, pl.y - box.y - box.h / 2, pl.rotation, side, pl.footprint, pl.bomLineId, pl.copper ? { label: pl.copper, length: pl.padLength, width: pl.padWidth, pads: pl.padCount } : null, pl.snap !== "silk" && pl.snap !== MANUAL, { pins: pl.pins, mount: pl.mount }, pl.snap === MANUAL ? "component" : (kinds.get(pl.refDes.toUpperCase()) ?? "component"));
+      const file = pl.snap !== "silk" && pl.snap !== MANUAL ? filedAt({ ...pl, side }, { registration, note: aligned.placed?.[pl.refDes] ?? null, angles: aligned.angles ?? null }) : null;
+      return file ? { ...part, file } : part;
+    });
+    placementNote = anglesNote(aligned.angles);
     routeSource = parts;
   } else {
     // No centroid: shelf-pack every placed RefDes, biggest first, inside the board outline.
@@ -325,6 +336,7 @@ export async function viewerDataWithAnalysis(
     },
     parts,
     approximateLayout,
+    ...(placementNote ? { placementNote } : {}),
     product: { name: rev.bom.project.name, partNumber: rev.bom.assemblyPartNumber, revision: rev.revision, customer: rev.bom.project.customer.name },
     enclosure: enc ? { ...enc, fits: boardFits(enc, box.w, box.h).fits, partId: encPart?.id ?? null, ipRating: encPart?.parameters[0]?.valueText ?? null } : null,
     box: boxInfo,
@@ -358,6 +370,8 @@ function foundBody(f: FoundPart, packages: { name: string; family: string; lengt
 export async function getPreviewViewerData(
   id: string,
 ): Promise<(ViewerData & { createdAt: Date; files: { name: string; type: string; side: string }[]; found: FoundParts | null }) | null> {
+  // A quick look measured by an older board-edge rule: its size on its closed edge, once (src/lib/board/board-edge.ts).
+  await measureEdgeAgain(db, { previewId: id });
   const b = await db.boardPreview.findUnique({ where: { id } });
   if (!b) return null;
   const artwork = (b.artwork ?? null) as BoardArtwork | null;

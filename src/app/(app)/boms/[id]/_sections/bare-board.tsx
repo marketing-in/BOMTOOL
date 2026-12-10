@@ -15,6 +15,7 @@ import { Fold } from "@/components/viz/fold";
 import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { Info } from "@/components/viz/info";
 import { BREAKAWAY_LABEL } from "@/lib/board/panel";
+import { edgeSaid } from "@/lib/board/board-edge";
 import { cn } from "@/lib/utils";
 
 
@@ -30,6 +31,8 @@ export default async function BareBoardSection({ id }: { id: string }) {
   const finish = finishInfo(f.finish);
   const all = [...b.board.fabs, ...b.board.online];
   const panel = b.viewer.board.fab?.panel ?? null;
+  // What the size — and so every fab price below — was measured on (accuracy report defect 3).
+  const edge = f.source === "gerber" ? edgeSaid(b.viewer.board.fab?.edge) : null;
   const perBoardAtRef = (o: FabOption) => {
     const p = o.prices.find((x) => x.qty === b.refQty);
     return p?.unit === null || !p ? null : p.unit + p.nre / b.refQty;
@@ -85,7 +88,7 @@ export default async function BareBoardSection({ id }: { id: string }) {
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4 xl:grid-cols-8">
           {(
             [
-              [Ruler, "Size", `${f.widthMm.toFixed(1)} × ${f.heightMm.toFixed(1)} mm`],
+              [Ruler, edge ? `Size, ${edge.note}` : "Size", `${f.widthMm.toFixed(1)} × ${f.heightMm.toFixed(1)} mm`],
               [Scan, "Area", `${b.board.areaCm2.toFixed(0)} cm²`],
               [Layers, "Layers", String(f.layers)],
               [MoveVertical, "Thickness", `${f.thicknessMm} mm`],
@@ -105,6 +108,12 @@ export default async function BareBoardSection({ id }: { id: string }) {
             </div>
           ))}
         </dl>
+        {edge ? (
+          <p className={cn("mt-2 flex items-start gap-1.5 text-xs", edge.warn ? "font-medium text-risk-amber" : "text-muted-foreground")}>
+            <Ruler className="mt-px size-3.5 shrink-0" aria-hidden />
+            <span>Board size: {edge.text}{edge.warn ? " Every fab price on this step is priced on that size." : ""}</span>
+          </p>
+        ) : null}
         <p className="mt-2 text-xs text-muted-foreground">
           {f.source === "gerber" ? "From the Gerbers" : "From the project spec"} ·{" "}
           <Link href={`/boms/${id}/board`} className="underline decoration-border hover:decoration-foreground">Gerbers &amp; centroid</Link>{" "}

@@ -70,7 +70,27 @@ const lineFigures = (l: LineRow): Figures => ({
   usable: !l.dnp && !l.excluded,
 });
 
-const needsAttention = (l: LineRow) => l.blocked.length > 0 || (!l.dnp && !l.excluded && (!l.cost.priced || (l.risk?.level ?? "green") !== "green" || l.missing.length > 0));
+const needsAttention = (l: LineRow) => l.blocked.length > 0 || !!l.flags?.length || (!l.dnp && !l.excluded && (!l.cost.priced || (l.risk?.level ?? "green") !== "green" || l.missing.length > 0));
+
+/**
+ * What the BoM says against itself on the line, where it bears on what is bought: two part numbers, no part number,
+ * a quantity its designators do not give (accuracy report, defects 4 – 6). The same findings as step 1 and step 3.
+ */
+function LineFlags({ flags }: { flags: LineRow["flags"] }) {
+  if (!flags?.length) return null;
+  return (
+    <ul aria-label="The BoM against itself" className="space-y-1.5">
+      {flags.map((f) => (
+        <li key={f.code} className={cn("flex items-start gap-2 rounded-lg border px-3 py-2 text-sm", f.level === "red" ? "border-risk-red/40 bg-risk-red-soft" : "border-risk-amber/40 bg-risk-amber-soft")}>
+          <AlertTriangle className={cn("mt-0.5 size-4 shrink-0", f.level === "red" ? "text-risk-red" : "text-risk-amber")} aria-hidden />
+          <span>
+            <span className="font-semibold">{f.label}</span> — {f.detail.charAt(0).toUpperCase() + f.detail.slice(1)}.
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default async function PartsSection({ id, searchParams }: { id: string; searchParams: { line?: string; show?: string; view?: string; find?: string; sort?: string; dir?: string } }) {
   const user = await requireUser();
@@ -137,11 +157,11 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         {l.risk ? <RiskDot level={l.risk.level} /> : <RiskDot level={l.dnp ? "grey" : "red"} />}
-                        <span className="num truncate text-sm font-medium">{l.mpn ?? (l.footprint ? `${l.footprint} — no part yet` : "Not matched")}</span>
+                        <span className="num truncate text-sm font-medium">{l.mpn ?? (l.noPartNumber ? "Custom / no part number" : l.footprint ? `${l.footprint} — no part yet` : "Not matched")}</span>
                       </span>
                       <span className="num block truncate text-xs text-muted-foreground">{l.refDes || "—"} · {l.qtyPerBoard}/board</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {l.dnp ? "Do not place" : l.excluded === "box" ? "Priced with the box" : l.excluded === "board" ? "Priced in step 5 — the bare board" : (l.sourceLabel ?? "No source")}
+                        {l.dnp ? "Do not place" : l.excluded === "box" ? "Priced with the box" : l.excluded === "board" ? "Priced in step 5 — the bare board" : (l.sourceLabel ?? (l.noPartNumber ? "No part number to source" : "No source"))}
                         {l.pinned ? " · chosen" : ""}
                       </span>
                     </span>
@@ -153,6 +173,7 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
                         </span>
                       ) : null}
                       {l.blocked.length ? <span className="block text-[11px] font-semibold text-risk-red">Blocked lot</span> : null}
+                      {l.flags?.length ? <span className={cn("block text-[11px] font-semibold", l.flags[0].level === "red" ? "text-risk-red" : "text-risk-amber")}>{l.flags[0].label}{l.flags.length > 1 ? ` +${l.flags.length - 1}` : ""}</span> : null}
                       {l.missing.length ? <span className="block text-[11px] text-risk-amber">{l.missing.length} detail{l.missing.length === 1 ? "" : "s"} missing</span> : null}
                       {/* The line that sets the BoM's longest wait for material (src/lib/costing/lead.ts). */}
                       {l.drivesWait && l.wait ? <span className="block text-[11px] font-medium text-risk-red">Longest wait · {l.wait.weeks} wk</span> : null}
@@ -269,6 +290,7 @@ async function LineDetail({
     return (
       <div className="space-y-4">
         <BlockedNote flags={sel.blocked} mpn={sel.mpn} />
+        <LineFlags flags={sel.flags} />
         <section className="rounded-xl border bg-card" aria-labelledby="choose-part">
           <div className="border-b px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -509,6 +531,7 @@ async function LineDetail({
   return (
     <div className="space-y-4">
       <BlockedNote flags={sel.blocked} held={heldLots} unsure={unsureLots} mpn={part.mpn} />
+      <LineFlags flags={sel.flags} />
       <section aria-label="Part" className="grid gap-5 rounded-xl border bg-card p-5 sm:grid-cols-[120px_minmax(0,1fr)]">
         <div className="grid aspect-square w-full max-w-[120px] place-items-center overflow-hidden rounded-md border bg-white p-2">
           <PartPhoto src={photo} alt={`${part.mpn} photo`} className="max-h-full max-w-full" fallback={part.package ? <PackageDrawing pkg={part.package} size={90} /> : <span className="text-xs text-muted-foreground">No photo yet</span>} />

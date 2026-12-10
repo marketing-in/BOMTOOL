@@ -12,6 +12,7 @@ import type { SolderProcessKey } from "@/knowledge/process-class";
 import { SOLDER_ALLOYS, barWeightRatio, pasteWeightRatio } from "@/knowledge/solder-alloys";
 import type { AsmPart } from "./joints";
 import type { PanelFacts } from "@/lib/board/panel";
+import type { EdgeFacts } from "@/lib/board/board-edge";
 import { chipSizeOf } from "@/lib/ops/chip-size";
 
 export type MeasuredSide = { apertures: number; areaMm2: number; source: "paste-layer" | "mask-openings" };
@@ -22,6 +23,8 @@ export type FabMeasure = {
   holes: { plated: number; component: number; vias: number; nonPlated: number } | null;
   /** Set when the uploaded Gerbers were a panel; the measures above are then of one board. */
   panel?: PanelFacts | null;
+  /** What the board's size was measured on: its closed outline, or the extent of the drawing (src/lib/board/board-edge.ts). */
+  edge?: EdgeFacts | null;
 };
 
 export type PasteSource = MeasuredSide["source"] | "packages";

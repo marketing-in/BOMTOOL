@@ -824,6 +824,10 @@ export default function BoardViewer({
           <p className="pointer-events-none absolute top-16 left-3 max-w-[calc(100%-5rem)] rounded-md border bg-card/90 px-2.5 py-1.5 text-xs text-muted-foreground backdrop-blur">
             Approximate layout — no pick-and-place file
           </p>
+        ) : data.placementNote && mode !== "pcb" ? (
+          <p className="pointer-events-none absolute top-16 left-3 max-w-[min(28rem,calc(100%-5rem))] rounded-md border border-risk-amber/50 bg-card/90 px-2.5 py-1.5 text-xs text-muted-foreground backdrop-blur">
+            {data.placementNote}
+          </p>
         ) : null}
         {usesStudio ? null : (
         <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
@@ -948,6 +952,18 @@ export default function BoardViewer({
                 </div>
               </div>
               <p className="line-clamp-2 text-xs text-muted-foreground">{sel.description}</p>
+              {sel.file ? (
+                // Where the placement file has it and where it is drawn (the file's own frame, mm), and why they differ.
+                <div className="rounded-lg border px-3 py-2 text-xs" data-file-x={sel.file.fileX} data-file-y={sel.file.fileY} data-file-rotation={sel.file.fileRotation}>
+                  <div className="num grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                    <span className="text-muted-foreground">File</span>
+                    <span>{sel.file.fileX}, {sel.file.fileY} mm · {sel.file.fileRotation}°</span>
+                    <span className="text-muted-foreground">Drawn</span>
+                    <span>{sel.file.x}, {sel.file.y} mm · {sel.file.rotation}°</span>
+                  </div>
+                  {sel.file.note ? <p className="mt-1.5 text-muted-foreground">{sel.file.note}</p> : null}
+                </div>
+              ) : null}
               {facts ? (
                 <div className="rounded-lg border bg-muted/40 p-3">
                   <div className="text-sm font-medium">{facts.kind}</div>

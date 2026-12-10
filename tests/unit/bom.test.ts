@@ -476,8 +476,11 @@ describe("a house BoM with its header over two lines and the maker in the part-n
     const { mapping } = autoMap(header, rows.slice(at + 1));
     const fixed = [...rows.slice(0, at), header, ...rows.slice(at + 1)];
     const lines = scrubRows(fixed, at, mapping, new Map());
-    // "Acme / AC1V227M08012" with Make "Acme": one maker; its second part number from the MPN column.
-    expect(lines[0]).toMatchObject({ mpn: "AC1V227M08012", rawManufacturer: "Acme", altMpns: ["AC1V227M0812X"] });
+    // "Acme / AC1V227M08012" with Make "Acme" and "AC1V227M0812X" in the MPN column: one maker, two numbers a
+    // character or two apart — two parts the line names for one place, a conflict to ask about (accuracy report,
+    // defect 5), not a second source tried silently. Another maker's number there is a second source (part-sources tests).
+    expect(lines[0]).toMatchObject({ mpn: "AC1V227M08012", rawManufacturer: "Acme", altMpns: [], conflictMpns: ["AC1V227M0812X"] });
+    expect(lines[0].issues.some((i) => i.startsWith("MPN_CONFLICT: the line names two part numbers"))).toBe(true);
     // A dimension written where a part number goes is not one.
     expect(lines[2].altMpns ?? []).toEqual([]);
   });

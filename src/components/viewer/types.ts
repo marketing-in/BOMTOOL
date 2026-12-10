@@ -1,6 +1,7 @@
 import type { KicadLook } from "@/lib/board/kicad-look";
 import type { Lifecycle, ReachStatus, RohsStatus } from "@prisma/client";
 import type { BodySpec } from "@/lib/board/bodies";
+import type { FiledAt } from "@/lib/board/placed-note";
 import type { Scores } from "@/lib/bom/scores";
 import type { EnclosureSpec } from "@/lib/board/enclosures";
 import type { BoxAnalysis } from "@/lib/board/box";
@@ -64,6 +65,11 @@ export type ViewerPart = {
   risk: { score: number; level: "green" | "amber" | "red" | "grey"; summary: string; actions: string[] } | null;
   /** Process-route steps that handle this part (src/lib/ops/route.ts). */
   steps?: string[];
+  /**
+   * Where the placement file has it, beside where it is drawn (both in the file's own frame, mm), and why they differ
+   * (src/lib/board/placed-note.ts). Absent for a part the file did not place.
+   */
+  file?: FiledAt;
 };
 
 export type ViewerData = {
@@ -90,6 +96,8 @@ export type ViewerData = {
   };
   parts: ViewerPart[];
   approximateLayout: boolean;
+  /** What the board's placement file says of its angles as a whole, when anything (src/lib/board/placed-note.ts `anglesNote`). */
+  placementNote?: string;
   /** The finished product this board goes into (null for a quick-look board). */
   product: { name: string; partNumber: string | null; revision: string; customer: string } | null;
   enclosure: (EnclosureSpec & { fits: boolean; partId: string | null; ipRating: string | null }) | null;

@@ -6,6 +6,11 @@ export type GridRow = {
   id: string;
   lineNo: number;
   rawMpn: string | null;
+  /**
+   * The part number the line is bought by, read from its row (src/lib/bom/mpn-options.ts `linePartNumber`): the other
+   * column's when the part-number cell is words; null when the BoM gives none ("custom / no part number").
+   */
+  readMpn?: string | null;
   partId: string | null;
   partMpn: string | null;
   manufacturer: string | null;

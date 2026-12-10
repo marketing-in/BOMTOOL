@@ -28,7 +28,8 @@ const SYN: Record<Field, string[]> = {
   ref: ["designator", "ref", "refdes", "reference", "referencedesignator", "refdesignator", "partreference", "part", "component", "name"],
   x: ["midx", "posx", "x", "centerx", "centrex", "refx", "locationx", "symx", "xpos", "xposition", "xcoord", "xcoordinate", "xloc", "xlocation", "placex", "compx", "xonboard", "xonpcb", "boardx", "pcbx"],
   y: ["midy", "posy", "y", "centery", "centrey", "refy", "locationy", "symy", "ypos", "yposition", "ycoord", "ycoordinate", "yloc", "ylocation", "placey", "compy", "yonboard", "yonpcb", "boardy", "pcby"],
-  rot: ["rotation", "rot", "angle", "orientation", "rotate", "symrotate", "theta", "r", "rotationdeg", "rotdeg", "deg", "degrees"],
+  // PADS reports write "Orient." — the angle; missing it read every part at 0° and lost which way round each sits.
+  rot: ["rotation", "rot", "angle", "orientation", "orient", "rotate", "symrotate", "theta", "r", "rotationdeg", "rotdeg", "deg", "degrees"],
   side: ["layer", "side", "tb", "mirror", "pcbside", "symmirror", "mirrored", "boardside", "placementside", "topbottom", "surface", "face"],
   footprint: ["footprint", "package", "pattern", "pcbfootprint", "symname", "packagename", "decal", "pcbdecal", "geometry", "shape"],
   value: ["comment", "value", "val", "compvalue", "partvalue"],

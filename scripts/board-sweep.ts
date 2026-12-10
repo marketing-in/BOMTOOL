@@ -53,6 +53,8 @@ export type BoardScore = {
     missing: Record<Cause, string[]>;
   };
   alone?: { placed: number; unnamed: number };
+  /** The board's size as the application measures it, mm, and what it was measured from (src/lib/board/board-edge.ts). */
+  board?: { w: number; h: number; from?: string };
   seconds: number;
 };
 
@@ -102,7 +104,8 @@ async function scoreBoard(b: CorpusBoard, root: string, out: string, pictures: b
     const { copperPads } = await import("@/lib/board/copper-pads");
     const { registerPlacements } = await import("@/lib/board/placement-snap");
     const dir = join(root, b.id);
-    const { layers, box } = await loadBoard(join(dir, "gerbers"));
+    const { layers, box, edge } = await loadBoard(join(dir, "gerbers"));
+    score.board = { w: Math.round(box.w * 100) / 100, h: Math.round(box.h * 100) / 100, ...(edge ? { from: edge.from } : {}) };
     const truth = readPositions(join(dir, "positions"));
     const bom = readBom(join(dir, "bom"));
 
@@ -254,6 +257,13 @@ function report(scores: BoardScore[]): string {
     out.push("", "## Read on their own (no position file to score against)", "", "| Board | Tool | Designators printed | Given a land | Lands of 2+ pads with no name | Lands |", "| --- | --- | ---: | ---: | ---: | ---: |");
     for (const s of [...alone].sort((a, b) => a.alone!.placed / Math.max(1, a.printed!) - b.alone!.placed / Math.max(1, b.printed!))) out.push(`| ${s.id} | ${s.cad} | ${s.printed} | ${s.alone!.placed} (${pct(s.alone!.placed, s.printed!)}) | ${s.alone!.unnamed} | ${s.footprints} |`);
   }
+  const sized = scores.filter((s) => s.board);
+  if (sized.length) {
+    const from = new Map<string, number>();
+    for (const s of sized) from.set(s.board!.from ?? "not said", (from.get(s.board!.from ?? "not said") ?? 0) + 1);
+    out.push("", "## Board sizes", "", `Measured from: ${[...from].map(([k, n]) => `${k} ${n}`).join(" · ")}`, "", "| Board | Size, mm | From |", "| --- | --- | --- |");
+    for (const s of [...sized].sort((a, b) => a.id.localeCompare(b.id))) out.push(`| ${s.id} | ${s.board!.w} × ${s.board!.h} | ${s.board!.from ?? "—"} |`);
+  }
   if (off.length) out.push("", "## Position file does not fit the Gerbers (another revision, or a frame this tool cannot line up)", "", ...off.map((s) => `- ${s.id}: ${Math.round(s.scored!.onLand * 100)} % of its points on a land`));
   if (failed.length) out.push("", "## Could not be read", "", ...failed.map((s) => `- ${s.id}: ${s.error}`));
   return out.join("\n") + "\n";
@@ -268,6 +278,8 @@ function compare(now: BoardScore[], before: BoardScore[]): string[] {
     if (s.scored && b.scored && (s.scored.right !== b.scored.right || s.scored.wrong.length !== b.scored.wrong.length)) out.push(`${s.id}: right ${b.scored.right} → ${s.scored.right} of ${s.scored.truth} · wrong land ${b.scored.wrong.length} → ${s.scored.wrong.length}`);
     else if (s.alone && b.alone && (s.alone.placed !== b.alone.placed || s.alone.unnamed !== b.alone.unnamed)) out.push(`${s.id}: given a land ${b.alone.placed} → ${s.alone.placed} · unnamed lands ${b.alone.unnamed} → ${s.alone.unnamed}`);
     else if (!!s.error !== !!b.error) out.push(`${s.id}: ${b.error ? "now reads" : `now fails — ${s.error}`}`);
+    // The board's size: a change of more than a twentieth of a millimetre either way.
+    if (s.board && b.board && (Math.abs(s.board.w - b.board.w) > 0.05 || Math.abs(s.board.h - b.board.h) > 0.05)) out.push(`${s.id}: board ${b.board.w} × ${b.board.h} → ${s.board.w} × ${s.board.h} mm${s.board.from ? ` (${s.board.from})` : ""}`);
   }
   return out;
 }

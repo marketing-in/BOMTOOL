@@ -47,7 +47,7 @@ fails on some old Eagle names, which is why the script does not use it).
 | Fact | Should agree? | If it does not |
 | --- | --- | --- |
 | Drilled holes, in all and by diameter | Yes, exactly | A drill file not recognised, a tool table misread, units or zero suppression wrong. Start here: a missed hole is a missed through-hole pad. |
-| Board size | Yes, within one outline line width (gerbonara measures the outline's ink, the app its centre line) | The outline layer was not found, or another layer was taken for it. |
+| Board size | Yes, within one outline line width (gerbonara measures the outline's ink, the app its centre line) — when the outline layer draws only the board | The outline layer was not found, or another layer was taken for it. gerbonara gives each layer's whole extent; the app measures the board's closed contour (`boardFrom`: `outline`, `every-layer` for a set with no outline layer whose CAD tool drew the edge on each layer, `extent` when no closed contour holds the pads). Notes, layer names, dimension text or rails drawn outside the board make gerbonara's figure the larger one, and that is right (src/lib/board/board-edge.ts). |
 | Silkscreen flashes | Usually | Rarely matters; lettering is drawn with lines. |
 | Copper and mask flashes | Not always | Some CAD tools draw pads with strokes or macros instead of flashing them, and the two sides count those differently. A difference is a reason to open the placement picture (`scripts/placement-picture.ts`), not a fault by itself. |
 | A file gerbonara cannot parse | — | Say so and carry on: it is an old release; the app's reader may still be right. |

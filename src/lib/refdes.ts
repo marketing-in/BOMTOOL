@@ -30,6 +30,26 @@ export function expandRefDes(input: string | null | undefined): string[] {
   return out;
 }
 
+/**
+ * "J3 to J5" in a designator cell. `expandRefDes` reads "to" as joining two names — one part between two places, a
+ * cable's two ends — never as the run J3, J4, J5. A person may have meant the run, and then the line counts parts
+ * short: each such pair, with the places a run would give, so the line can say both readings (accuracy report,
+ * defect 6). Pairs of two letters ("J5 to P3") or of numbers that do not rise have no run and are left out.
+ */
+export function toJoins(input: string | null | undefined): { from: string; to: string; run: string[] }[] {
+  if (!input) return [];
+  const list = input.replace(/\([^)]*\)?|\[[^\]]*\]?/g, " ");
+  const out: { from: string; to: string; run: string[] }[] = [];
+  for (const m of list.matchAll(/(?<![A-Za-z0-9])([A-Za-z_]+)(\d+)\s+to\s+([A-Za-z_]+)(\d+)(?![A-Za-z0-9])/gi)) {
+    const [, p1, n1, p2, n2] = m;
+    const [a, b] = [Number(n1), Number(n2)];
+    if (p1.toUpperCase() !== p2.toUpperCase() || b <= a || b - a >= 1000) continue;
+    const prefix = p1.toUpperCase();
+    out.push({ from: `${prefix}${a}`, to: `${prefix}${b}`, run: Array.from({ length: b - a + 1 }, (_, i) => `${prefix}${a + i}`) });
+  }
+  return out;
+}
+
 export function countRefDes(input: string | null | undefined): number {
   return expandRefDes(input).length;
 }

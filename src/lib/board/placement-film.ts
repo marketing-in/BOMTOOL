@@ -1,4 +1,5 @@
 import type { BodyKind } from "@/lib/board/bodies";
+import type { FiledAt } from "@/lib/board/placed-note";
 import { signature, type MatchStatus, type RefResult, type Signature } from "@/lib/board/footprint-match";
 
 /**
@@ -9,7 +10,17 @@ import { signature, type MatchStatus, type RefResult, type Signature } from "@/l
  */
 
 /** The body the BoM's part has, as the server reads it from the package data (see boardThumbFor). */
-export type PartBody = { kind: BodyKind; l: number; w: number; pins: number; pitch: number; color: string; rot: number };
+export type PartBody = {
+  kind: BodyKind;
+  l: number;
+  w: number;
+  pins: number;
+  pitch: number;
+  color: string;
+  rot: number;
+  /** Where its placement file has it, beside where it is drawn (the file's own frame), and why they differ (Phase 86). */
+  file?: FiledAt;
+};
 
 /** [cx, cy, width, height, round] in the part's own frame (length along x). */
 export type Pad = [number, number, number, number, 0 | 1];
@@ -38,6 +49,8 @@ export type FilmPart = {
   settle: number;
   /** Where it flies in from, relative to its place (mm). */
   from: { dx: number; dy: number };
+  /** Where its placement file has it and where it is drawn, in the file's own frame, and why they differ (Phase 86). */
+  file?: FiledAt;
 };
 
 export type Film = {
@@ -298,6 +311,7 @@ export function buildFilm({ refs, frame, bodies = {}, art }: FilmInput): Film {
       pads,
       chip,
       color: bodyColor(body?.color, chip.kind, r.ref),
+      ...(body?.file ? { file: body.file } : {}),
     };
   });
   const order = sweepOrder(raw);

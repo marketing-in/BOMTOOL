@@ -6,7 +6,8 @@
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { copperPads } from "@/lib/board/copper-pads";
-import { onLandOfItsPins, onPrintedLand, snapPlacements, turnToPins, type PinsAt, type SnapBody, type SnapIn } from "@/lib/board/placement-snap";
+import { applyAngle, onLandOfItsPins, onPrintedLand, readFileAngles, snapPlacements, turnToPins, type PinsAt, type SnapBody, type SnapIn, type Snapped } from "@/lib/board/placement-snap";
+import type { FileAngles, PlacedNote } from "@/lib/board/placed-note";
 import { findFootprints } from "@/lib/board/footprints";
 import { bodyFor, bodyForLine, packageFromFootprint } from "@/lib/board/bodies";
 import { readBoardOnSilk, wordsOfAnother } from "@/lib/board/place-from-silk";
@@ -34,9 +35,14 @@ type Layer = { type: string; side: string; svg: string };
  * point stands on or right by (Phase 78). 7: a part the file says is SMD takes no drilled pad; the silkscreen's land
  * does not take a part off a land of exactly its pin count, nor stand it on a land another part's point is the middle
  * of (Phase 79). 8: last, a part whose own pins miss its land's pads is turned (any quarter turn) and seated until
- * they stand on them — the file's rotation is in its CAD library's frame, not ours (Phase 80).
+ * they stand on them — the file's rotation is in its CAD library's frame, not ours (Phase 80). 9: a part that seats
+ * either way round is turned only by a sign — the square pad, a polarity mark the silkscreen reading read (never its
+ * bare axis), or the file's own point on pin 1; the bottom side's angles are read the way the file's pin-1 points say
+ * (a CAD tool that mirrors bottom parts about the other axis); what was drawn other than the file has it is noted for
+ * the viewer (Phase 86).
  */
-export const ALIGNER = 8;
+export const ALIGNER = 9;
+
 
 export type Alignment = {
   /** The aligner that made it (ALIGNER); absent on alignments older than the version mark. */
@@ -50,6 +56,14 @@ export type Alignment = {
   /** Which way the centre lies from a pin-1 point, per side, when the file gives pin 1. */
   prior: { TOP: { dir: number; mirrored: boolean } | null; BOTTOM: { dir: number; mirrored: boolean } | null };
   counts: { pads: number; kept: number; offCopper: number; turned: number; moved: number };
+  /**
+   * How the file's angles were read (Phase 86): the bottom side as written, or a half-turn round or negated where the
+   * file's own pin-1 points say so; `pin1` — the file's points are pin 1. `none`: every angle in the file is 0°, which
+   * is a file whose angle column was not read (or had none), not a board of parts all one way round.
+   */
+  angles?: FileAngles;
+  /** The parts drawn other than their file has them, and why (Phase 86): what the viewer says of each. */
+  placed?: Record<string, PlacedNote>;
   at: string;
 };
 
@@ -63,6 +77,50 @@ const kindOf = (ref: string, footprint: string) => {
  * placements. Safe to run again at any time.
  */
 export async function alignPlacements(db: Db, revisionId: string): Promise<Alignment | null> {
+  const plan = await planAlignment(db, revisionId);
+  if (!plan) return null;
+  const { placements, res, row, angles, placed } = plan;
+  const byRefOut = new Map(res.parts.map((s) => [s.refDes, s]));
+
+  // One statement per few hundred rows: a board of 700 parts is one round trip, not 700.
+  const rowsOut = placements.map((p) => {
+    const s = byRefOut.get(p.refDes)!;
+    return Prisma.sql`(${p.id}, ${p.cadX ?? p.x}::float8, ${p.cadY ?? p.y}::float8, ${p.cadRotation ?? p.rotation}::float8, ${s.x}::float8, ${s.y}::float8, ${s.rotation}::float8, ${s.how}::text, ${s.copper?.label ?? null}::text, ${s.copper?.pads ?? null}::int, ${s.copper?.length ?? null}::float8, ${s.copper?.width ?? null}::float8)`;
+  });
+  for (let i = 0; i < rowsOut.length; i += 400) {
+    await db.$executeRaw`
+      UPDATE "Placement" AS t SET "cadX" = v.cadx, "cadY" = v.cady, "cadRotation" = v.cadrot, x = v.x, y = v.y, rotation = v.rot,
+        snap = v.snap, copper = v.copper, "padCount" = v.pads, "padLength" = v.plen, "padWidth" = v.pwid
+      FROM (VALUES ${Prisma.join(rowsOut.slice(i, i + 400))}) AS v(id, cadx, cady, cadrot, x, y, rot, snap, copper, pads, plen, pwid)
+      WHERE t.id = v.id`;
+  }
+  const alignment: Alignment = {
+    version: ALIGNER,
+    ...res.registration,
+    prior: res.prior,
+    counts: {
+      pads: res.parts.filter((s) => s.how === "pads").length,
+      kept: res.parts.filter((s) => s.how === "kept").length,
+      offCopper: res.parts.filter((s) => s.how === "off-copper").length,
+      turned: res.parts.filter((s) => s.turned).length,
+      moved: res.parts.filter((s) => s.moved >= 0.05).length,
+    },
+    angles,
+    placed,
+    at: new Date().toISOString(),
+  };
+  // Beside whatever else the board's alignment holds (a silkscreen reading's note). The board's own date is kept: it
+  // is the version its split drawings are cached under (src/server/board-art.ts), and the drawings have not changed.
+  await db.boardModel.update({ where: { revisionId }, data: { alignment: { ...record(row?.alignment), ...alignment } as unknown as Prisma.InputJsonValue, updatedAt: row?.updatedAt } });
+  return alignment;
+}
+
+/**
+ * What the aligner makes of a revision's file-placed parts, worked out and not written: every part where it is drawn,
+ * and the copper it stands on. `alignPlacements` writes it; a script may read it to measure the aligner on a saved
+ * board without changing that board. Null without Gerber copper or without placements a file gave.
+ */
+export async function planAlignment(db: Db, revisionId: string) {
   // Nothing a file placed (no placements, or only parts placed on their pads from the silkscreen): the drawings,
   // megabytes of them, are not fetched at all.
   if (!(await db.placement.count({ where: { revisionId, ...FROM_FILES } }))) return null;
@@ -140,13 +198,15 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     try {
       const silk = readBoardOnSilk(all.filter((l) => ((l.type === "copper" || l.type === "soldermask" || l.type === "silkscreen") && (l.side === "top" || l.side === "bottom")) || l.type === "drill"), placeLines);
       const lands = new Map(silk.footprints.map((f) => [f.id, f]));
-      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), { x: p.x, y: p.y, length: p.length, width: p.width, pads: p.pads, tht: p.tht, copper: p.copper, pins: lands.get(p.footprintId)?.pads ?? [], rotation: p.rotation }]));
+      const printed = new Map(silk.result.placements.map((p) => [p.refDes.toUpperCase(), { x: p.x, y: p.y, length: p.length, width: p.width, pads: p.pads, tht: p.tht, copper: p.copper, pins: lands.get(p.footprintId)?.pads ?? [], rotation: p.rotation, turn: p.turn }]));
       res.parts = onPrintedLand(res.parts, input, printed, res.registration);
       // The lands as the copper alone groups them as well: an outline drawn round two parts can join their pads.
       res.parts = onLandOfItsPins(res.parts, placements, [...silk.footprints, ...findFootprints(pads)], res.registration);
       for (const s of res.parts) {
         const at = printed.get(s.refDes.toUpperCase());
-        if (at && Math.hypot(at.x - s.x, at.y - s.y) <= Math.max(1, 0.25 * Math.max(at.length, at.width))) hints.set(s.refDes, at.rotation);
+        // Only a turn the reading settled by a sign (a "+", a dot, a diode's bar, a square pad): one it set by the
+        // land's axis alone may be half a turn off, and is no word on which way round the part lies.
+        if (at?.turn && Math.hypot(at.x - s.x, at.y - s.y) <= Math.max(1, 0.25 * Math.max(at.length, at.width))) hints.set(s.refDes, at.rotation);
       }
     } catch (e) {
       console.error(`[align] reading the silkscreen of ${revisionId} failed`, e);
@@ -165,38 +225,45 @@ export async function alignPlacements(db: Db, revisionId: string): Promise<Align
     const pins = pinsOf(body);
     return pins.length ? { pins, key: body.shape ?? body.kind } : null;
   };
-  res.parts = turnToPins(res.parts, input, pinsAt, hints);
-  const byRefOut = new Map(res.parts.map((s) => [s.refDes, s]));
-
-  // One statement per few hundred rows: a board of 700 parts is one round trip, not 700.
-  const rowsOut = placements.map((p) => {
-    const s = byRefOut.get(p.refDes)!;
-    return Prisma.sql`(${p.id}, ${p.cadX ?? p.x}::float8, ${p.cadY ?? p.y}::float8, ${p.cadRotation ?? p.rotation}::float8, ${s.x}::float8, ${s.y}::float8, ${s.rotation}::float8, ${s.how}::text, ${s.copper?.label ?? null}::text, ${s.copper?.pads ?? null}::int, ${s.copper?.length ?? null}::float8, ${s.copper?.width ?? null}::float8)`;
-  });
-  for (let i = 0; i < rowsOut.length; i += 400) {
-    await db.$executeRaw`
-      UPDATE "Placement" AS t SET "cadX" = v.cadx, "cadY" = v.cady, "cadRotation" = v.cadrot, x = v.x, y = v.y, rotation = v.rot,
-        snap = v.snap, copper = v.copper, "padCount" = v.pads, "padLength" = v.plen, "padWidth" = v.pwid
-      FROM (VALUES ${Prisma.join(rowsOut.slice(i, i + 400))}) AS v(id, cadx, cady, cadrot, x, y, rot, snap, copper, pads, plen, pwid)
-      WHERE t.id = v.id`;
+  // How the file writes its angles, as its own pin-1 points show: a bottom side mirrored about the other axis is read
+  // the other way round, before any part is turned by them. A file whose angles are all 0° gave none.
+  const read = readFileAngles(res.parts, input, res.registration);
+  const none = input.length >= 10 && input.every((p) => p.rotation === 0);
+  const asRead = read.BOTTOM === "as-is" ? input : input.map((p) => (p.side === "BOTTOM" ? { ...p, rotation: applyAngle(read.BOTTOM, p.rotation) } : p));
+  if (read.BOTTOM !== "as-is") {
+    // Each bottom part keeps whatever quarter turn the snap gave it to lie along its land, on the angle read anew.
+    const under = new Map(input.filter((p) => p.side === "BOTTOM").map((p) => [p.refDes, p.rotation]));
+    res.parts = res.parts.map((s) => {
+      const was = under.get(s.refDes);
+      return was === undefined ? s : { ...s, rotation: applyAngle("as-is", applyAngle(read.BOTTOM, was) + s.rotation - was) };
+    });
   }
-  const alignment: Alignment = {
-    version: ALIGNER,
-    ...res.registration,
-    prior: res.prior,
-    counts: {
-      pads: res.parts.filter((s) => s.how === "pads").length,
-      kept: res.parts.filter((s) => s.how === "kept").length,
-      offCopper: res.parts.filter((s) => s.how === "off-copper").length,
-      turned: res.parts.filter((s) => s.turned).length,
-      moved: res.parts.filter((s) => s.moved >= 0.05).length,
-    },
-    at: new Date().toISOString(),
-  };
-  // Beside whatever else the board's alignment holds (a silkscreen reading's note). The board's own date is kept: it
-  // is the version its split drawings are cached under (src/server/board-art.ts), and the drawings have not changed.
-  await db.boardModel.update({ where: { revisionId }, data: { alignment: { ...record(row?.alignment), ...alignment } as unknown as Prisma.InputJsonValue, updatedAt: row?.updatedAt } });
-  return alignment;
+  // The file's points, lined up with the board, where they are pin 1.
+  const pin1At = read.pin1 ? new Map(input.map((p) => [p.refDes, { x: p.x + res.registration.dx, y: p.y + res.registration.dy }])) : undefined;
+  res.parts = turnToPins(res.parts, asRead, pinsAt, hints, { pin1At });
+  const angles = { ...read, none };
+  return { placements, input: asRead, res, row, pads, hints, pinsAt, angles, placed: placedNotes(res.parts, asRead, res.registration) };
+}
+
+/**
+ * What the viewer says of each part drawn other than its file has it (Phase 86): drawn half a millimetre or more from
+ * the file's point — on a pad of its land (the file gives pin 1, the part is drawn on its land's middle) or off them
+ * (the footprint's own origin) — and turned from the file's angle, by what.
+ */
+export function placedNotes(parts: Snapped[], input: SnapIn[], registration: { dx: number; dy: number }): Record<string, PlacedNote> {
+  const given = new Map(input.map((p) => [p.refDes, p]));
+  const out: Record<string, PlacedNote> = {};
+  const gap = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  for (const s of parts) {
+    const p = given.get(s.refDes);
+    if (!p || s.how !== "pads") continue;
+    const at = { x: p.x + registration.dx, y: p.y + registration.dy };
+    const note: PlacedNote = {};
+    if (Math.hypot(at.x - s.x, at.y - s.y) >= 0.5 && s.land?.length) note.point = s.land.some((q) => Math.abs(at.x - q.x) <= (q.w ?? 1) / 2 + 0.05 && Math.abs(at.y - q.y) <= (q.h ?? 1) / 2 + 0.05) ? "pin" : "origin";
+    if (gap(s.rotation, p.rotation) >= 1) note.turn = s.by ?? "pins";
+    if (note.point || note.turn) out[s.refDes] = note;
+  }
+  return out;
 }
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});

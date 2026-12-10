@@ -245,7 +245,9 @@ export function matchLine(line: ScrubbedLine, catalog: Catalog): MatchResult {
   const best = Math.max(0, ...candidates.map((c) => c.confidence));
   // A line that names its part gets equivalents as suggestions; a line with a value and a package only (no part
   // number) takes the best of them.
-  const named = !!line.mpn || !!line.altMpns?.length;
+  // Words in the part-number cell ("Size: …", "no specific part number") name no part, but say the customer meant one:
+  // equivalents are suggestions there too, never taken for the line.
+  const named = !!line.mpn || !!line.altMpns?.length || !!line.note;
   if (best < 90)
     candidates = [
       ...candidates,

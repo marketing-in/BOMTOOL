@@ -14,7 +14,22 @@ export const ISSUE_INFO: Record<string, { label: string; level: RiskLevel; help:
   MPN_SIZE_MISMATCH: { label: "MPN ≠ size", level: "red", help: "The part number is a different case size from the line's package." },
   MPN_SPEC_DIFF: { label: "MPN spec differs", level: "amber", help: "The part number has a wider tolerance or a lesser dielectric than the description asks for." },
   PACKAGE_CONFLICT: { label: "Package conflict", level: "red", help: "The description names one package and the package column another: one of them is not the part that fits the board. Ask which is right." },
-  GENERIC_MPN: { label: "No maker part number", level: "amber", help: "The part number is a name (\"TRANSFORMER\"), not a maker's part number: a custom part needs its drawing or specification, and no distributor sells it." },
+  GENERIC_MPN: {
+    label: "Custom / no part number",
+    level: "amber",
+    help: "The part-number cell holds words — a name (\"TRANSFORMER\"), a size, \"no specific part number\", \"custom part\" — and no column of the line gives a maker's part number, or the part is made to the customer's drawing. Nothing is sourced by those words: a custom part needs its drawing or specification, a generic one a part chosen for it.",
+  },
+  MPN_CONFLICT: {
+    label: "Two part numbers",
+    level: "red",
+    help: "The line's part-number columns, or its description, name different parts of one maker — more than a packing or lead-free ending apart (two microcontrollers, two tolerances). The part most of them give is read as the line's; ask the customer which is meant before anything is bought.",
+  },
+  MAKER_CONFLICT: { label: "Two makers", level: "amber", help: "The part-number cell names one maker and the maker column another, and the BoM has no second part-number column the other maker could belong to. Ask which maker's part is meant." },
+  REFDES_TO_RANGE: {
+    label: "Range or two ends?",
+    level: "amber",
+    help: "Designators written \"J3 to J5\" are read as one part between J3 and J5 — a cable's two ends — and the quantity agrees. If the customer meant J3, J4 and J5, the line is short of parts: ask which.",
+  },
 };
 
 /** An issue as stored: a code, or "CODE: what is wrong" (src/lib/bom/line-checks.ts). */

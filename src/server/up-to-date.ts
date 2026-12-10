@@ -8,6 +8,8 @@ import { loadAliasIndex, scoreRevision } from "@/server/bom-pipeline";
 import { syncManufacturers } from "@/server/knowledge-sync";
 import { SILK_READER, marksFromBoard, placeFromSilkscreen, silkRunOf } from "@/server/placement-silk";
 import { ALIGNER, ensureAligned } from "@/server/placement-align";
+import { measureEdgeAgain } from "@/server/board";
+import { BOARD_EDGE } from "@/lib/board/board-edge";
 import { getCache } from "@/server/sourcing/cache";
 import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
 
@@ -27,7 +29,10 @@ import { MANUFACTURERS } from "../../prisma/seed-data/manufacturers";
  *      A BoM that was itself made from its board (Gerbers only) keeps its lines and its parts as they are — they are
  *      the BoM — and gets only the board's marks from today's reader: fiducials, test points and bare pads, which are
  *      on no line (src/server/placement-silk.ts `marksFromBoard`);
- *   4. parts a file placed are set on their pads by the current aligner.
+ *   4. parts a file placed are set on their pads by the current aligner;
+ *   5. the board's size is measured again on its closed edge, from the layer drawings it kept, when the edge rule
+ *      (src/lib/board/board-edge.ts `BOARD_EDGE`) is newer than the one it was measured with — rails, notes and
+ *      dimension text drawn outside the board come out of its size, and so out of the bare-board price.
  *
  * It is plain code with fixed rules: nothing is asked of an AI, and nothing in it knows one board from another.
  * A BoM with nothing behind costs one small read. Run twice, the second run changes nothing.
@@ -38,8 +43,8 @@ type Db = PrismaClient;
 const DAY = 24 * 3600;
 const stampKey = (revisionId: string) => `bom-up-to-date:${revisionId}`;
 const ALL_KEY = "bom-up-to-date:all";
-/** What a BoM was last gone over with: the line checks and makers, the board reader (with the part knowledge) and the aligner. */
-const stampNow = (makers: number) => `${checksStamp(makers)}|${SILK_READER}.${ALIGNER}`;
+/** What a BoM was last gone over with: the line checks and makers, the board reader (with the part knowledge), the aligner and the board-edge rule. */
+const stampNow = (makers: number) => `${checksStamp(makers)}|${SILK_READER}.${ALIGNER}.e${BOARD_EDGE}`;
 
 /** Every maker and spelling the code knows, as the alias table holds them. */
 const SPELLINGS_IN_CODE = new Set(MANUFACTURERS.flatMap((m) => [m.name, ...(m.shortName ? [m.shortName] : []), ...m.aliases].map(normaliseManufacturerKey).filter(Boolean))).size;
@@ -61,12 +66,15 @@ async function makersKnown(db: Db): Promise<number> {
   return known;
 }
 
-/** `marks`: fiducials, test points and bare pads given to a BoM made from its own board (0 when none were, or it is no such BoM). */
-export type UpToDate = { revisionId: string; ran: boolean; lines: number; notes: number; placedAgain: boolean; marks: number };
+/**
+ * `marks`: fiducials, test points and bare pads given to a BoM made from its own board (0 when none were, or it is no
+ * such BoM). `resized`: the board's size changed when measured again on its edge.
+ */
+export type UpToDate = { revisionId: string; ran: boolean; lines: number; notes: number; placedAgain: boolean; marks: number; resized: boolean };
 
 /** Brings one BoM revision up to date. Never throws: a BoM that cannot be refreshed is shown as it is. */
 export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDate> {
-  const out: UpToDate = { revisionId, ran: false, lines: 0, notes: 0, placedAgain: false, marks: 0 };
+  const out: UpToDate = { revisionId, ran: false, lines: 0, notes: 0, placedAgain: false, marks: 0, resized: false };
   try {
     const cache = await getCache(db);
     const stamp = stampNow(await makersKnown(db));
@@ -104,6 +112,8 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
     // 3, 4 ── The board: each keeps the version of the reader and of the aligner that placed its parts.
     const board = await db.boardModel.findUnique({ where: { revisionId }, select: { source: true, alignment: true } });
     if (board?.source === "gerber") {
+      // 5 ── The board's size, on its edge (first: the parts are read and aligned in the frame it gives).
+      out.resized = await measureEdgeAgain(db, { revisionId });
       const run = silkRunOf(board.alignment);
       if (run && !run.error && run.version !== SILK_READER) out.placedAgain = !!(await placeFromSilkscreen(db, revisionId, { once: true }).catch((e) => (console.error(`[up-to-date] placing ${revisionId} again failed`, e), null)));
       // No kept reading: a BoM made from its own board. Its marks follow the reader; its lines and parts stay.
@@ -119,9 +129,9 @@ export async function bringUpToDate(db: Db, revisionId: string): Promise<UpToDat
 }
 
 /** Every BoM revision, one after another. For the administrator's run and for the list of BoMs. */
-export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; notes: number; placedAgain: number; marks: number }> {
+export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; refreshed: number; lines: number; notes: number; placedAgain: number; marks: number; resized: number }> {
   const revs = await db.bomRevision.findMany({ select: { id: true }, orderBy: { createdAt: "asc" } });
-  const sum = { revisions: revs.length, refreshed: 0, lines: 0, notes: 0, placedAgain: 0, marks: 0 };
+  const sum = { revisions: revs.length, refreshed: 0, lines: 0, notes: 0, placedAgain: 0, marks: 0, resized: 0 };
   for (const r of revs) {
     const res = await bringUpToDate(db, r.id);
     if (res.ran) sum.refreshed++;
@@ -129,6 +139,7 @@ export async function bringAllUpToDate(db: Db): Promise<{ revisions: number; ref
     sum.notes += res.notes;
     if (res.placedAgain) sum.placedAgain++;
     sum.marks += res.marks;
+    if (res.resized) sum.resized++;
   }
   return sum;
 }

@@ -9,7 +9,7 @@ import { callKey, markKey, type FootprintMatch, type RefResult } from "@/lib/boa
 import { PLACEMENT_KIND_LABEL } from "@/lib/board/placement-class";
 
 export type Level = "green" | "amber" | "red";
-export type MismatchKey = "board" | "footprint" | "not-on-board" | "not-in-bom" | "value" | "part" | "check" | "qty" | "mpn" | "refdes" | "duplicate";
+export type MismatchKey = "board" | "footprint" | "not-on-board" | "not-in-bom" | "value" | "part" | "check" | "qty" | "conflict" | "mpn" | "refdes" | "duplicate";
 
 /**
  * One mismatch. `key`: where a reviewer's "not a problem" is stored — the Validation page's own flag key
@@ -62,7 +62,18 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
     ask: "The BoM names no package or one we cannot compare, the footprint is named for another kind of part, or a catalogue match not yet confirmed has another package. Look at the pad on the board drawing and confirm the part fits.",
     count: (n) => `${plural(n, "footprint")} to confirm by eye`,
   },
-  qty: { title: "Quantity does not match designators", level: "amber", ask: "The line's quantity and its designator count disagree. Ask which is right.", count: (n) => `${plural(n, "quantity", "quantities")} ${n === 1 ? "does" : "do"} not match the designators` },
+  qty: {
+    title: "Quantity does not match designators",
+    level: "amber",
+    ask: "The line's quantity and its designator count disagree, or its designators can be read two ways (\"J3 to J5\": one cable between J3 and J5, or J3, J4 and J5). Ask which is right — test points and other marks included: they are not bought, but the BoM still contradicts itself.",
+    count: (n) => `${plural(n, "quantity", "quantities")} ${n === 1 ? "does" : "do"} not match the designators`,
+  },
+  conflict: {
+    title: "Two part numbers on one line",
+    level: "red",
+    ask: "The line's part-number columns, or its description, name two parts of one maker — more than a packing ending apart — or the part-number cell and the maker column name two makers. One of them would be bought silently: ask the customer which is meant.",
+    count: (n) => `${plural(n, "line")} ${n === 1 ? "names" : "name"} two part numbers or makers`,
+  },
   mpn: { title: "Part number disagrees with its description", level: "red", ask: "What gets bought is not what the designer described (another value, rating or package, or no maker part number at all). Settle it before the order goes out.", count: (n) => `${plural(n, "part number")} ${n === 1 ? "disagrees" : "disagree"} with the description` },
   refdes: { title: "Designator claimed twice", level: "red", ask: "One position has two parts. Ask which line it belongs to.", count: (n) => `${plural(n, "designator")} claimed twice` },
   duplicate: { title: "Same part number on several lines", level: "amber", ask: "Probably fine, but merging the lines avoids double kitting.", count: (n) => `${plural(n, "part number")} on several lines` },
@@ -71,7 +82,7 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
 /** The package a designator's line stands for, with whose it is: the BoM's own, or the matched catalogue part's. */
 const linePkg = (r: Pick<RefResult, "bomPkg" | "partPkg">, none: string) => (r.bomPkg ? `BoM ${r.bomPkg}` : r.partPkg ? `matched part ${r.partPkg}` : `BoM ${none}`);
 
-const ORDER: MismatchKey[] = ["board", "footprint", "value", "not-on-board", "not-in-bom", "mpn", "refdes", "qty", "part", "check", "duplicate"];
+const ORDER: MismatchKey[] = ["board", "footprint", "value", "not-on-board", "not-in-bom", "conflict", "mpn", "refdes", "qty", "part", "check", "duplicate"];
 const RED_MPN = new Set(["MPN_VALUE_MISMATCH", "MPN_VOLTAGE_LOW", "MPN_SIZE_MISMATCH"]);
 
 export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], accepted: Map<string, string | null> = new Map()): Mismatches {
@@ -122,10 +133,12 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], a
     for (const stored of l.issues) {
       const { code, detail, info } = readIssue(stored);
       const base = { ref: null, lineNo: l.lineNo, mpn: l.mpn, key: `part:${l.lineNo}-${code}` };
-      if (code === "QTY_REFDES_MISMATCH" || code === "MISSING_QTY") {
+      if (code === "QTY_REFDES_MISMATCH" || code === "MISSING_QTY" || code === "REFDES_TO_RANGE") {
+        // The line's own words when it has them: the quantity as the BoM writes it ("0.05"), or both readings of "to".
         const refs = boardRefs(l.refDes).length;
-        add("qty", { ...base, detail: code === "MISSING_QTY" ? "no quantity and no designators" : `quantity ${l.qtyPerBoard} · ${plural(refs, "designator")}` }, code === "MISSING_QTY" ? "red" : "amber");
-      } else if (code.startsWith("MPN_") || code === "PACKAGE_CONFLICT" || code === "GENERIC_MPN") add("mpn", { ...base, detail: detail ?? info?.help ?? code }, RED_MPN.has(code) || code === "PACKAGE_CONFLICT" ? "red" : "amber");
+        add("qty", { ...base, detail: code === "MISSING_QTY" ? "no quantity and no designators" : (detail ?? `quantity ${l.qtyPerBoard} · ${plural(refs, "designator")}`) }, code === "MISSING_QTY" ? "red" : "amber");
+      } else if (code === "MPN_CONFLICT" || code === "MAKER_CONFLICT") add("conflict", { ...base, detail: detail ?? info?.help ?? code }, code === "MPN_CONFLICT" ? "red" : "amber");
+      else if (code.startsWith("MPN_") || code === "PACKAGE_CONFLICT" || code === "GENERIC_MPN") add("mpn", { ...base, detail: detail ?? info?.help ?? code }, RED_MPN.has(code) || code === "PACKAGE_CONFLICT" ? "red" : "amber");
       else if (code === "DUPLICATE_MPN") add("duplicate", { ...base, detail: `${l.mpn ?? "this part"} is on another line too` });
     }
     // The designators the board can carry: a remark in the cell ("R20 - Extra") is not one, and two lines that
@@ -144,7 +157,7 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], a
     key: k,
     title: GROUPS[k].title,
     ask: GROUPS[k].ask,
-    level: k === "qty" || k === "mpn" || k === "refdes" || k === "value" || k === "board" ? (levels.get(k) ?? GROUPS[k].level) : GROUPS[k].level,
+    level: k === "qty" || k === "mpn" || k === "conflict" || k === "refdes" || k === "value" || k === "board" ? (levels.get(k) ?? GROUPS[k].level) : GROUPS[k].level,
     items: items.get(k)!,
   }));
   const total = groups.reduce((s, g) => s + g.items.length, 0);

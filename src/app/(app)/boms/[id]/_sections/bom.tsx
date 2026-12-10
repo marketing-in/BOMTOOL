@@ -26,6 +26,8 @@ import { JobSpecPanel } from "@/components/bom/job-spec-panel";
 import { blockedByLine, jobInEffect, readJobSpec } from "@/lib/bom/job-spec";
 import { manualOpsInRoute } from "@/lib/ops/route";
 import { routeOf } from "@/server/lines";
+import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
+import type { ColumnMapping } from "@/lib/bom/fields";
 
 
 export default async function BomSection({ id }: { id: string }) {
@@ -85,12 +87,15 @@ export default async function BomSection({ id }: { id: string }) {
     altsFor.set(a.partId, list);
   }
 
+  const mapping = Array.isArray(rev.columnMapping) ? (rev.columnMapping as ColumnMapping) : null;
+  const header = revisionHeader(rev);
   const rows: GridRow[] = lines.map((l) => {
     const p = l.part;
     return {
       id: l.id,
       lineNo: l.lineNo,
       rawMpn: l.rawMpn,
+      readMpn: linePartNumber(l, mapping, { header }).mpn,
       partId: l.partId,
       partMpn: p?.mpn ?? null,
       manufacturer: p?.manufacturer.name ?? null,

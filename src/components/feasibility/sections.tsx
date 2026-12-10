@@ -4,7 +4,7 @@ import type { Feasibility } from "@/server/feasibility";
 import { calendarDays, weekLabel, type WorkWeek } from "@/lib/ops/work-calendar";
 import { WorkWeekPicker } from "@/components/ops/work-week-picker";
 import { GROUP_LABEL, type CostGroup } from "@/lib/costing/quote";
-import { coverageLabel, priceShown, type Coverage } from "@/lib/costing/components";
+import { coverageLabel, priceShown, saidShown, shownPrices, type Coverage } from "@/lib/costing/components";
 import { materialText } from "@/lib/costing/lead";
 import type { Currency } from "@/lib/currency";
 import { PASTE_SOURCE_LABEL } from "@/lib/feasibility/paste";
@@ -308,9 +308,10 @@ export function CostFold({ f, m, open, currency }: Priced) {
   const cov = f.quote.coverage;
   // Left-overs from minimum orders are charged in the Components group here; the Components step shows the cost without them.
   const leftOvers = f.quote.rows.find((r) => r.key === "moq")?.perBoard ?? 0;
-  const shown = (v: number, exact: (x: number) => string) => priceShown(v, cov, currency, exact);
+  // The board, the lot, the one-off, the GST and the total: one group that adds up (accuracy report defect 7).
+  const price = shownPrices(f.quote, f.build.rates.gstPct, cov, currency);
   return (
-    <Fold id="cost" open={open} icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${shown(f.quote.lotPrice, m.whole)} the lot + ${m.whole(f.quote.nreTotal)} one-off, ex-GST`} figure={shown(f.quote.unitPrice, m.unit)} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
+    <Fold id="cost" open={open} icon={Banknote} title={`Cost of one board at ${qtyLabel(f.qty)}`} note={`${saidShown(price, "lot")} the lot + ${saidShown(price, "nre")} one-off, ex-GST`} figure={saidShown(price, "unit", { unit: true })} visual={<SegBar segs={segs} label="Cost of one board by group" legend={false} />}>
       <div className="px-4 py-3">
         <SegBar segs={segs} label="Cost of one board by group" thick />
         {consumables > 0 ? <p className="mt-2 text-xs text-muted-foreground">Assembly includes solder paste {m.unit(consumables)}.</p> : null}
@@ -326,13 +327,13 @@ export function CostFold({ f, m, open, currency }: Priced) {
       </div>
       <div className="flex items-center justify-between gap-3 border-t px-4 py-2 text-sm font-medium">
         <span>Price a board, ex-GST</span>
-        <span className="num">{shown(f.quote.unitPrice, m.unit)}</span>
+        <span className="num">{saidShown(price, "unit", { unit: true })}</span>
       </div>
       <dl className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
-        <Fact label="Lot" value={shown(f.quote.lotPrice, m.whole)} />
-        <Fact label="One-off (NRE)" value={m.whole(f.quote.nreTotal)} />
-        <Fact label={`GST ${f.build.rates.gstPct} %`} value={shown(f.quote.gst, m.whole)} />
-        <Fact label="Total to the client" value={shown(f.quote.total, m.whole)} />
+        <Fact label="Lot" value={saidShown(price, "lot")} />
+        <Fact label="One-off (NRE)" value={saidShown(price, "nre")} />
+        <Fact label={`GST ${f.build.rates.gstPct} %`} value={saidShown(price, "gst")} />
+        <Fact label="Total to the client" value={saidShown(price, "total")} />
       </dl>
     </Fold>
   );
@@ -462,7 +463,10 @@ export function ExpensesFold({ f, m, currency }: Priced) {
   const covAt = (qty: number): Coverage | null => f.build.quotes.find((q) => q.qty === qty)?.coverage ?? null;
   const cov = covAt(x.qty);
   const at = (qty: number) => (v: number, exact: (x: number) => string) => priceShown(v, covAt(qty), currency, exact);
-  const shown = at(x.qty);
+  // What we charge — a board, the lot, the invoice and the total with GST — as one group that adds up (accuracy
+  // report defect 7); what we spend likewise: a board × the quantity is the lot.
+  const price = shownPrices({ unitPrice: x.perBoard.price, qty: x.qty, nreTotal: x.nre }, f.build.rates.gstPct, cov, currency);
+  const spend = shownPrices({ unitPrice: x.perBoard.spend + x.unchargedLot / x.qty, qty: x.qty, nreTotal: 0 }, 0, cov, currency);
   const pctOf = (perBoard: number) => (x.perBoard.price > 0 ? (perBoard / x.perBoard.price) * 100 : 0);
   const work = pctOf(x.perBoard.consumables + x.perBoard.process);
   const segs: Seg[] = [
@@ -477,13 +481,13 @@ export function ExpensesFold({ f, m, currency }: Priced) {
       id="expenses"
       icon={Wallet}
       title={`What we spend and what we charge — ${qtyLabel(f.qty)}`}
-      note={`Spend ${shown(x.lot.spend + x.unchargedLot, m.whole)} · charge ${shown(x.lot.price, m.whole)}, ex-GST${cov?.unpriced ? ` · ${coverageLabel(cov)}` : ""}`}
+      note={`Spend ${saidShown(spend, "lot")} · charge ${saidShown(price, "lot")}, ex-GST${cov?.unpriced ? ` · ${coverageLabel(cov)}` : ""}`}
       figure={<span className={TONE[keptTone].text}>{p1(x.keptPct)} left</span>}
       visual={<SegBar segs={segs} label="Of the price" legend={false} />}
     >
       <dl className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
-        <MoneyTile label="We spend on the lot" value={shown(x.lot.spend + x.unchargedLot, m.whole)} hint={`${shown(x.perBoard.spend + x.unchargedLot / x.qty, m.unit)} a board — material ${p1(x.materialPctOfPrice)} of the price`} />
-        <MoneyTile label="We charge for the lot" value={shown(x.lot.price, m.whole)} hint={`${shown(x.perBoard.price, m.unit)} a board, plus ${m.whole(x.nre)} one-off at cost`} />
+        <MoneyTile label="We spend on the lot" value={saidShown(spend, "lot")} hint={`${saidShown(spend, "unit", { unit: true })} a board — material ${p1(x.materialPctOfPrice)} of the price`} />
+        <MoneyTile label="We charge for the lot" value={saidShown(price, "lot")} hint={`${saidShown(price, "unit", { unit: true })} a board, plus ${saidShown(price, "nre")} one-off at cost`} />
         <MoneyTile label="Left after expenses" value={m.whole(x.keptLot)} hint={`${p1(x.keptPct)} of the price: margin ${m.whole(x.lot.margin)} + handling allowance ${m.whole(x.lot.handling)}${x.unchargedLot ? ` − ${m.whole(x.unchargedLot)} not charged` : ""}`} tone={keptTone} />
         <MoneyTile label="Paid out before we are paid" value={m.whole(x.cashOut)} hint="Material and one-off tooling bought ahead of delivery" />
       </dl>
@@ -546,16 +550,16 @@ export function ExpensesFold({ f, m, currency }: Priced) {
             </tr>
             <tr className="font-medium">
               <td className="px-4 py-2">Price to the customer, ex-GST</td>
-              <td className="num px-4 py-2 text-right">{shown(x.perBoard.price, m.unit)}</td>
-              <td className="num px-4 py-2 text-right">{shown(x.lot.price, m.whole)}</td>
+              <td className="num px-4 py-2 text-right">{saidShown(price, "unit", { unit: true })}</td>
+              <td className="num px-4 py-2 text-right">{saidShown(price, "lot")}</td>
               <td className="num px-4 py-2 text-right">100 %</td>
             </tr>
           </tbody>
         </table>
       </div>
       <dl className="grid grid-cols-2 gap-px border-t bg-border lg:grid-cols-4">
-        <Fact label="Invoice: lot + one-off" value={shown(x.invoice, m.whole)} />
-        <Fact label={`With GST ${f.build.rates.gstPct} %`} value={shown(x.total, m.whole)} />
+        <Fact label="Invoice: lot + one-off" value={saidShown(price, "invoice")} />
+        <Fact label={`With GST ${f.build.rates.gstPct} %`} value={saidShown(price, "total")} />
         {x.whatIf.map((w) => (
           <Fact key={w.materialUpPct} label={`Left if material costs ${w.materialUpPct} % more`} value={`${m.whole(w.keptLot)} · ${p1(w.keptPct)}`} />
         ))}

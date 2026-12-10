@@ -11,7 +11,7 @@ export type BoardBox = { x: number; y: number; w: number; h: number };
 export const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
 
 /** The outer layers of a board as drawings, and the board's extent, from a Gerber zip / rar / folder / list of files. */
-export async function loadBoard(path: string | string[]): Promise<{ layers: Layer[]; box: BoardBox; files: string[]; notes: string[] }> {
+export async function loadBoard(path: string | string[]): Promise<{ layers: Layer[]; box: BoardBox; edge?: { from: string } | null; files: string[]; notes: string[] }> {
   const { openArchives } = await import("@/lib/board/archive");
   const { sortBoardFiles } = await import("@/lib/board/upload");
   const { renderGerbers } = await import("@/server/board");
@@ -19,7 +19,7 @@ export async function loadBoard(path: string | string[]): Promise<{ layers: Laye
   const files = await openArchives(paths.map((p) => ({ name: basename(p), bytes: new Uint8Array(readFileSync(p)) })));
   const sorted = sortBoardFiles(files);
   if (!sorted.gerbers.length) throw new Error("No Gerber or drill layers among the files.");
-  const { artwork } = await renderGerbers(sorted.gerbers, { maskColor: "green", finish: "ENIG" });
+  const { artwork, edge } = await renderGerbers(sorted.gerbers, { maskColor: "green", finish: "ENIG" });
   if (!artwork.box) throw new Error("The Gerbers gave no board outline or extent.");
-  return { layers: (artwork.layers as Layer[]).filter((l) => l.side !== "inner"), box: artwork.box, files: sorted.gerbers.map((g) => g.name), notes: sorted.notes };
+  return { layers: (artwork.layers as Layer[]).filter((l) => l.side !== "inner"), box: artwork.box, edge, files: sorted.gerbers.map((g) => g.name), notes: sorted.notes };
 }

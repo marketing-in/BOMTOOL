@@ -11,7 +11,7 @@ import { n1 } from "@/components/feasibility/format";
 import { QuantitiesForm, RatesForm } from "@/components/build/build-forms";
 import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { moneyIn, qtyLabel } from "@/components/build/format";
-import { coverageLabel, priceShown } from "@/lib/costing/components";
+import { coverageLabel, saidShown, shownPrices } from "@/lib/costing/components";
 import { deliveryText, materialTile, notKnownText, shortSaid } from "@/lib/costing/lead";
 import { Fold } from "@/components/viz/fold";
 import { IPC_CLASSES, SOLDER_PROCESSES } from "@/knowledge/process-class";
@@ -44,8 +44,9 @@ export default async function EstimateSection({ id, searchParams }: { id: string
   const box = f.build.box.chosen;
   const p = { f, m, id, currency };
   const cov = q.coverage;
-  // A price with unpriced lines in it is a floor: "from ₹12,000", not ₹12,345.67 — and "from $130" in dollars.
-  const shown = (v: number, exact: (x: number) => string) => priceShown(v, cov, currency, exact);
+  // A price with unpriced lines in it is a floor: "from ₹12,000", not ₹12,345.67 — and "from $130" in dollars. The
+  // board, the lot, the one-off, the GST and the total are shown as one group that adds up (accuracy report defect 7).
+  const price = shownPrices(q, f.build.rates.gstPct, cov, currency);
   const tile = materialTile(mat);
   const partial = !!cov?.unpriced;
   // What the BoM's process, IPC class and manual operations put in this price, row by row (fix workbook RC-12): every
@@ -73,7 +74,7 @@ export default async function EstimateSection({ id, searchParams }: { id: string
           className="rounded-none border-0"
           icon={Banknote}
           label="Price a board"
-          value={shown(q.unitPrice, m.unit)}
+          value={saidShown(price, "unit", { unit: true })}
           tone={partial ? "amber" : "plain"}
           note={cov ? `${coverageLabel(cov)} · ex-GST` : "ex-GST"}
           info={
@@ -85,8 +86,8 @@ export default async function EstimateSection({ id, searchParams }: { id: string
             ) : undefined
           }
         />
-        <Kpi className="rounded-none border-0" icon={Package} label={`Lot of ${qtyLabel(f.qty)}`} value={shown(q.lotPrice, m.whole)} tone={partial ? "amber" : "plain"} note={`${shown(q.total, m.whole)} with GST`} />
-        <Kpi className="rounded-none border-0" icon={Wrench} label="One-off (NRE)" value={m.whole(q.nreTotal)} />
+        <Kpi className="rounded-none border-0" icon={Package} label={`Lot of ${qtyLabel(f.qty)}`} value={saidShown(price, "lot")} tone={partial ? "amber" : "plain"} note={`${saidShown(price, "total")} with GST`} />
+        <Kpi className="rounded-none border-0" icon={Wrench} label="One-off (NRE)" value={saidShown(price, "nre")} />
         {/* Two times, never one number: the days the lot is on our lines, and the wait for its material. */}
         <Kpi className="rounded-none border-0" icon={Clock} label="On the line" value={days} unit={`working day${days === 1 ? "" : "s"}`} note={`${n1(cap.totalShifts)} shifts`} />
         <Kpi

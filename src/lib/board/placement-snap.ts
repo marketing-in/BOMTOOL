@@ -61,6 +61,8 @@ export type Snapped = {
   moved: number;
   /** Turned 90° to lie along its pads. */
   turned: boolean;
+  /** What settled which way round it is drawn, when `turnToPins` had to choose (absent: the file's angle stood). */
+  by?: TurnBy;
   copper: CopperRead | null;
   /** The pads of the land it stands on (not kept): what its own pins are turned onto (`turnToPins`). */
   land?: LandPad[];
@@ -907,28 +909,54 @@ const ON_PAD = 0.35;
  */
 export type PinsAt = (refDes: string, copper: CopperRead | null) => { pins: { x: number; y: number }[]; key: string } | null;
 
+/** What settled which way round a part is drawn, when the aligner had to choose (`turnToPins`). */
+export type TurnBy =
+  /** Only one turn stands its own pins on the land's pads. */
+  | "pins"
+  /** The one pad unlike the others (a square pad among round ones) takes pin 1. */
+  | "pin-1 pad"
+  /** A polarity mark the silkscreen reading read by the part (a "+", a dot, a diode's bar). */
+  | "silkscreen"
+  /** The file's own point stands on one pad of the land: the footprint's origin, pin 1. */
+  | "file pin 1"
+  /** Turned as the parts drawn alike on that side were turned by those signs. */
+  | "like its kind"
+  /** Nothing said: the turn nearest the file's own angle. */
+  | "file";
+
 /**
- * A part on its land whose own pins miss the pads (Phase 80). A placement file's rotation is in its CAD library's
- * frame: whether a radial can's leads, an SOIC's rows or a TO-220's pins lie along 0° is the library's choice, and
- * libraries differ (PADS, Allegro, Altium, KiCad). Where the land is near square (a round can, an SOIC-8) the snap
- * cannot tell from the pads' extent which way the part lies, and the later stages keep the file's angle. So, last:
- * the body the viewer will draw is laid on its land at each quarter turn — and, as `seatByPins` does for the
- * silkscreen's placements, shifted so a pin stands on a pad — and the turn with the most pins on copper is taken.
- *
- * Several turns seat it alike (a two-lead part, a symmetric IC): the pad that differs from the others (a square pad
- * 1 among round ones) takes the first pin; else the way round the silkscreen reading set the part; else the turn
- * most parts of the same body on the same side were given by those signs (one footprint, one library zero); else the
- * file's own angle, then a quarter turn. A part already on its pads, or that no turn seats, is left as it is.
+ * Where the file puts each part's point, lined up with the board, when the board's file gives pin 1 (`readFileAngles`
+ * `pin1`): the pad of its land that point stands on is pin 1.
  */
-export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hints: Map<string, number> = new Map()): Snapped[] {
+export type TurnSigns = { pin1At?: Map<string, { x: number; y: number }> };
+
+/**
+ * A part on its land, turned until its own pins stand on the pads and pin 1 where the board or the file says
+ * (Phases 80, 87). A placement file's rotation is in its CAD library's frame: whether a radial can's leads, an SOIC's
+ * rows or a TO-220's pins lie along 0° is the library's choice, and libraries differ (PADS, Allegro, Altium, KiCad).
+ * Where the land is near square (a round can, an SOIC-8) the snap cannot tell from the pads' extent which way the part
+ * lies, and the later stages keep the file's angle. So, last: the body the viewer will draw is laid on its land at
+ * each quarter turn — and, as `seatByPins` does for the silkscreen's placements, shifted so a pin stands on a pad —
+ * and the turn with the most pins on copper is taken.
+ *
+ * Several turns seat it alike (a two-lead part, a symmetric IC): the signs say which, in this order — the pad that
+ * differs from the others (a square pad 1 among round ones) takes the first pin; a polarity mark the silkscreen
+ * reading read by it (`hints`: only turns the reading settled by a sign, never its bare axis); the file's own point,
+ * when it stands on one pad of the land and the board's file gives pin 1 (`signs.pin1At`). A part that already
+ * seats is turned only by such a sign — never by a guess, so with no sign the file's angle keeps the half-turn. A part
+ * that does not seat and has no sign: the turn most parts of the same body on the same side were given by those signs
+ * (one footprint, one library zero); else the file's own angle, then a quarter turn anticlockwise. A part that no turn
+ * seats is left as it is. `by` on the result says which of these settled it.
+ */
+export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hints: Map<string, number> = new Map(), signs: TurnSigns = {}): Snapped[] {
   const given = new Map(input.map((p) => [p.refDes, p]));
   const rad = (deg: number) => (deg * Math.PI) / 180;
   const sameAngle = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180) < 1;
-  type Option = { rotation: number; x: number; y: number; s: number; d: number; pin1: boolean; hint: boolean };
+  type Option = { rotation: number; x: number; y: number; s: number; d: number; pin1: boolean; hint: boolean; point: boolean };
   type Plan = { s: Snapped; land: CopperPad[]; tied: Option[]; key: string; file: number };
   const plans: Plan[] = [];
   const votes = new Map<string, Map<number, number>>();
-  const decided = new Map<string, Option>();
+  const decided = new Map<string, Option & { by: TurnBy }>();
   const vote = (key: string, file: number, o: Option) => {
     const m = votes.get(key) ?? new Map<number, number>();
     const delta = norm(Math.round(o.rotation - file));
@@ -955,11 +983,18 @@ export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hi
     if (!drawn || drawn.pins.length < 2 || drawn.pins.length > 80) continue;
     const good = (v: number) => (drawn.pins.length <= 2 ? v === 1 : v >= 0.8);
     const now = share(lay(drawn.pins, s.rotation), s.x, s.y);
-    if (good(now)) continue;
     // The pad unlike the others: one square pad among round ones (pin 1, the + lead).
     const square = land.filter((q) => q.shape === "rect");
     const odd = square.length === 1 && land.every((q) => q === square[0] || q.shape === "round") ? square[0] : null;
     const xs = land.map((q) => q.x), ys = land.map((q) => q.y);
+    // The pad the file's own point stands on, when that is not the land's middle (a centroid on a middle pad).
+    const at = signs.pin1At?.get(s.refDes);
+    const mid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    const pointPad = at && Math.hypot(at.x - mid.x, at.y - mid.y) >= 0.5 ? (land.find((q) => Math.abs(at.x - q.x) <= q.w / 2 + 0.05 && Math.abs(at.y - q.y) <= q.h / 2 + 0.05) ?? null) : null;
+    const hint = hints.get(s.refDes);
+    const signed = !!odd || hint !== undefined || !!pointPad;
+    // Seated, and nothing on the board or in the file says which way round: the file's angle stands.
+    if (good(now) && !signed) continue;
     const reach = Math.max(4, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2);
     const options: Option[] = [];
     const turns = [0, 90, 180, 270].map((t) => norm(s.rotation + t));
@@ -994,19 +1029,33 @@ export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hi
             if (v > best.s + 1e-9 || (Math.abs(v - best.s) < 1e-9 && d < best.d)) best = { s: v, d, x: cx, y: cy };
           }
       const first = pts[0];
-      options.push({ rotation, x: best.x, y: best.y, s: best.s, d: best.d, pin1: !!odd && padAt(best.x + first.x, best.y + first.y) === odd, hint: hints.has(s.refDes) && sameAngle(hints.get(s.refDes)!, rotation) });
+      const onFirst = padAt(best.x + first.x, best.y + first.y);
+      options.push({ rotation, x: best.x, y: best.y, s: best.s, d: best.d, pin1: !!odd && onFirst === odd, hint: hint !== undefined && sameAngle(hint, rotation), point: !!pointPad && onFirst === pointPad });
     }
+    if (!options.length) continue;
     const top = Math.max(...options.map((o) => o.s));
-    if (!good(top) || top < now + 0.25) continue;
-    const full = options.filter((o) => o.s >= top - 1e-9);
+    const seated = good(now);
+    if (!good(top) || (!seated && top < now + 0.25)) continue;
+    // Seated as it stands: only the turns that seat as well, where it stands, are a choice; the signs pick among them.
+    const full = seated ? options.filter((o) => o.s >= now - 1e-9 && o.d <= 0.3) : options.filter((o) => o.s >= top - 1e-9);
     const near = Math.min(...full.map((o) => o.d));
     let tied = full.filter((o) => o.d <= near + 0.3);
-    // The signs on the board, in turn: the odd pad takes pin 1; the silkscreen reading's own turn.
-    if (tied.some((o) => o.pin1)) tied = tied.filter((o) => o.pin1);
-    if (tied.length > 1 && tied.some((o) => o.hint)) tied = tied.filter((o) => o.hint);
+    let by: TurnBy = "pins";
+    // The signs, in turn: the odd pad takes pin 1; the silkscreen's mark; the file's own pin-1 point.
+    if (tied.length > 1 && tied.some((o) => o.pin1)) [tied, by] = [tied.filter((o) => o.pin1), "pin-1 pad"];
+    if (tied.length > 1 && tied.some((o) => o.hint)) [tied, by] = [tied.filter((o) => o.hint), "silkscreen"];
+    if (tied.length > 1 && tied.some((o) => o.point)) [tied, by] = [tied.filter((o) => o.point), "file pin 1"];
     const key = `${side}|${drawn.key}|${drawn.pins.length}`;
+    if (seated) {
+      // No sign took the part off the way it stands: it stays as the file has it.
+      if (by === "pins" || tied.some((o) => sameAngle(o.rotation, s.rotation))) continue;
+      const pick = [...tied].sort((a, b) => a.d - b.d)[0];
+      decided.set(s.refDes, { ...pick, by });
+      vote(key, file.rotation, pick);
+      continue;
+    }
     if (tied.length === 1) {
-      decided.set(s.refDes, tied[0]);
+      decided.set(s.refDes, { ...tied[0], by });
       vote(key, file.rotation, tied[0]);
     } else plans.push({ s, land, tied, key, file: file.rotation });
   }
@@ -1017,10 +1066,9 @@ export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hi
   for (const p of plans) {
     const m = votes.get(p.key);
     const usual = m ? [...m].sort((a, b) => b[1] - a[1])[0][0] : null;
-    const pick =
-      (usual !== null ? p.tied.find((o) => delta(o, p.file) === usual) : undefined) ??
-      [...p.tied].sort((a, b) => away(delta(a, p.file)) - away(delta(b, p.file)) || delta(a, p.file) - delta(b, p.file))[0];
-    decided.set(p.s.refDes, pick);
+    const like = usual !== null ? p.tied.find((o) => delta(o, p.file) === usual) : undefined;
+    const pick = like ?? [...p.tied].sort((a, b) => away(delta(a, p.file)) - away(delta(b, p.file)) || delta(a, p.file) - delta(b, p.file))[0];
+    decided.set(p.s.refDes, { ...pick, by: like ? "like its kind" : "file" });
   }
   return parts.map((s) => {
     const o = decided.get(s.refDes);
@@ -1034,8 +1082,77 @@ export function turnToPins(parts: Snapped[], input: SnapIn[], pinsAt: PinsAt, hi
       rotation: norm(o.rotation),
       moved: r3(s.moved + o.d),
       turned: s.turned || turned,
+      by: o.by,
       // Its copper read along its new length (a quarter turn swaps along and across).
       copper: turned ? (readCopper(land, rad(given.get(s.refDes)?.side === "BOTTOM" ? -o.rotation : o.rotation)) ?? s.copper) : s.copper,
     };
   });
+}
+
+// ───────────────────────────── How the file writes its angles ─────────────────────────────
+
+/** How a side's angles are read: as written, a half-turn round, or turning the other way (negated). */
+export type AngleRule = "as-is" | "half" | "negate" | "negate-half";
+const RULES: AngleRule[] = ["as-is", "half", "negate", "negate-half"];
+export const applyAngle = (rule: AngleRule, deg: number) => norm(rule === "half" ? deg + 180 : rule === "negate" ? -deg : rule === "negate-half" ? 180 - deg : deg);
+
+/**
+ * What a placement file's own pin-1 points say about its angles (Phase 86). A two-pad part whose file point stands on
+ * one of its two pads, not between them, is given by that pad: the footprint's origin, pin 1 (PADS, Allegro and many
+ * libraries put a leaded part's origin on pin 1). Laid at the file's angle the way the viewer lays it (pin 1 at the
+ * body's −x end; a bottom part mirrored and turning the other way), its pin 1 should land on that pad.
+ *
+ * - `pin1`: on the top side it does, for clearly most such parts (≥ 80 % of at least five): the file's points are pin
+ *   1, and the file's angles mean what the viewer means by them.
+ * - `BOTTOM`: CAD tools mirror a bottom part about different axes, and write its angle as seen from either face; the
+ *   readings are a half-turn apart, or turn the other way (a PADS report was found a half-turn from the viewer's). The rule — as written, a half-turn round, or negated — under which clearly most
+ *   of the bottom side's pin-1 points land on pin 1. Only when the top confirms the points are pin 1 (otherwise a
+ *   half-turn could be the library's zero, not the mirror) and only one reading answers for the side's parts.
+ *
+ * A part the land lies across at the file's angle (a library whose zero is a quarter turn from ours) says nothing of
+ * the half-turn and is not counted. Pure.
+ */
+export function readFileAngles(parts: Snapped[], input: SnapIn[], registration: { dx: number; dy: number }): { pin1: boolean; BOTTOM: AngleRule; counts: { TOP: [number, number]; BOTTOM: [number, number] } } {
+  const given = new Map(input.map((p) => [p.refDes, p]));
+  type Seen = { side: "TOP" | "BOTTOM"; file: number; dir: number };
+  const seen: Seen[] = [];
+  for (const s of parts) {
+    if (s.how !== "pads" || s.land?.length !== 2) continue;
+    const p = given.get(s.refDes);
+    if (!p) continue;
+    const at = { x: p.x + registration.dx, y: p.y + registration.dy };
+    const [a, b] = s.land;
+    const on = (q: LandPad) => Math.abs(at.x - q.x) <= (q.w ?? 1) / 2 + 0.05 && Math.abs(at.y - q.y) <= (q.h ?? 1) / 2 + 0.05;
+    const anchor = on(a) && !on(b) ? a : on(b) && !on(a) ? b : null;
+    if (!anchor || Math.hypot(a.x - b.x, a.y - b.y) < 0.5) continue;
+    const other = anchor === a ? b : a;
+    seen.push({ side: p.side, file: p.rotation, dir: (Math.atan2(anchor.y - other.y, anchor.x - other.x) * 180) / Math.PI });
+  }
+  // Where the viewer puts pin 1 of a two-pin body drawn at `deg`, seen from above: its −x end, a bottom part mirrored.
+  const pinOne = (side: "TOP" | "BOTTOM", deg: number) => (side === "BOTTOM" ? 180 - deg : deg + 180);
+  const gap = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  const tally = (side: "TOP" | "BOTTOM", rule: AngleRule): [number, number] => {
+    let agree = 0, counted = 0;
+    for (const e of seen.filter((x) => x.side === side)) {
+      const g = gap(pinOne(side, applyAngle(rule, e.file)), e.dir);
+      // Along the land's axis one way or the other; across it says nothing of the half-turn.
+      if (g <= 30) agree++;
+      else if (g < 150) continue;
+      counted++;
+    }
+    return [agree, counted];
+  };
+  const clear = ([agree, counted]: [number, number]) => counted >= 5 && agree >= 0.8 * counted;
+  const top = tally("TOP", "as-is");
+  const pin1 = clear(top);
+  const bottomAsIs = tally("BOTTOM", "as-is");
+  let BOTTOM: AngleRule = "as-is";
+  if (pin1 && !clear(bottomAsIs)) {
+    const fit = RULES.filter((r) => r !== "as-is" && clear(tally("BOTTOM", r)));
+    // Two readings that answer alike for the evidence but not for every bottom part (all the evidence on one axis):
+    // which one the file means is not known, and the angles stay as written.
+    const angles = input.filter((p) => p.side === "BOTTOM").map((p) => p.rotation);
+    if (fit.length && fit.every((r) => angles.every((a) => gap(applyAngle(r, a), applyAngle(fit[0], a)) < 1))) BOTTOM = fit[0];
+  }
+  return { pin1, BOTTOM, counts: { TOP: top, BOTTOM: BOTTOM === "as-is" ? bottomAsIs : tally("BOTTOM", BOTTOM) } };
 }

@@ -10,6 +10,8 @@ import { parseBomFile, MAX_BOM_BYTES } from "@/lib/bom/parse";
 import { parseQuoteSheet } from "@/lib/rfq-sheet";
 import { autoMapPriceList, parsePriceList } from "@/lib/price-list";
 import { normaliseMpn } from "@/lib/normalise";
+import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
+import type { ColumnMapping } from "@/lib/bom/fields";
 import { startJob } from "@/server/jobs";
 import { activeAdapters, callAdapter, pickPart } from "@/server/sourcing";
 import { SupplierResolver, applyAdapterPart, applyLifecycle, upsertPartFromAdapter } from "@/server/sourcing/refresh";
@@ -52,20 +54,25 @@ export async function refreshNow(scope: { partIds?: string[]; revisionId?: strin
 /** Looks a not-found BoM line's MPN up at the distributors; creates the part, re-matches, re-scores. */
 export async function searchDistributorsForLine(lineId: string): Promise<Result> {
   await requireUser("bom.write");
-  const line = await db.bomLine.findUnique({ where: { id: lineId } });
+  const line = await db.bomLine.findUnique({ where: { id: lineId }, include: { revision: { select: { columnMapping: true, rawRows: true, headerRow: true } } } });
   if (!line?.rawMpn) return { error: "This line has no MPN to search for." };
+  // The number the line is bought by, never the words of its part-number cell (accuracy report, defect 4).
+  const read = linePartNumber(line, Array.isArray(line.revision.columnMapping) ? (line.revision.columnMapping as ColumnMapping) : null, { header: revisionHeader(line.revision) });
+  if (!read.mpn) return { error: "The BoM gives no part number for this line (custom / no part number): choose a part for it, or ask the customer for one." };
+  if (read.custom) return { error: `${read.mpn} is a custom part, made to the customer's drawing: no distributor sells it.` };
+  const mpn = read.mpn;
   const suppliers = new SupplierResolver(await db.supplier.findMany());
   const tried: string[] = [];
   for (const a of activeAdapters()) {
     tried.push(a.label);
     try {
-      const { parts } = await callAdapter(a, line.rawMpn, 15 * 60);
-      const ap = pickPart(parts, line.rawMpn, line.rawManufacturer);
+      const { parts } = await callAdapter(a, mpn, 15 * 60);
+      const ap = pickPart(parts, mpn, line.rawManufacturer);
       if (!ap) continue;
       const { partId, created } = await upsertPartFromAdapter(ap, a.key);
       await applyAdapterPart(partId, a.key, ap, suppliers);
       await applyLifecycle(partId, [{ source: a.key, lifecycle: ap.lifecycle }]);
-      const literal = ap.mpn.toUpperCase() === line.rawMpn.trim().toUpperCase();
+      const literal = ap.mpn.toUpperCase() === mpn.trim().toUpperCase();
       await db.$transaction([
         db.bomLineMatch.updateMany({ where: { bomLineId: lineId }, data: { selected: false } }),
         db.bomLineMatch.upsert({

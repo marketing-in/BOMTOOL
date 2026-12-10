@@ -57,6 +57,10 @@ position file's point lies on.
 the land. On a dense board that is an upper bound — the ends of outlines can pass for letters — so look at the
 picture before chasing a font: a part with a red cross and no lettering near it has nothing printed.
 
+**Board sizes** are listed under "Board sizes" with what each was measured on (`outline`, `every-layer`, `extent`,
+src/lib/board/board-edge.ts), and `--compare` names every board whose size moved by more than 0.05 mm: after a change
+to how the board's edge is read, each one that moved is checked against its outline (and the gerbonara cross-check).
+
 **Boards read on their own** have no position file: only their health is told — how many printed designators got a
 land, and how many lands of two pads or more got no name. A through-hole board with many unnamed two-pad lands and
 few names tied is the axial-part fault of Phase 60 in another drawing style.

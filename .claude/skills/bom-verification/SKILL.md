@@ -51,6 +51,7 @@ A board is read right when every name sits on the land its own silkscreen prints
 | A board of leaded resistors and diodes where every hole is its own dashed box, and names sit on a neighbour's holes (half the BoM "missing") | Axial parts: two holes 7–30 mm apart are one part only because its body is printed between them | `footprints.ts` `drawnBetween` (body outline midway between two lead pads, none inside it) |
 | An axial part's name on two wire pads beside it, its own long land dashed | The body was laid on a land it cannot span; the part's family pitch was trusted | `place-from-silk.ts` `axialCost`, `lies` in `tie`; `bodies.ts` `leadsOnCopper` |
 | A lone pad right on top of a lead pad, a pair that will not form | The same hole flashed twice on one layer | `footprints.ts` `leadPads` (one lead per hole) |
+| The board's size (step 2, step 5) larger than the fab drawing, the bare-board price high with it | Something drawn outside the board was counted: a layer name or fab note lettered under it on every layer (a CAD tool with no outline layer), dimension text or a sheet on the outline layer, a rail frame round the board | `src/lib/board/board-edge.ts`: the board is the closed contour of the outline layer, else the one drawn on several layers (a mask or legend among them), that holds the copper's pads; inside a larger one that also holds them (rails, a sheet) the inner one. Step 2 and 5 say what it was measured on, amber when only the drawing's extent was found. Check with `scripts/gerber-facts.ts` (`boardFrom`) and the gerbonara cross-check; raise `BOARD_EDGE` |
 | A clearly printed name not read at all, or read at 0.4–0.6 confidence; a V read as U | A CAD font that draws some letters another way (R with a deep bowl, 4 with the bar at half height, V with upright sides) | `src/lib/board/silk-font.ts`: measure the glyph on its own grid and add the shape; `tests/unit/silk-read.test.ts` |
 | Next to nothing read off a board whose silkscreen plainly prints its names ("placed 2 of 60"); the legend file unusually large, full of G36 regions and few D02 | TrueType lettering (Altium "TrueType" text): each letter a filled region, the counters of 0 4 8 A B D R cut out in clear polarity (%LPC) | `silk-read.ts` `filledLetters` / `lettersInGrid` (filled → centre lines, knock-outs taken off); a TrueType font it reads badly: add it with `scripts/truetype-glyphs.ts "<font>" "bold <font>"` to `silk-font.ts` TRUETYPE |
 | A name printed at a slant (20°, 45°: beside a part set at an angle) not read, or read across two level words | Slanted words are read by `silk-read.ts` `slantedWords` (direction from the narrowest band of the glyphs); glyphs of a level row never join a slanted word; a slanted name takes a through-hole land any way round, a surface land only when its pads lie askew too | `silk-read.ts` `slantedWords`, `place-from-silk.ts` `tie` / `slantOf` |
@@ -187,6 +188,25 @@ Order of work, every time:
 The body the aligner turns must be the body the viewer draws: both call `drawnBody` (src/lib/board/drawn-body.ts).
 A new way to choose a body goes there, never in one of the two.
 
+### Which way round, and a tester's "offset / wrong angle" report (Phase 87)
+
+A tester who compares the drawing with the XY file assumes the file gives each part's centre and true angle. It
+gives the footprint's **origin** (pin 1 of a leaded part in PADS and Allegro, sometimes a point off every pad) and
+its **library's** angle. So judge every such finding against the copper first — the drawing is right when the
+pins stand on the pads and pin 1 is where the board shows it — and only then fix:
+
+| Seen | Cause | Rule, and where |
+| --- | --- | --- |
+| Parts "1–8 mm off in pin-pitch steps along their own axis" | The file's point is pin 1; the part is drawn on its land's middle — right | Nothing to fix. The step-3 film's SVG gives each part `data-x/-y/-rotation` (drawn) beside `data-file-x/-y/-rotation` (the file's own, mm), both in the file's frame; the hover card and the 3D part card say why they differ (`src/lib/board/placed-note.ts`, `Alignment.placed`) |
+| A PADS report ("RefDes, Pins, Layer, Orient., X, Y, SMD") with every part at 0°, polarised parts half the time the wrong way round | The reader did not know "Orient." as the angle column | `centroid.ts` SYN `rot` ("orient"). The bytes are not kept: a saved board keeps 0°, the aligner marks it (`angles.none`) and the viewer asks for the file again |
+| A can or diode that seats both ways drawn with pin 1 on the round hole, or off the file's own pin-1 point | A part that seated at the file's angle was never asked which way round | `turnToPins`: a seated part turns only for a sign — the square pad, a polarity mark the silkscreen reading read (`SilkPlacement.turn` set; its bare axis is no hint), the file's point on one pad when the file gives pin 1 (`signs.pin1At`). No sign: the file's angle keeps the half-turn |
+| The top right, every bottom polarised part a half-turn off | The file mirrors bottom parts about the other axis than the viewer (a PADS report was) | `readFileAngles`: the top's pin-1 points confirm the file's points are pin 1 at its own angles; the bottom's then say "half" / "negate" (only one reading may fit every bottom part). Applied before `turnToPins`, noted on the board (`anglesNote`). The drawn number then differs from the file's by that rule — same way round on the board |
+| "Unmatched" parts in such a report | Large leaded parts drawn on their land's middle 6–20 mm from their pin-1 point, nearer another part's point | Nothing to fix; their note says so |
+
+Measure in memory: `planAlignment` (src/server/placement-align.ts) runs the aligner without writing, so a saved
+board is measured without being changed (`scripts/pins-on-pads.ts` opens boards through the viewer, which may align
+them first).
+
 Stays off its pads on purpose, and is said so in the report: relays, transformers and modules (no standard pin
 layout), a part on no land ("kept", "off-copper"), a part whose leads cannot reach its holes.
 
@@ -304,6 +324,10 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
 | Header spelling of a column | `src/lib/bom/columns.ts` SYNONYMS | tests/unit/distributor-pns.test.ts / bom.test.ts |
 | Description wording | `src/lib/bom/describe.ts` | tests/unit/bom.test.ts |
 | Part number family | `src/lib/bom/mpn-decode.ts` | tests/unit/bom.test.ts |
+| A part-number cell of words taken as the part number ("Size: (OD)9 x (H)12mm…", "Make: X/", "… (no specific part number)", "Model: …, custom part", "Maker / Maker / PART", "MAKER: PART"), the clean number in the row's other part-number column unused, the line "no source · no price" | `src/lib/bom/scrub.ts` `readPartNumberCell` (labels, makers in front, bracketed remarks, custom words, sentences, sizes) and `partNumbersOfRow` (the cell, else the other column, else a labelled number in the description): one reading for the upload, the distributor lookup (`lookup.ts`), the choice of part and the grid (`mpn-options.ts` `linePartNumber`). No number anywhere: `GENERIC_MPN` "custom / no part number", nothing sourced. The words stay in `rawMpn`, so the written-size body rules still read them | tests/unit/bom-part-sources.test.ts |
+| Two part numbers of one maker on a line (MFG column against the MPN column and the description, a character apart), one bought silently | `src/lib/bom/part-sources.ts` `settleSources`: same maker and near is a conflict (`MPN_CONFLICT`, red, the number two sources agree on is the part, the odd one never tried); another maker's number is a second source; a packing ending is one part (`samePartNumber`, `ORDERING_SUFFIXES` — onsemi "R2" added). A maker conflict only where the BoM has no second part-number column (`MAKER_CONFLICT`): in a "Maker / PART · Make · MPN" BoM the Make column is the second source's maker | tests/unit/bom-part-sources.test.ts |
+| "J3 to J5" counted as one part where a run may be meant, a line of test points whose quantity is not their count, "0.05" shown as 1 | `src/lib/refdes.ts` `toJoins` → `REFDES_TO_RANGE` (one part between two ends, and what a run would need); `QTY_REFDES_MISMATCH` on every line, marks too, with a fractional quantity as written. Listed in step 3's quantity group and on the validation page | tests/unit/bom-part-sources.test.ts |
+| A number in the alternates column read as a value ("4410W-2-103LF" as 4410 W), "(LF)(SN)" read as a maker | `scrub.ts` `NOT_A_NUMBER` (a value ends its word), `readAlternates` ("(Maker)" set off by a space) | tests/unit/bom-part-sources.test.ts |
 
 Tests use made-up boards and lines shaped like the customer's (pads at the same sizes and distances, descriptions
 in the same wording, house part numbers), never the customer's own file, designators or MPN list.
@@ -356,6 +380,8 @@ rules, no AI, the same for every board — but only for what says it is newer:
 | The board reader (copper-pads, footprints, silk-read, place-from-silk, lands) | `READER` in `src/server/placement-silk.ts` |
 | A part's body or pins (`src/knowledge/part-bodies.ts`) | `PART_BODIES_VERSION` |
 | The aligner of file-placed parts | `ALIGNER` in `src/server/placement-align.ts` |
+| The placement-file reader (`src/lib/board/centroid.ts`) | nothing can: the file's bytes are not kept — a saved board keeps what was read at upload, and the file is uploaded again |
+| How the board's size is measured (`src/lib/board/board-edge.ts`) | `BOARD_EDGE` — saved boards and quick looks are measured again from their kept layer drawings |
 
 Then prove it: `npm run boms:refresh` says what it replaced; run it again and it must say nothing was done;
 `scripts/placement-regress.ts` before and after must differ only where the fix was meant. Never write a rule that
@@ -363,6 +389,13 @@ names one board, customer, designator or part number — if only one board needs
 
 A reading already stored with the current version is not read again: when the reader changes twice in one piece of
 work, raise `READER` again (or the saved boards keep the first of the two readings).
+
+The line checks are replaced, never the part: a saved line keeps the part it was matched to and its review mark (the
+routine cannot tell a person's choice from the matcher's). After a fix that reads a line's part number differently —
+the other column's number for a cell of words, the number two sources agree on in a conflict — a saved BoM gets the
+finding on the line; its part is chosen again on step 3 or 6, or the distributor look-up is run again, or the BoM is
+uploaded again as a new revision. Keep `rawMpn` and `rawManufacturer` read as before when changing how a cell is read:
+they are how the routine knows a saved line is still the file's (`recheck.ts` `staleChecks`).
 
 Why an old board can still look the same: its parts were placed by a pick-and-place file (the reader does not
 replace those), its line was edited in the app (its checks are left alone), or the change is not on the live site

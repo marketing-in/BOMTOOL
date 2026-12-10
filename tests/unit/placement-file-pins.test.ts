@@ -19,6 +19,9 @@ describe("a placement file's pin count and SMD column", () => {
     expect(unit).toBe("mil");
     expect(placements[0]).toMatchObject({ refDes: "U3", pins: 5, mount: "THT", side: "TOP" });
     expect(placements[1]).toMatchObject({ refDes: "C2", pins: 2, mount: "SMD", side: "BOTTOM" });
+    // "Orient." is the angle: read as 0 it lost which way round every part sits.
+    expect(placements.map((p) => p.rotation)).toEqual([0, 90, 0]);
+    expect(parseCentroid([["RefDes", "Layer", "Orient.", "X", "Y"], ["D1", "Top", "270", "1000", "1000"]]).placements[0].rotation).toBe(270);
     // Nothing said: nothing kept.
     expect(placements[2].pins).toBeUndefined();
     expect(placements[2].mount).toBeUndefined();

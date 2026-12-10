@@ -95,7 +95,8 @@ export async function ingestRevision(db: Db, revisionId: string, ctx?: { catalog
         supplierName: l.supplierName ?? null,
         issues: l.issues,
         partId: m.selected?.partId ?? null,
-        needsReview: m.needsReview && !l.dnp,
+        // Two part numbers on the line: whatever was matched, a person settles it (accuracy report, defect 5).
+        needsReview: (m.needsReview || l.issues.some((i) => i.startsWith("MPN_CONFLICT"))) && !l.dnp,
       })),
       select: { id: true, lineNo: true },
     });

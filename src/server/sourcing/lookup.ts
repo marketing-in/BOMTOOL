@@ -10,7 +10,9 @@ import { normaliseMpn } from "@/lib/normalise";
 import { samePart } from "@/lib/validation/checks";
 import { activeAdapters, callAdapter, pickPart } from "@/server/sourcing";
 import { SupplierResolver, applyAdapterPart, applyLifecycle, upsertPartFromAdapter } from "@/server/sourcing/refresh";
-import { scoreRevision } from "@/server/bom-pipeline";
+import { loadAliasIndex, scoreRevision } from "@/server/bom-pipeline";
+import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
+import type { ColumnMapping } from "@/lib/bom/fields";
 import type { AdapterKey, AdapterPart, SupplierAdapter } from "@/server/sourcing/types";
 
 export type LookupStats = {
@@ -45,14 +47,28 @@ export function pickForLine(parts: AdapterPart[], mpn: string, maker: string | n
   return distinct.size === 1 ? variants[0] : null;
 }
 
-/** The lines of a revision still to look up: a part number, and no part or only our unconfirmed guess of another one. */
+/**
+ * The lines of a revision still to look up: a part number, and no part or only our unconfirmed guess of another one.
+ * The part number is the one the line is bought by, read from its row as the upload reads it — never the words of a
+ * part-number cell ("Size: …", "Make: …/"), and the other column's number when the cell is words. A line with no part
+ * number, or a custom part, is not looked for: no distributor sells it (accuracy report, defect 4).
+ */
 async function pending(db: PrismaClient, revisionId: string) {
-  const lines = await db.bomLine.findMany({
-    where: { revisionId, dnp: false, rawMpn: { not: null } },
-    orderBy: { lineNo: "asc" },
-    select: { id: true, lineNo: true, rawMpn: true, rawManufacturer: true, supplierPn: true, supplierName: true, partId: true, needsReview: true, part: { select: { mpn: true } } },
-  });
-  return lines.filter((l) => looksLikeMpn(l.rawMpn!) && (!l.partId || (l.needsReview && !samePart(l.rawMpn!, l.part!.mpn))));
+  const [rev, lines, aliases] = await Promise.all([
+    db.bomRevision.findUnique({ where: { id: revisionId }, select: { columnMapping: true, rawRows: true, headerRow: true } }),
+    db.bomLine.findMany({
+      where: { revisionId, dnp: false, rawMpn: { not: null } },
+      orderBy: { lineNo: "asc" },
+      select: { id: true, lineNo: true, rawMpn: true, rawRow: true, rawManufacturer: true, supplierPn: true, supplierName: true, partId: true, needsReview: true, part: { select: { mpn: true } } },
+    }),
+    loadAliasIndex(db),
+  ]);
+  const mapping = Array.isArray(rev?.columnMapping) ? (rev.columnMapping as ColumnMapping) : null;
+  const header = revisionHeader(rev);
+  return lines
+    .map((l) => ({ ...l, read: linePartNumber(l, mapping, { aliases, header }) }))
+    .filter((l) => !!l.read.mpn && !l.read.custom && looksLikeMpn(l.read.mpn) && (!l.partId || (l.needsReview && !samePart(l.read.mpn, l.part!.mpn))))
+    .map(({ read, ...l }) => ({ ...l, mpn: read.mpn! }));
 }
 
 /** How many lines of a revision are waiting to be looked up (the validation page's count). */
@@ -78,7 +94,7 @@ export async function lookUpRevision(db: PrismaClient, revisionId: string, opts:
   };
 
   for (const l of todo) {
-    const mpn = l.rawMpn!.trim();
+    const mpn = l.mpn.trim();
     // Added to the catalogue since the BoM was matched (by another BoM, or a buyer)?
     let partId = (await db.part.findFirst({ where: { mpnNormalised: normaliseMpn(mpn) }, select: { id: true } }))?.id ?? null;
     let how: { label: string; literal: boolean; variant: boolean } | null = partId ? { label: "our catalogue", literal: true, variant: false } : null;

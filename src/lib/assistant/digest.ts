@@ -8,8 +8,8 @@ import { compressRefs } from "@/lib/board/find-parts";
 import { normaliseMpn } from "@/lib/normalise";
 import type { PartReport } from "@/server/part-report";
 import type { PlantCheck } from "@/lib/ops/machines";
-import { PRICE_PRECISION } from "@/data/costing";
-import { coverageLabel, supportedPrice } from "@/lib/costing/components";
+import { coverageLabel, shownPrices } from "@/lib/costing/components";
+import { edgeSaid } from "@/lib/board/board-edge";
 import { SELLER_SHIP_WEEKS, materialText, notKnownText, shortSaid, type Material } from "@/lib/costing/lead";
 import type { BuildLike } from "./types";
 
@@ -268,13 +268,18 @@ export function overviewDigest(b: BuildLike & { material?: Material }, deep: Dee
       : {}),
     quote: b.quotes.map((q) => {
       const cov = q.coverage ?? null;
-      const unit = supportedPrice(q.unitPrice, cov, PRICE_PRECISION);
-      const lot = supportedPrice(q.lotPrice, cov, PRICE_PRECISION);
+      // The figures as the Estimate shows them, a group that adds up (accuracy report defect 7): a board × the
+      // quantity is the lot, the lot + one-off + GST is the total. The GST rate is the quote's own.
+      const invoice = q.lotPrice + q.nreTotal;
+      const gstPct = invoice > 0 ? Math.round((q.gst / invoice) * 100 * 1e4) / 1e4 : 0;
+      const s = shownPrices(q, gstPct, cov, "INR");
       return {
         qty: q.qty,
-        ...(unit.exact ? { pricePerBoardInr: r2(q.unitPrice), lotInr: r0(q.lotPrice) } : { pricePerBoardAtLeastInr: unit.value, lotAtLeastInr: lot.value, priceIsAFloor: "lines without a price are not in it, so the real price is higher" }),
+        ...(s.exact
+          ? { pricePerBoardInr: r2(q.unitPrice), lotInr: s.lot, gstInr: s.gst, totalWithGstInr: s.total }
+          : { pricePerBoardAtLeastInr: s.unit, lotAtLeastInr: s.lot, gstAtLeastInr: s.gst, totalWithGstAtLeastInr: s.total, priceIsAFloor: "lines without a price are not in it, so the real price is higher" }),
         ...(cov ? { linesPriced: coverageLabel(cov) } : {}),
-        nreInr: r0(q.nreTotal),
+        nreInr: s.nre,
         perBoardByGroupInr: Object.fromEntries(Object.entries(q.byGroup).map(([k, v]) => [k, r2(v)])),
         linesWithoutPrice: q.unpriced,
       };
@@ -311,6 +316,7 @@ export function boardDigest(b: BuildLike, reverse: ReverseReport | null) {
       material: f.material ?? null,
       technology: b.board.technology.name,
       outlineFrom: b.viewer.board.source === "gerber" ? "the uploaded Gerbers" : "the board spec (no Gerbers uploaded)",
+      ...(b.viewer.board.source === "gerber" && b.viewer.board.fab?.edge ? { sizeMeasuredOn: edgeSaid(b.viewer.board.fab.edge)!.text } : {}),
       placementsFrom: b.viewer.approximateLayout ? "an approximate layout (no centroid file) — positions are not real" : "the centroid / Gerber files",
       holes: b.viewer.board.fab?.holes ?? null,
       pasteApertures: b.viewer.board.fab ? { top: b.viewer.board.fab.paste.top?.apertures ?? null, bottom: b.viewer.board.fab.paste.bottom?.apertures ?? null } : null,

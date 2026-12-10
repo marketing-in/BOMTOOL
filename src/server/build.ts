@@ -28,6 +28,9 @@ import { asmParts } from "@/lib/feasibility/parts";
 import { estimatePaste } from "@/lib/feasibility/paste";
 import { STRATEGY, fixedWait, isStrategy, summarisePlan, type OrderKey, type PlanLine } from "@/lib/costing/strategy";
 import { blockedByLine, jobInEffect, readJobSpec, type BlockFlag } from "@/lib/bom/job-spec";
+import { readIssue } from "@/lib/bom/issues";
+import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
+import type { ColumnMapping } from "@/lib/bom/fields";
 import type { LineCapability } from "@/lib/ops/planning";
 import { routeLineAnswers } from "@/lib/ops/route";
 
@@ -118,7 +121,27 @@ export type LineRow = {
   stock: { ours: number; partners: number; distributors: number; market: number };
   /** Batches of this line's part that must not be used (a date code, lot code or top marking), with the designators concerned (src/lib/bom/job-spec.ts). */
   blocked: BlockFlag[];
+  /** Where the BoM contradicts itself on this line in a way that bears on what is bought, worst first (`buyingFlags`). */
+  flags?: LineFlag[];
+  /** The BoM gives no maker's part number for the line: words in its part-number cell, nothing in its other columns. */
+  noPartNumber?: boolean;
 };
+
+/** One of a line's findings, as step 6 shows it beside the line. */
+export type LineFlag = { code: string; level: "red" | "amber"; label: string; detail: string };
+
+/**
+ * The line's findings that change what is bought (accuracy report, defects 4 – 6): two part numbers or makers for one
+ * line, no part number to buy by, a quantity that is not its designators' count or "J3 to J5" read two ways.
+ */
+const BUYING = ["MPN_CONFLICT", "MAKER_CONFLICT", "GENERIC_MPN", "REFDES_TO_RANGE", "QTY_REFDES_MISMATCH"];
+export function buyingFlags(issues: string[]): LineFlag[] {
+  return issues
+    .map(readIssue)
+    .filter((i) => BUYING.includes(i.code) && i.info)
+    .sort((a, b) => BUYING.indexOf(a.code) - BUYING.indexOf(b.code))
+    .map((i) => ({ code: i.code, level: i.info!.level === "red" ? "red" : "amber", label: i.info!.label, detail: i.detail ?? i.info!.help }));
+}
 
 const TIER_LABEL: Record<number, string> = { 1: "Our stores", 2: "Consigned", 3: "Partner / excess", 4: "Distributor", 5: "Broker" };
 const isEnclosure = (l: AnalysedLine) => l.part?.category.slug === "enclosure";
@@ -365,6 +388,8 @@ export const getBuild = cache(async (revisionId: string) => {
   // Batches that must not be used, against the lines that carry their designators or their part.
   // The catalogue part goes with each line, so a place that changed part is told from one whose number is only written differently.
   const blocks = blockedByLine(refLines.map((l) => ({ id: l.id, lineNo: l.lineNo, refDes: l.refDes, mpn: l.part?.mpn ?? l.rawMpn ?? null, dnp: l.dnp, partId: l.partId })), jobSpec.blockedLots);
+  const mapping = Array.isArray(at.revision.columnMapping) ? (at.revision.columnMapping as ColumnMapping) : null;
+  const header = revisionHeader(at.revision);
   const lines: LineRow[] = refLines.map((l) => {
     const p = l.part;
     const c = refCosts.byLine.get(l.id)!;
@@ -381,12 +406,15 @@ export const getBuild = cache(async (revisionId: string) => {
         ].filter((x): x is string => !!x)
       : [];
     const risk = riskByLine.get(l.id);
+    // The number the line is bought by: the other column's when its part-number cell is words; none when no column has one.
+    const read = p ? null : linePartNumber(l, mapping, { header });
+    const noPartNumber = !!read && read.mpn === null && !!l.rawMpn && l.issues.some((i) => readIssue(i).code === "GENERIC_MPN");
     return {
       id: l.id,
       lineNo: l.lineNo,
       refDes: l.refDes ?? "",
       partId: p?.id ?? null,
-      mpn: p?.mpn ?? l.rawMpn ?? null,
+      mpn: p?.mpn ?? (noPartNumber ? null : (read?.mpn ?? l.rawMpn ?? null)),
       manufacturer: p?.manufacturer.name ?? l.rawManufacturer ?? null,
       description: p?.description ?? l.rawDescription ?? l.rawValue ?? null,
       footprint: l.rawPackage ?? null,
@@ -410,6 +438,8 @@ export const getBuild = cache(async (revisionId: string) => {
       missing,
       stock: { ours: l.internalQty, partners: l.partnerQty, distributors: l.authorisedStock, market: l.excessQty + l.brokerStock },
       blocked: blocks.byLine.get(l.id) ?? [],
+      flags: l.dnp ? [] : buyingFlags(l.issues),
+      noPartNumber,
     };
   });
 

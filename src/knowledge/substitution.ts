@@ -16,9 +16,12 @@
  * tantalum or polymer line; "TANT POLY" / "ALUM POLY" as polymer; a ceramic line must name its dielectric; another
  * nominal value is another part (the workbook's acceptance test lists none below the value asked); packing and
  * lead-free endings of a part number, so that a series name is not taken for a part.
+ *
+ * Version 3 (10 Dec 2026, accuracy report defect 5): onsemi's tape-and-reel "R2" among the packing endings, so the two
+ * part-number columns of a line that differ only by it ("…DR2G" / "…DG") are one part, not a conflict.
  */
 
-export const SUBSTITUTION_VERSION = 2;
+export const SUBSTITUTION_VERSION = 3;
 
 export type SubstituteKind = "capacitor" | "resistor" | "inductor";
 
@@ -269,11 +272,12 @@ export const SAFETY_CLASS_WORDS = "(?<![A-Z0-9])([XY])([1-4])(?:\\s*[/,]?\\s*([X
 
 /**
  * Endings a maker or seller adds to a part number for packing or a lead-free finish, which leave the part the same:
- * reel and tape ("TR", "R", "T", "RL"), lead-free ("PBF", "NOPB", "G", "E3", "G4", "F", "LF"), reel sizes ("7", "13").
+ * reel and tape ("TR", "R", "T", "RL"; onsemi's "R2", as in a reel's "…DR2G" against the tube's "…DG"), lead-free ("PBF",
+ * "NOPB", "G", "E3", "G4", "F", "LF"), reel sizes ("7", "13").
  * A cell that is a part number without one of these (or two or three of them run together, "TRLPBF") names that part;
  * a cell that stops before a value or package code ("RC0805FR-07" for "RC0805FR-0710KL") names a series, not a part.
  */
-export const ORDERING_SUFFIXES = ["TR", "TRL", "TRR", "T", "R", "RL", "REEL", "TP", "TU", "PBF", "NOPB", "LF", "G4", "E3", "G", "F", "T1", "7", "13"];
+export const ORDERING_SUFFIXES = ["TR", "TRL", "TRR", "T", "R", "R2", "RL", "REEL", "TP", "TU", "PBF", "NOPB", "LF", "G4", "E3", "G", "F", "T1", "7", "13"];
 
 /** How a BoM line says how the part is mounted, when it gives no package. */
 export const MOUNT_WORDS: { mount: "THT" | "SMD"; words: string }[] = [

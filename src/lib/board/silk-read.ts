@@ -42,6 +42,15 @@ export function strokesFromSvg(svg: string | null | undefined): SilkStroke[] {
     .flatMap((p) => p.lines.map((pts) => ({ pts, width: p.width })));
 }
 
+/**
+ * Every line one layer drawing draws, of any kind — pen strokes, the outlines of filled shapes, and the hairlines
+ * (stroke width 0) pcb-stackup draws an outline layer with — one per pen-down, arcs followed round. For the board's
+ * edge (src/lib/board/board-edge.ts); the lettering reader keeps to `strokesFromSvg`.
+ */
+export function linesFromSvg(svg: string | null | undefined): [number, number][][] {
+  return pathsOf(svg, false, true).flatMap((p) => p.lines);
+}
+
 type DrawnPath = { lines: [number, number][][]; stroked: boolean; width: number };
 
 /**
@@ -50,7 +59,7 @@ type DrawnPath = { lines: [number, number][][]; stroked: boolean; width: number 
  * `clear`: the knock-outs instead — what clear polarity (%LPC) cuts out of the artwork, such as the holes of filled
  * letters a CAM tool draws as dark outlines with the counters cleared afterwards.
  */
-function pathsOf(svg: string | null | undefined, clear = false): DrawnPath[] {
+function pathsOf(svg: string | null | undefined, clear = false, hairlines = false): DrawnPath[] {
   if (!svg) return [];
   const unit = (/<svg[^>]*\swidth="[\d.]+in"/.test(svg.slice(0, 800)) ? 25.4 : 1) / 1000;
   const end = svg.indexOf("</defs>");
@@ -62,7 +71,7 @@ function pathsOf(svg: string | null | undefined, clear = false): DrawnPath[] {
     const stroked = /\sfill="none"/.test(tag);
     const width = Number(tag.match(new RegExp(String.raw`\sstroke-width="(${NUM})"`))?.[1] ?? 0) * unit;
     const d = tag.match(/\sd="([^"]*)"/)?.[1];
-    if (!d || (stroked && !(width > 0))) continue;
+    if (!d || (stroked && !(width > 0) && !hairlines)) continue;
     const lines: [number, number][][] = [];
     const t = d.match(token) ?? [];
     let cur: [number, number][] = [];

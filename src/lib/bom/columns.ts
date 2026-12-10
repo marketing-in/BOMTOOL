@@ -74,6 +74,12 @@ const KNOWN_IGNORED = new Set([
  * ("Likely part number", "Proposed MPN"): parts the matcher tries, never the customer's own part number.
  */
 const ALTERNATE_WORD = /\b(alt|alts|alternate|alternates|alternative|alternatives|second[\s-]*sources?|substitutes?|candidates?|backup|equivalents?|likely|probable|possible|proposed|suggested|guess(ed)?|estimated)\b/i;
+/**
+ * A header that names its column second sources ("Alternate MPN", "Second source"): parts the customer approves
+ * besides the line's own, never a second copy of its part number to compare it with (src/lib/bom/scrub.ts
+ * `partNumbersOfRow`). A second part-number column named like the first ("MFG Part number" … "MPN") is such a copy.
+ */
+export const isAlternatesHeader = (header: string | null | undefined): boolean => ALTERNATE_WORD.test(header ?? "");
 /** A qualifier in front of a field's name ("Primary Manufacturer", "Preferred MPN"), or "/ Model" behind it. */
 const QUALIFIER = /^(primary|preferred|main|approved|selected|recommended|chosen|default)/;
 /** Columns the upload adds to keep what no field takes: "Alternate internal P/Ns (BOM Part Options)". */

@@ -78,7 +78,7 @@ for (const l of lines) {
       unknownMakers.add(l.rawManufacturer ?? "");
       continue;
     }
-    findings.push({ ...at, level: RED.has(code) ? "red" : "amber", text: `${info?.label ?? code}: ${detail ?? info?.help ?? ""}` });
+    findings.push({ ...at, level: RED.has(code) || info?.level === "red" ? "red" : "amber", text: `${info?.label ?? code}: ${detail ?? info?.help ?? ""}` });
   }
   if (carried && !l.dnp) {
     const f = checkSupplierPn({ pn: l.supplierPn ?? null, distributor: (l.supplierName as Distributor | null) ?? column, mpn: l.mpn, maker: l.rawManufacturer }, sameMaker);

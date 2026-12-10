@@ -57,6 +57,9 @@ function ago(iso: string | null) {
   return h < 1 ? "now" : h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
+/** The BoM gives no maker's part number for the line: words in its part-number cell, nothing in its other columns. */
+const noPartNumber = (r: Pick<GridRow, "readMpn" | "rawMpn" | "issues">) => !!r.rawMpn && r.readMpn === null && r.issues.some((i) => readIssue(i).code === "GENERIC_MPN");
+
 function worstScore(r: GridRow) {
   return r.scores ? Math.min(...SCORE_KEYS.map((k) => r.scores![k])) : null;
 }
@@ -126,15 +129,17 @@ export function BomGrid({ rows, currency, editable, canBuy }: { rows: GridRow[];
       {
         id: "mpn",
         header: "MPN",
-        accessorFn: (r) => r.partMpn ?? r.rawMpn ?? "",
+        accessorFn: (r) => r.partMpn ?? r.readMpn ?? r.rawMpn ?? "",
         enableHiding: false,
         cell: ({ row: { original: r } }) => (
           <div className="min-w-44">
             <div className="flex items-center gap-1.5">
               {r.partId ? (
                 <Link href={`/parts/${r.partId}`} className="num font-medium hover:underline">{r.partMpn}</Link>
+              ) : noPartNumber(r) ? (
+                <span className="text-muted-foreground" title={r.rawMpn ?? undefined}>Custom / no part number</span>
               ) : (
-                <span className="num text-muted-foreground">{r.rawMpn ?? "no MPN"}</span>
+                <span className="num text-muted-foreground">{r.readMpn ?? r.rawMpn ?? "no MPN"}</span>
               )}
               {r.dnp ? <span className="rounded bg-muted px-1 text-[10px] uppercase">DNP</span> : null}
               {!r.partId && !r.dnp ? <span className="rounded bg-risk-red-soft px-1 text-[10px]">Not found</span> : null}
@@ -142,7 +147,7 @@ export function BomGrid({ rows, currency, editable, canBuy }: { rows: GridRow[];
             </div>
             <div className="truncate text-xs text-muted-foreground">
               {r.manufacturer ?? r.rawManufacturer ?? ""}
-              {r.partMpn && r.rawMpn && r.partMpn !== r.rawMpn ? <span title="As supplied"> · was {r.rawMpn}</span> : null}
+              {r.rawMpn && (r.partMpn ?? r.readMpn ?? null) !== r.rawMpn && (r.partMpn || r.readMpn || noPartNumber(r)) ? <span title="As supplied"> · {r.partMpn ? "was" : "BoM:"} {r.rawMpn}</span> : null}
             </div>
           </div>
         ),
@@ -538,8 +543,14 @@ function LineDetail({ row, money, editable }: { row: GridRow; money: (n: number 
           </ul>
         ) : (
           <div className="space-y-3 px-3 py-4 text-sm text-muted-foreground">
-            <p>No catalogue part matches “{row.rawMpn ?? row.description}”.</p>
-            {editable && row.rawMpn ? <SearchDistributors lineId={row.id} /> : null}
+            {noPartNumber(row) ? (
+              <p>The BoM gives no maker&apos;s part number for this line{row.rawMpn ? <> — its part-number cell reads “{row.rawMpn}”</> : null}: custom / no part number. Choose a part for it, or ask the customer for one.</p>
+            ) : (
+              <>
+                <p>No catalogue part matches “{row.readMpn ?? row.rawMpn ?? row.description}”.</p>
+                {editable && (row.readMpn ?? row.rawMpn) ? <SearchDistributors lineId={row.id} /> : null}
+              </>
+            )}
           </div>
         )}
         {row.alternates.length ? (
