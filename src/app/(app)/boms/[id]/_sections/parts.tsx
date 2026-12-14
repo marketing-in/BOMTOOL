@@ -25,7 +25,9 @@ import { PackageDrawing } from "@/components/knowledge/package-drawing";
 import { PriceHistoryChartLoader } from "@/components/data/price-history-chart-loader";
 import type { PriceSeries } from "@/components/data/price-history-chart";
 import { RefreshButton } from "@/components/sourcing/refresh-button";
-import { ViewerLoader } from "@/components/viewer/viewer-loader";
+import { LineOnBoard } from "@/components/viewer/viewer-loader";
+import { lineDesignators } from "@/lib/board/line-focus";
+import { viewerStamp } from "@/server/viewer-stamp";
 import { ChooseButton, UseAlternateButton } from "@/components/build/choose-button";
 import { SourcingChoice } from "@/components/build/sourcing-choice";
 import { OrderBy } from "@/components/build/order-by";
@@ -110,7 +112,8 @@ export default async function PartsSection({ id, searchParams }: { id: string; s
     const s = o.show ?? show;
     if (s !== "all") p.set("show", s);
     if (o.line ?? sel?.id) p.set("line", (o.line ?? sel?.id)!);
-    if (o.view) p.set("view", o.view);
+    // The flat map holds from line to line once chosen; the 3D board is the default.
+    if ((o.view ?? view) === "flat") p.set("view", "flat");
     // The order holds from line to line; choosing another figure starts in the direction it reads best in.
     const k = o.sort ?? sort;
     const d = o.dir ?? (o.sort && o.sort !== sort ? SORT[k].first : dir);
@@ -226,25 +229,35 @@ async function LineDetail({
   dir: Dir;
 }) {
   const part = sel.partId ? await getPart(sel.partId) : null;
+  // The line among all the components: in 3D by default, its parts outlined and the rest darkened; the flat map for a
+  // slow tablet. The 3D board sits at the same place for every line, so moving from line to line keeps it.
+  const flatMap = view === "flat";
+  const onBoard = lineDesignators(b.viewer.parts, sel.id);
   const where = (
-    <section aria-label="Where it sits on the board" className="rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
-        <h3 className="text-base font-semibold">On the board</h3>
+    <section aria-label="Where it sits on the board" className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5">
+        <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+          <span className="size-2.5 shrink-0 rounded-full bg-[#f7c61b] ring-2 ring-[#f7c61b]/30" aria-hidden />
+          On the board
+          <span className="num truncate text-sm font-normal text-muted-foreground">
+            {onBoard.length ? `${compressRefs(onBoard)}${onBoard.length < sel.qtyPerBoard ? ` · ${onBoard.length} of ${sel.qtyPerBoard} placed` : ""}` : "not placed — no position in the files"}
+          </span>
+        </h3>
         <span className="flex gap-3 text-xs">
-          {view === "3d" ? <Link href={href({})} className="text-muted-foreground hover:text-foreground">Flat map</Link> : <Link href={href({ view: "3d" })} className="font-medium underline decoration-border hover:decoration-foreground">Show in 3D</Link>}
+          {flatMap ? <Link href={href({ view: "3d" })} className="font-medium underline decoration-border hover:decoration-foreground">3D</Link> : <Link href={href({ view: "flat" })} className="text-muted-foreground hover:text-foreground">Flat map</Link>}
           <Link href={`/boms/${b.revisionId}/viewer`} className="text-muted-foreground hover:text-foreground">3D viewer</Link>
         </span>
       </div>
-      {view === "3d" ? (
-        <div className="p-2">
-          <ViewerLoader key={sel.id} data={b.viewer} initialMode="pcba" initialLine={sel.id} />
-        </div>
-      ) : (
+      {flatMap ? (
         <div className="mx-auto max-w-xl px-4 py-3">
           <BoardMap width={b.viewer.board.width} height={b.viewer.board.height} parts={b.viewer.parts} lineId={sel.id} title={`${sel.refDes} on the board`} />
-          {b.viewer.approximateLayout ? <p className="mt-1 text-xs text-risk-amber">Approximate layout — no pick-and-place file.</p> : null}
+        </div>
+      ) : (
+        <div className="p-2">
+          <LineOnBoard data={b.viewer} stamp={viewerStamp(b.viewer)} lineId={sel.id} />
         </div>
       )}
+      {b.viewer.approximateLayout ? <p className="px-4 pb-2.5 text-xs text-risk-amber">Approximate layout — no pick-and-place file.</p> : null}
     </section>
   );
 
@@ -572,6 +585,7 @@ async function LineDetail({
           </dl>
         </div>
       </section>
+      {where}
 
       {sel.excluded ? (
         <p className="flex items-center gap-2 rounded-md border bg-muted/40 px-4 py-3 text-sm">
@@ -714,7 +728,6 @@ async function LineDetail({
               </p>
             )}
           </section>
-          {where}
         </div>
       </div>
     </div>

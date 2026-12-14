@@ -30,6 +30,7 @@ import { BareFlat } from "./bare-flat";
 import { stackGap } from "@/lib/board/stack-view";
 import { PLACEMENT_KIND_LABEL, notFittedCounts, type MarkKind } from "@/lib/board/placement-class";
 import { placementBreakdown, termCount } from "@/lib/board/placement-counts";
+import { lineDesignators, lineSide } from "@/lib/board/line-focus";
 
 /** bare: the finished board with nothing on it · pcb: its layers pulled apart · pcba: assembled · box: in its enclosure. */
 export type Mode = "bare" | "pcb" | "pcba" | "box";
@@ -536,6 +537,8 @@ export default function BoardViewer({
   initialStep = null,
   initialMode = "pcba",
   initialLine = null,
+  focusLine = null,
+  stageOnly = false,
   compact = false,
   modes,
 }: {
@@ -545,6 +548,13 @@ export default function BoardViewer({
   initialMode?: Mode;
   /** A BoM line whose parts start selected. */
   initialLine?: string | null;
+  /**
+   * A BoM line to pick out among all the components: its parts outlined, every other part darkened, the board turned
+   * to the side they sit on. It follows the prop, so a page can move it from line to line without a new viewer.
+   */
+  focusLine?: string | null;
+  /** The board alone, at the size of a card: no panels beside or under it (the page around it says the rest). */
+  stageOnly?: boolean;
   /**
    * Inside another page's flow: the view takes the page's full width, its panels sit under it, and the BoM list and
    * the process route are left out (the page shows its own).
@@ -561,13 +571,16 @@ export default function BoardViewer({
   const [overlay, setOverlay] = useState<Overlay>("real");
   const [explode, setExplode] = useState(0.4);
   const [step, setStep] = useState<string | null>(() => (data.route.some((s) => s.key === initialStep) ? initialStep : null));
-  const [view, setView] = useState<View>(() => (data.route.find((s) => s.key === initialStep)?.side === "BOTTOM" ? "bottom" : "iso"));
+  const [view, setView] = useState<View>(() => (data.route.find((s) => s.key === initialStep)?.side === "BOTTOM" || lineSide(data.parts, focusLine) === "BOTTOM" ? "bottom" : "iso"));
   // Box-build opens on the finished product, the way the customer sees it.
   const [shell, setShell] = useState<Shell>("closed");
+  const lineRefs = useMemo(() => lineDesignators(data.parts, focusLine), [data.parts, focusLine]);
+  // A picked process step wins; else the line the page picks out.
   const focus = useMemo(() => {
     const refs = data.route.find((s) => s.key === step)?.refs;
-    return refs?.length ? new Set(refs) : null;
-  }, [data.route, step]);
+    if (refs?.length) return new Set(refs);
+    return lineRefs.length ? new Set(lineRefs) : null;
+  }, [data.route, step, lineRefs]);
   // Picking a step shows its parts: out of the stack-up or the closed box, turned to the side it works on.
   const pickStep = (key: string | null) => {
     setStep(key);
@@ -579,6 +592,16 @@ export default function BoardViewer({
     else if (view === "bottom") setView("iso");
   };
   const [selected, setSelected] = useState<string | null>(() => (initialLine ? (data.parts.find((p) => p.lineId === initialLine)?.refDes ?? null) : null));
+  // Another line picked out: drop the old step and part, and turn to the side the new line's parts are on.
+  const [shownLine, setShownLine] = useState(focusLine);
+  if (focusLine !== shownLine) {
+    setShownLine(focusLine);
+    setStep(null);
+    setSelected(null);
+    const side = lineSide(data.parts, focusLine);
+    if (side === "BOTTOM") setView("bottom");
+    else if (side === "TOP" && view === "bottom") setView("iso");
+  }
   const pickPart = (ref: string) => {
     setSelected(ref);
     if (assembled && (mode === "pcb" || mode === "bare")) setMode("pcba");
@@ -668,8 +691,15 @@ export default function BoardViewer({
   }, [data.parts]);
 
   return (
-    <div className={cn("grid gap-4", !compact && "xl:grid-cols-[1fr_340px]")}>
-      <div ref={stage} className={cn("viewer-grid relative h-[66dvh] min-h-[440px] overflow-hidden rounded-xl border [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none [&:fullscreen]:border-0", compact ? "xl:h-[calc(100dvh-12rem)] xl:max-h-[760px]" : "xl:sticky xl:top-28 xl:h-[calc(100dvh-9rem)] xl:max-h-[820px]")}>
+    <div className={cn("grid gap-4", !compact && !stageOnly && "xl:grid-cols-[1fr_340px]")}>
+      <div
+        ref={stage}
+        className={cn(
+          "viewer-grid relative overflow-hidden rounded-xl border [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none [&:fullscreen]:border-0",
+          stageOnly ? "h-[46dvh] min-h-[340px] max-h-[520px] [&:fullscreen]:max-h-none" : "h-[66dvh] min-h-[440px]",
+          stageOnly ? null : compact ? "xl:h-[calc(100dvh-12rem)] xl:max-h-[760px]" : "xl:sticky xl:top-28 xl:h-[calc(100dvh-9rem)] xl:max-h-[820px]",
+        )}
+      >
         {usesStudio ? (
           studio ? (
             <div className="absolute inset-0">
@@ -780,7 +810,7 @@ export default function BoardViewer({
         </div>
 
         {/* Where the parts are: the top shows only the top side's fitted parts, so say how many sit underneath or are not fitted. */}
-        {usesStudio && (sides.bottom || sides.notFitted) ? (
+        {usesStudio && !stageOnly && (sides.bottom || sides.notFitted) ? (
           <p className="pointer-events-none absolute top-14 left-3 inline-flex flex-wrap items-center gap-x-2 rounded-md border bg-card/95 px-2.5 py-1 text-xs backdrop-blur">
             {data.approximateLayout ? null : <span className="sr-only">{termCount("placements", sides.total)}:</span>}
             <span><b className="font-semibold tabular-nums">{sides.top}</b> {sides.top === 1 ? "part" : "parts"} on top</span>
@@ -819,7 +849,8 @@ export default function BoardViewer({
         </div>
         )}
 
-        {data.approximateLayout && mode !== "pcb" ? (
+        {/* In a card the page says these itself: the board is left clear. */}
+        {stageOnly ? null : data.approximateLayout && mode !== "pcb" ? (
           <p className="pointer-events-none absolute top-16 left-3 max-w-[calc(100%-5rem)] rounded-md border bg-card/90 px-2.5 py-1.5 text-xs text-muted-foreground backdrop-blur">
             Approximate layout — no pick-and-place file
           </p>
@@ -859,6 +890,7 @@ export default function BoardViewer({
         ) : null}
       </div>
 
+      {stageOnly ? null : (
       <aside className={compact ? "grid items-start gap-4 md:grid-cols-2" : "space-y-4"}>
         {boxed ? (
           <ProductPanel
@@ -1101,6 +1133,7 @@ export default function BoardViewer({
           </>
         )}
       </aside>
+      )}
     </div>
   );
 }

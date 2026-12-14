@@ -3,8 +3,7 @@ import { notFound } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
-import { lineTimeFor } from "@/server/line-time";
-import { chooseLines, lotHoursOn, type LineOffer } from "@/lib/ops/line-time";
+import { lineChoice, lineTimeFor } from "@/server/line-time";
 import { getWorkWeek } from "@/lib/prefs";
 import { weekLabel, weekValue } from "@/lib/ops/work-calendar";
 import { WorkWeekPicker } from "@/components/ops/work-week-picker";
@@ -54,15 +53,8 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
   // Two answers, each named (fix workbook D-20): the line the route plans the job on (the price and the shifts follow
   // it), and the line that would finish this lot first with what the lines are running now. "Planned" is the route's
   // own line (review finding 64), not the machine check's best fit — the panel names that one apart when it differs.
-  const offers: LineOffer[] = t.estimates.map((e) => {
-    const now = t.now.find((n) => n.lineId === e.lineId)!;
-    const check = t.plant.lines.find((l) => l.lineId === e.lineId);
-    const fit = check?.level;
-    // A line not marked "yes" for what the job asks (leaded solder, IPC class 3) is not offered, however soon it is
-    // free: the one rule's answer (lineMayTake, src/lib/ops/machines.ts), as the schedule goes by.
-    return { lineId: e.lineId, code: e.code, fits: (fit === "green" || fit === "amber") && check?.take.answer === "yes", hours: lotHoursOn(e), freeAt: now.freeAt, finishAt: now.finishAt };
-  });
-  const pick = chooseLines(offers, t.plant.planned.smt);
+  // A line not marked "yes" for what the job asks is not offered (lineChoice, src/server/line-time.ts).
+  const { pick } = lineChoice(t);
   const first = pick.earliest;
   const firstE = first ? t.estimates.find((e) => e.lineId === first.lineId)! : null;
   const sooner = first && pick.planned ? (pick.planned.finishAt.getTime() - first.finishAt.getTime()) / 86_400_000 : 0;

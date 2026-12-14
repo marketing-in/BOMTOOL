@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { ASSEMBLY } from "@/data/assembly";
 import { getFeasibility } from "@/server/feasibility";
 import { lineFitFor } from "@/server/lines";
-import { estimateAll, historyRow, lineNow, lotDateHours, lotHoursOn, measuredCph, stagesOf, stagesOnClock, type HistoryIn, type LineIn, type QueueIn } from "@/lib/ops/line-time";
+import { chooseLines, estimateAll, historyRow, lineNow, lotDateHours, lotHoursOn, measuredCph, stagesOf, stagesOnClock, type HistoryIn, type LineIn, type LineOffer, type QueueIn } from "@/lib/ops/line-time";
 import { parseWeek } from "@/lib/ops/work-calendar";
 
 /**
@@ -84,3 +84,19 @@ export const lineTimeFor = cache(async (revisionId: string, wantQty?: number, we
 });
 
 export type LineTime = NonNullable<Awaited<ReturnType<typeof lineTimeFor>>>;
+
+/**
+ * Every line as an offer for this lot, and the two answers (fix workbook D-20): the line the route plans the job on,
+ * and the line that would finish it first with what the lines are running now. A line not marked "yes" for what the
+ * job asks (leaded solder, IPC class 3) is not offered, however soon it is free: the one rule's answer (lineMayTake,
+ * src/lib/ops/machines.ts). The same for step 4 and the overview.
+ */
+export function lineChoice(t: LineTime): { offers: LineOffer[]; pick: ReturnType<typeof chooseLines> } {
+  const offers: LineOffer[] = t.estimates.map((e) => {
+    const now = t.now.find((n) => n.lineId === e.lineId)!;
+    const check = t.plant.lines.find((l) => l.lineId === e.lineId);
+    const fit = check?.level;
+    return { lineId: e.lineId, code: e.code, fits: (fit === "green" || fit === "amber") && check?.take.answer === "yes", hours: lotHoursOn(e), freeAt: now.freeAt, finishAt: now.finishAt };
+  });
+  return { offers, pick: chooseLines(offers, t.plant.planned.smt) };
+}

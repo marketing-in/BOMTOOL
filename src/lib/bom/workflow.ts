@@ -3,20 +3,31 @@
  * 3 Dec 2026 and became a section of Components on 8 Dec 2026, Phase 83): 1 the BoM · 2 its Gerbers · 3 footprints
  * and mismatches (the BoM against the board) · 4 which of our lines can build it, with the process route · 5 the bare
  * board's estimate · 6 its components, with the mechanical parts marked by hand · 7 the estimate (the customer quotation
- * was removed on 30 Nov 2026, Phase 53). The steps run down the left side of every
+ * was removed on 30 Nov 2026, Phase 53) · 8 the overview, the whole job on one page (added 14 Dec 2026, Phase 88): it
+ * judges nothing of its own, so it never counts as done or as the step to take next. The steps run down the left side of every
  * BoM page; the views (Analysis, Supply chain, 3D view) sit on top. The SMT line is no longer a step: it runs in the
  * 3D view, beside the board in 3D, 2D and layers. There is no box step either. A section's old address still works:
  * it opens its step's page (or the 3D view) at that section. Pure.
  */
 
 /** The parts of the process the data can judge, each a section of one step's page ("box" and "line" are not steps). */
-export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "mechanical" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line";
-export type StepKey = "bom" | "gerbers" | "footprint" | "parts" | "lines" | "board" | "estimate";
+export type SectionKey = "bom" | "gerbers" | "match" | "mismatch" | "mechanical" | "lines" | "board" | "feasibility" | "parts" | "box" | "route" | "paste" | "line" | "overview";
+export type StepKey = "bom" | "gerbers" | "footprint" | "parts" | "lines" | "board" | "estimate" | "overview";
 export type ViewKey = "analysis" | "supply" | "viewer" | "validation";
 
 /** `path`: the section's own address (it redirects to the step's page at `#anchor`); `also`: other pages that belong to it. */
 export type Section = { key: SectionKey; label: string; path: string; anchor: string; also?: string[] };
-export type Step = { key: StepKey; n: number; label: string; path: string; sections: Section[]; /** Not every product needs it, so it is never the step to take next. */ optional?: boolean };
+export type Step = {
+  key: StepKey;
+  n: number;
+  label: string;
+  path: string;
+  sections: Section[];
+  /** Not every product needs it, so it is never the step to take next. */
+  optional?: boolean;
+  /** It shows the other steps' results and has none of its own: left out of a BoM's progress. */
+  summary?: boolean;
+};
 export type View = { key: ViewKey; label: string; path: string };
 
 export const WORKFLOW: Step[] = [
@@ -60,6 +71,8 @@ export const WORKFLOW: Step[] = [
   },
   // The quote's old addresses still belong to this step: they open the estimate.
   { key: "estimate", n: 7, label: "Estimate", path: "/feasibility", sections: [{ key: "feasibility", label: "Estimate", path: "/feasibility", anchor: "estimate", also: ["/build/quote", "/build/print"] }] },
+  // The whole job at the end: every step's result, the price and the time, and what is still open (Phase 88).
+  { key: "overview", n: 8, label: "Overview", path: "/overview", summary: true, sections: [{ key: "overview", label: "Overview", path: "/overview", anchor: "overview" }] },
 ];
 
 /** Views of the same BoM that are not steps of the process. The 3D view also runs the board on our SMT lines. */
@@ -168,6 +181,8 @@ export function sectionStates(f: StepFacts): Record<SectionKey, StepState> {
     route: null,
     paste: null,
     line: null,
+    // The other steps' results, shown together: nothing of its own to judge.
+    overview: null,
   };
 }
 
@@ -198,7 +213,7 @@ export type StepProgress = { key: StepKey; n: number; label: string; path: strin
  * like optional steps, never the next step.
  */
 export function stepProgress(sections: Record<SectionKey, StepState>): { steps: StepProgress[]; done: number; look: number; next: StepProgress | null } {
-  const steps = WORKFLOW.map((s): StepProgress => {
+  const steps = WORKFLOW.filter((s) => !s.summary).map((s): StepProgress => {
     const st = stepState(s, sections);
     return { key: s.key, n: s.n, label: s.label, path: s.path, optional: !!s.optional, state: st?.state ?? "unknown", note: st?.note ?? null };
   });

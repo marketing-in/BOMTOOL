@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dynamic from "next/dynamic";
 import type { ViewerData } from "./types";
 import type { Mode } from "./board-viewer";
@@ -8,6 +9,11 @@ import type { Mode } from "./board-viewer";
 const BoardViewer = dynamic(() => import("./board-viewer"), {
   ssr: false,
   loading: () => <div className="grid h-[62dvh] min-h-[420px] place-items-center rounded-xl border bg-card text-sm text-muted-foreground">Loading 3D viewer…</div>,
+});
+
+const CardViewer = dynamic(() => import("./board-viewer"), {
+  ssr: false,
+  loading: () => <div className="grid h-[46dvh] max-h-[520px] min-h-[340px] place-items-center rounded-xl border bg-card text-sm text-muted-foreground">Loading 3D board…</div>,
 });
 
 export function ViewerLoader({
@@ -26,4 +32,15 @@ export function ViewerLoader({
   modes?: Mode[];
 }) {
   return <BoardViewer data={data} initialStep={initialStep} initialMode={initialMode} initialLine={initialLine} compact={compact} modes={modes} />;
+}
+
+/**
+ * The assembled board in 3D at the size of a card, one BoM line picked out among all the components (the Components
+ * step). Moving from line to line sends the board's data again; `stamp` says whether it changed, so the same board is
+ * not drawn again from the start — only the picked-out line moves.
+ */
+export function LineOnBoard({ data, stamp, lineId }: { data: ViewerData; /** Changes when the board's data does. */ stamp: string; lineId: string }) {
+  const [kept, setKept] = useState({ stamp, data });
+  if (kept.stamp !== stamp) setKept({ stamp, data });
+  return <CardViewer data={kept.stamp === stamp ? kept.data : data} initialMode="pcba" modes={["pcba"]} focusLine={lineId} stageOnly compact />;
 }

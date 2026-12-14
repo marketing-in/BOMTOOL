@@ -15,7 +15,21 @@ import {partPads,displayName,LIMITS} from '../blueprint.js';
 
 export const TYPE_COLORS={chip:0x242a2b,module:0x2b3436,transistor:0x2a2f30,diode:0x3b3432,led:0xd9e8e2,capacitor:0xb9a17b,resistor:0x34393d,inductor:0x55595b,connector:0xc7ccca,crystal:0xb5bbb7,switch:0x8f9699,fuse:0xd2cfb4,other:0x5d6764};
 const hex=n=>'#'+n.toString(16).padStart(6,'0');
-const HIGHLIGHT=0xf7c61b,SELECT_GLOW=0x2c1748,LINE_GLOW=0x1e1030,HOVER_GLOW=0x2a2a2a;
+const HIGHLIGHT=0xf7c61b,SELECT_GLOW=0x2c1748,LINE_GLOW=0x1e1030,HOVER_GLOW=0x2a2a2a,FOCUS_GLOW=0x3d2e00;
+// Picked-out parts (focus) get a tag with their designator above them while there are few enough to read (a BoM line,
+// not a whole process step): drawn over everything, so a small part behind a tall one is still found. TAG_H in scene
+// units (the board is about 10 wide).
+const TAG_MAX=40,TAG_H=.3;
+function tagSprite(ref){
+ if(typeof document==='undefined')return null;const px=48,c=document.createElement('canvas'),g=c.getContext('2d');if(!g)return null;
+ const font=`600 ${px}px system-ui, -apple-system, "Segoe UI", sans-serif`;g.font=font;const text=String(ref);
+ c.width=Math.ceil(g.measureText(text).width)+px;c.height=Math.round(px*1.55);g.font=font;
+ const r=c.height/2;g.fillStyle='#f7c61b';g.beginPath();g.moveTo(r,0);g.lineTo(c.width-r,0);g.arc(c.width-r,r,r,-Math.PI/2,Math.PI/2);g.lineTo(r,c.height);g.arc(r,r,r,Math.PI/2,Math.PI*1.5);g.fill();
+ g.fillStyle='#1a1a18';g.textAlign='center';g.textBaseline='middle';g.fillText(text,c.width/2,c.height/2+2);
+ const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,transparent:true}));
+ sp.center.set(.5,0);sp.scale.set(TAG_H*c.width/c.height,TAG_H,1);sp.renderOrder=20;return sp;
+}
 // What the board is made of; the app passes its own mask, finish and silk colours in board.look.
 const LOOK={mask:'#137a36',edge:'#0d4f24',trace:'#2f9468',traceBottom:'#2a8a5f',pad:'#c9b578',silk:'#f4f4ee',core:'#c9b27a'};
 const LAYER_NAMES={'parts-top':'Components · top','silk-top':'Silkscreen · top','mask-top':'Solder mask · top','copper-top':'Copper · top','core':'Core · FR-4','copper-bottom':'Copper · bottom','mask-bottom':'Solder mask · bottom','silk-bottom':'Silkscreen · bottom','parts-bottom':'Components · bottom'};
@@ -285,9 +299,13 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    // fx: a mismatch's red on the body (footprint check), laid over whatever else it shows. There a picked part is
    // outlined white without the violet glow (on a red blink it reads magenta, its yellow box ochre), and a blinking
    // part keeps its red under the pointer (calm).
-   const fx=m.userData.fx;const glow=m===hovered?(m.userData.calm?null:HOVER_GLOW):on?(check?null:SELECT_GLOW):line?LINE_GLOW:null;
+   const fx=m.userData.fx;const glow=m===hovered?(m.userData.calm?null:HOVER_GLOW):on?(check?null:SELECT_GLOW):line?LINE_GLOW:inFocus&&!check?FOCUS_GLOW:null;
    for(const e of m.userData.mats||[]){e.m.color.copy(t&&e.own?new THREE.Color(t):e.c);if(dim)e.m.color.multiplyScalar(.45);if(e.m.emissive){if(glow===null)e.m.emissive.copy(e.e);else e.m.emissive.setHex(glow);if(fx&&fx.k>0)e.m.emissive.lerp(fx.c,fx.k)}}
-   const o=m.userData.outline;if(o){o.visible=on||!!inFocus||(line&&!!st.selected);o.material.color.setHex(on||inFocus?(check?0xffffff:HIGHLIGHT):0x9a6fd0)}};
+   const o=m.userData.outline;if(o){o.visible=on||!!inFocus||(line&&!!st.selected);o.material.color.setHex(on||inFocus?(check?0xffffff:HIGHLIGHT):0x9a6fd0)}
+   // The designator tag: made the first time the part is picked out, then only shown or hidden.
+   const tagged=!!inFocus&&!check&&st.focus.size<=TAG_MAX;
+   if(tagged&&!m.userData.tag){const sp=tagSprite(ref);if(sp){sp.position.set(0,(m.userData.h||0)/2+.05,0);m.add(sp);m.userData.tag=sp}}
+   if(m.userData.tag)m.userData.tag.visible=tagged};
   const restyleAll=()=>{for(const m of clickable)restyle(m);invalidate()};restyleAll();
   const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let start=null,dragging=false,raf=0,lastEvent=null,desired=null;
   const cast=e=>{const b=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(clickable,false).find(h=>h.object.visible);return hit?hit.object:null};
