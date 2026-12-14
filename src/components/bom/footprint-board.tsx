@@ -7,7 +7,7 @@ import type { MatchStatus, RefResult } from "@/lib/board/footprint-match";
 import type { PartBody } from "@/lib/board/placement-film";
 import { planFlyIn } from "@/lib/board/fly-in";
 import { markKindsLabel, notFittedCounts } from "@/lib/board/placement-class";
-import { FilmLegend, LegendGlyph, PlacementFilm, type BoardArt } from "@/components/bom/placement-film";
+import { FilmLegend, LegendGlyph, PlacementFilm, trayWords, type BoardArt } from "@/components/bom/placement-film";
 import { ORDER, STATUS } from "@/components/bom/footprint-status";
 import type { ViewerData } from "@/components/viewer/types";
 import { cn } from "@/lib/utils";
@@ -99,6 +99,8 @@ export function FootprintBoard({
   // A designator marked not a problem is drawn as settled: no red blink, no place in the feeder strip.
   const shown = useMemo(() => refs.map((r) => (r.waived && r.status !== "match" ? { ...r, status: (r.x !== null && r.y !== null ? "match" : r.status) as MatchStatus } : r)), [refs]);
   const plan = useMemo(() => planFlyIn(shown.filter((r) => !(r.waived && r.status === "not-on-board"))), [shown]);
+  // With Gerbers alone, a designator with no place was not found by the silkscreen reader: amber, not red.
+  const tray = useMemo(() => trayWords(refs), [refs]);
   // A problem clicked anywhere on the page (the tables, the mismatches): the board comes into view in 3D and the camera
   // flies to the part (FootprintStudio → the studio's zoomTo). Also on arrival with ?part=R5.
   const figure = useRef<HTMLElement>(null);
@@ -151,17 +153,17 @@ export function FootprintBoard({
         </div>
 
         {plan.feeder.length ? (
-          <div className="mx-3 mt-3 rounded-lg border border-dashed border-risk-red/50 px-3 py-2 sm:mx-5">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-risk-red">
-              <LegendGlyph s="not-on-board" /> In the BoM · no place on the board
+          <div className={cn("mx-3 mt-3 rounded-lg border border-dashed px-3 py-2 sm:mx-5", tray.box)}>
+            <div className={cn("flex items-center gap-1.5 text-xs font-medium", tray.text)}>
+              <LegendGlyph s="not-on-board" color={tray.color} /> {tray.head}
             </div>
-            <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="BoM designators not on the board">
+            <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={tray.label}>
               {plan.feeder.slice(0, 40).map((t) => (
                 <li
                   key={t.ref}
                   data-on={phase !== "wait"}
                   style={phase === "start" ? { transitionDelay: `${t.at}s` } : undefined}
-                  className="num rounded border px-1.5 py-0.5 text-xs transition-colors duration-300 motion-reduce:transition-none data-[on=true]:border-risk-red data-[on=true]:text-risk-red"
+                  className={cn("num rounded border px-1.5 py-0.5 text-xs transition-colors duration-300 motion-reduce:transition-none", tray.lit)}
                 >
                   {t.ref}
                 </li>
@@ -171,7 +173,7 @@ export function FootprintBoard({
           </div>
         ) : null}
 
-        <FilmLegend counts={counts} bottoms={bottoms} bottomNote={bottoms ? "flip the board to see them" : undefined} flip dnp={dashed.dnp} marks={dashed.marks.total ? { count: dashed.marks.total, label: markKindsLabel(dashed.marks) } : undefined} matchLabel={matchLabel} plain={plain} />
+        <FilmLegend counts={counts} bottoms={bottoms} bottomNote={bottoms ? "flip the board to see them" : undefined} flip dnp={dashed.dnp} marks={dashed.marks.total ? { count: dashed.marks.total, label: markKindsLabel(dashed.marks) } : undefined} matchLabel={matchLabel} plain={plain} unread={tray.unread} />
       </figure>
     </div>
   );

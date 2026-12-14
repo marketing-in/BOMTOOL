@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Info } from "@/components/viz/info";
 import { stageIcon } from "@/components/viz/step-icon";
 import { Tip } from "@/components/viz/tip";
+import { termCount } from "@/lib/board/placement-counts";
 
 /**
  * "Can our machines build it?" as a picture (Phase 19, redrawn in Phase 25): each line is a lane of station icons in
@@ -31,7 +32,7 @@ function needsList(plant: PlantCheck): string[] {
   const n = plant.needs;
   return [
     n.boardMm ? `Board ${fmt(n.boardMm)}${n.thicknessMm ? `, ${n.thicknessMm} mm thick` : ""}` : null,
-    n.smt.placements ? `${n.smt.placements} SMT parts on ${n.smt.sides === 2 ? "both sides" : "one side"}` : null,
+    n.smt.placements ? `${termCount("smt", n.smt.placements)} on ${n.smt.sides === 2 ? "both sides" : "one side"}` : null,
     n.smt.smallestChip ? `chips down to ${n.smt.smallestChip}` : null,
     n.smt.finestPitchMm ? `pitch down to ${n.smt.finestPitchMm} mm` : null,
     n.smt.hidden ? `${n.smt.hidden} with hidden joints` : null,

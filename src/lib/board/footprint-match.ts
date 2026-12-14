@@ -34,14 +34,15 @@ const FAMILY: [RegExp, string][] = [
   [/\bPLCC/, "PLCC"],
 ];
 
+// Customers write the hyphen of a SOT name as a space too ("NPN TRANSISTOR SOT 23").
 const NAMED: [RegExp, string][] = [
-  [/SOT-?23-3\b/, "SOT-23"],
-  [/SOT-?23-?5\b|SOT-?25\b/, "SOT-23-5"],
-  [/SOT-?23-?6\b|SOT-?26\b/, "SOT-23-6"],
-  [/SOT-?23(?!-?\d)/, "SOT-23"],
-  [/SOT-?223/, "SOT-223"],
-  [/SOT-?89/, "SOT-89"],
-  [/SOT-?323|SC-?70(?!-)/, "SOT-323"],
+  [/SOT[- ]?23-3\b/, "SOT-23"],
+  [/SOT[- ]?23-?5\b|SOT[- ]?25\b/, "SOT-23-5"],
+  [/SOT[- ]?23-?6\b|SOT[- ]?26\b/, "SOT-23-6"],
+  [/SOT[- ]?23(?!-?\d)/, "SOT-23"],
+  [/SOT[- ]?223/, "SOT-223"],
+  [/SOT[- ]?89/, "SOT-89"],
+  [/SOT[- ]?323|SC-?70(?!-)/, "SOT-323"],
   // Customers write the hyphen as a space too ("SOD -123", "SOD 123").
   [/SOD\s?-?\s?123/, "SOD-123"],
   [/SOD\s?-?\s?323/, "SOD-323"],
@@ -441,7 +442,16 @@ export type RefResult = {
   waived?: string;
   /** For a designator both sides have: what the verdict rests on. */
   how?: MatchHow;
+  /**
+   * Not-on-board on a board read off its silkscreen (Gerbers only, no pick-and-place file): the reader did not tie
+   * this designator to a land. That is the reader's miss, not proof the part has nowhere to go — to check by eye,
+   * not a stop. Absent when a file says where the parts sit: then a designator it lacks has no place.
+   */
+  unread?: true;
 };
+
+/** BoM designators the silkscreen reader did not tie to a land, less those a reviewer waived: amber, not red. */
+const unreadCount = (refs: readonly Pick<RefResult, "status" | "unread" | "waived">[] | undefined) => (refs ?? []).filter((r) => r.status === "not-on-board" && r.unread && !r.waived).length;
 
 /** A placement the check sets aside, and says so: a do-not-populate part, or a mark of the board that is no part. */
 export type SetAside = {
@@ -646,6 +656,31 @@ export function pinsCheck(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description">
   return { on: "package", level: "mismatch", text: `the placement file gives ${pins} pins; the line describes a ${said} part`, detail: `placement file ${pins} pins · BoM ${said}` };
 }
 
+/**
+ * The land the part stands on against the part's own pin count (Phase 87): the matched catalogue part's package
+ * where the catalogue knows it, else what the line's part number and words say by the part rules. A land of
+ * another pad count is not the part's land as read — a 3-pin transistor on two pads read as an 0805, a five-pin
+ * module on a row of three — whether the reading of the copper or the land itself is wrong, and the designator must
+ * not pass as matched (or "accounted for") on it. Only to check by eye: the pads are read from the copper alone.
+ * Fewer pads than pins always counts: the part cannot stand on them. More pads counts for small parts only — a
+ * connector, a module or a relay is often soldered by mounting and shield pads its pin count leaves out.
+ * Nothing is said when the placement file's own pin count already disagrees with the line (pinsCheck says so), when
+ * the part's pin count is not known, or when the land's pad count is not.
+ */
+export function landPinsCheck(l: Pick<MatchLineIn, "mpn" | "rawMpn" | "description" | "pkg" | "catalogPkg">, p: Pick<MatchPlacementIn, "padCount" | "copper" | "pins">): RefNote | null {
+  const pads = p.padCount;
+  if (!pads || pads < 1) return null;
+  // The matched part's package first: a line's words are read before its package cell, and they may be another line's.
+  const cat = l.catalogPkg?.trim();
+  const body = (cat ? bodyForLine({ pkg: cat }) : null) ?? bodyForLine({ mpn: l.rawMpn ?? l.mpn, description: l.description, pkg: l.pkg?.trim() || null });
+  if (!body || !(body.pins >= 1) || pinsFit(body, pads)) return null;
+  if (pads > body.pins && (body.kind === "connector" || body.kind === "module" || body.kind === "generic")) return null;
+  if (p.pins && p.pins >= 1 && !pinsFit(body, p.pins)) return null;
+  const land = p.copper?.trim() ? ` (${p.copper.trim()})` : "";
+  const text = `the land has ${n(pads, "pad")}${land}; the part the line describes has ${n(body.pins, "pin")}: check the land by eye`;
+  return { on: "copper", level: "check", text, detail: `land ${n(pads, "pad")}${land} · part ${n(body.pins, "pin")}` };
+}
+
 /** Everything found for one placed designator of a BoM line: its status, why, and the notes behind them. */
 export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, "footprint" | "value" | "copper" | "onPads" | "fits" | "manual" | "pins" | "mount" | "padCount">): { status: "match" | "mismatch" | "check"; why: string; notes: RefNote[]; valueCompared: boolean; values: ValuePair | null; how: MatchHow } {
   // Marked by hand: where it goes is a person's word, and it stands on no land of its own to compare with the line.
@@ -714,6 +749,10 @@ export function judgeRef(ref: string, l: MatchLineIn, p: Pick<MatchPlacementIn, 
   if (k) notes.push(k);
   const pc = pinsCheck(l, p.pins);
   if (pc) notes.push(pc);
+  // A land of another pad count than the part has pins: never passed silently, whatever the names compared said —
+  // unless a stop on the package already says the land is not the part's.
+  const lp = notes.some((x) => x.level === "mismatch" && (x.on === "copper" || x.on === "footprint" || x.on === "package")) ? null : landPinsCheck(l, p);
+  if (lp) notes.push(lp);
   notes.sort(byWeight);
   const status = notes.some((n) => n.level === "mismatch") ? "mismatch" : notes.length ? "check" : "match";
   return { status, why: notes.length ? notes.map((n) => n.text).join(" · ") : c.why, notes, valueCompared: v.compared, values: v.pair, how };
@@ -767,6 +806,9 @@ export function matchFootprints(
   }
   let valuesChecked = 0;
   let valuesAgree = 0;
+  // Every placement read off the silkscreen (or marked by hand): a BoM designator with none was not found by the
+  // reader — no file says it has nowhere to go.
+  const fromSilk = placements.some((p) => p.onPads) && placements.every((p) => p.onPads || p.manual);
   // What each match rests on, counted as the designators are judged (a match cannot be waived, so these stand).
   let ownPkg = 0;
   const other = { part: 0, pads: 0, file: 0, hand: 0 };
@@ -779,7 +821,7 @@ export function matchFootprints(
       seen.add(ref);
       const p = placed.get(ref);
       if (!p) {
-        refs.push({ ref, status: "not-on-board", why: "in the BoM, not placed on the board", lineNo: l.lineNo, mpn: l.mpn, ...pkgs, footprint: null, x: null, y: null, side: null });
+        refs.push({ ref, status: "not-on-board", why: fromSilk ? "in the BoM, not found on the silkscreen" : "in the BoM, not placed on the board", lineNo: l.lineNo, mpn: l.mpn, ...pkgs, footprint: null, x: null, y: null, side: null, ...(fromSilk ? { unread: true as const } : {}) });
         continue;
       }
       const j = judgeRef(ref, l, p);
@@ -976,8 +1018,10 @@ function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesCheck
   const valueDiffs = live.filter((r) => valueStop(r.notes)).length;
   // A fiducial or a test point the Gerbers do not have: no part is at stake, but the files disagree — to check.
   const marksOff = marksOffGerbers(extra.marks).length;
-  const bad = counts.mismatch + counts["not-on-board"] + counts["not-in-bom"];
-  const found: Level = bad ? "red" : counts.check || marksOff ? "amber" : "green";
+  // Not found on the silkscreen is the reader's miss: to check by eye, not a stop.
+  const unread = unreadCount(live);
+  const bad = counts.mismatch + counts["not-on-board"] - unread + counts["not-in-bom"];
+  const found: Level = bad ? "red" : counts.check || marksOff || unread ? "amber" : "green";
   const ownBom = !!extra.basis?.ownBom;
   // A BoM read off the board agrees with the board by construction: with nothing found it is no pass, only a reading.
   const level: MatchLevel = ownBom && found === "green" ? "none" : found;
@@ -990,7 +1034,8 @@ function summarise(refs: RefResult[], fit: FitIn | null | undefined, valuesCheck
     marksOff ? `${n(marksOff, "fiducial or test point", "fiducials and test points")} not on the Gerbers` : null,
     footprintDiffs ? n(footprintDiffs, "footprint") + ` ${footprintDiffs === 1 ? "does" : "do"} not match` : null,
     valueDiffs ? `${n(valueDiffs, "value")} ${valueDiffs === 1 ? "differs" : "differ"} between the BoM and the board` : null,
-    counts["not-on-board"] ? `${n(counts["not-on-board"], "BoM designator")} not on the board` : null,
+    counts["not-on-board"] - unread ? `${n(counts["not-on-board"] - unread, "BoM designator")} not on the board` : null,
+    unread ? `${n(unread, "BoM designator")} not found on the silkscreen — check by eye` : null,
     counts["not-in-bom"] ? `${n(counts["not-in-bom"], "part")} on the board not in the BoM` : null,
     counts.check ? `${counts.check.toLocaleString("en-IN")} to check by eye` : null,
   ].filter(Boolean);
@@ -1105,8 +1150,9 @@ export function matchNote(m: Pick<FootprintMatch, "level" | "hasBoard" | "counts
   if (m.fit?.foreign) return "The Gerbers do not fit the placements";
   if (m.level === "none") return "Read from the board; no BoM to check against";
   if (m.level === "green") return matchKind(m) === "accounted" ? `${m.total.toLocaleString("en-IN")} of ${m.total.toLocaleString("en-IN")} designators accounted for` : `${m.total.toLocaleString("en-IN")} of ${m.total.toLocaleString("en-IN")} footprints match`;
-  const bad = m.counts.mismatch + m.counts["not-on-board"] + m.counts["not-in-bom"];
-  if (!bad) return `${(m.counts.check + marksOffGerbers(m.marks).length).toLocaleString("en-IN")} to check by eye`;
+  const unread = unreadCount(m.refs);
+  const bad = m.counts.mismatch + m.counts["not-on-board"] - unread + m.counts["not-in-bom"];
+  if (!bad) return `${(m.counts.check + marksOffGerbers(m.marks).length + unread).toLocaleString("en-IN")} to check by eye`;
   const values = m.valueDiffs ?? 0;
   // Only values are wrong: say so, so nobody looks for a footprint problem.
   const onlyValues = values > 0 && values === bad && (m.refs ?? []).every((r) => r.status !== "mismatch" || (r.notes ?? []).every((x) => x.level !== "mismatch" || x.on === "value"));
@@ -1122,7 +1168,7 @@ export function matchNote(m: Pick<FootprintMatch, "level" | "hasBoard" | "counts
 export function matchHeldNote(m: Pick<FootprintMatch, "counts" | "refs">): string {
   const reds = m.refs.filter((r) => r.status === "mismatch");
   const footprints = reds.some((r) => !r.notes?.length || r.notes.some((x) => x.level === "mismatch" && x.on !== "value"));
-  const what = [footprints ? "footprints" : null, reds.some((r) => valueStop(r.notes)) ? "values" : null, m.counts["not-on-board"] + m.counts["not-in-bom"] ? "missing designators" : null].filter((x): x is string => !!x);
+  const what = [footprints ? "footprints" : null, reds.some((r) => valueStop(r.notes)) ? "values" : null, m.counts["not-on-board"] - unreadCount(m.refs) + m.counts["not-in-bom"] ? "missing designators" : null].filter((x): x is string => !!x);
   if (!what.length) return "Fix the BoM or the board files first";
   return `Fix the ${what.length > 1 ? `${what.slice(0, -1).join(", ")} and ${what[what.length - 1]}` : what[0]} first`;
 }

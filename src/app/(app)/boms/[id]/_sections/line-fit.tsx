@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/data/page-header";
 import { LineFitPanel } from "@/components/ops/line-fit";
 import { Figures } from "@/components/bom/figures";
 import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
+import { PLACEMENT_TERMS, termCount } from "@/lib/board/placement-counts";
 import { cn } from "@/lib/utils";
 
 
@@ -70,7 +71,7 @@ export default async function LineFitSection({ id, searchParams }: { id: string;
     <div className="space-y-5">
       <PageHeader level={2}
         title="Our lines"
-        eyebrow={<span className="num">{placements.toLocaleString("en-IN")} placements · {t.job.sides.length === 2 ? "both sides" : "one side"} · {t.qty.toLocaleString("en-IN")} boards</span>}
+        eyebrow={<span className="num" title={PLACEMENT_TERMS.smt.means}>{termCount("smt", placements)} · {t.job.sides.length === 2 ? "both sides" : "one side"} · {t.qty.toLocaleString("en-IN")} boards</span>}
         // The BoM's one build quantity: choosing another here changes it for every step (Phase 62).
         actions={<BuildQtyPicker revisionId={id} quantities={t.quantities} current={t.qty} disabled={!canQty} />}
       />

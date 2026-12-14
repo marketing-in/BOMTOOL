@@ -11,6 +11,7 @@ import { EmptyState, PageHeader } from "@/components/data/page-header";
 import { Button } from "@/components/ui/button";
 import { BomCard, ScoreLegend } from "@/components/bom/bom-card";
 import { BomBulkDelete } from "@/components/bom/bom-bulk-delete";
+import { deletedRevision } from "@/server/bom-delete";
 
 export const metadata = { title: "BoMs" };
 
@@ -21,7 +22,7 @@ export const maxDuration = 300;
  * Every customer BoM, newest first (Phase 26: picture first): a card each with the board itself, how far the job has
  * got through its steps, the five scores and what needs a look.
  */
-export default async function BomsPage({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string }> }) {
+export default async function BomsPage({ searchParams }: { searchParams: Promise<{ q?: string; stage?: string; deleted?: string }> }) {
   // When the tool has learned something since the BoMs were last gone over, all of them are brought up to date after
   // this page is sent — the cards then show today's checks without each BoM being opened first.
   if (await allBehind(db)) {
@@ -41,6 +42,10 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
   const manage = can(user.role, "bom.write");
   const query = filters.q?.trim().toLowerCase() ?? "";
   const cards = all.filter((b) => (!query || `${b.name} ${b.customer} ${b.partNumber ?? ""}`.toLowerCase().includes(query)) && (!filters.stage || b.stage === filters.stage));
+  // An address of a revision deleted on purpose comes here (src/app/(app)/boms/[id]/_sections/guard.ts): which, when, by
+  // whom, and the same BoM's revision that is left, when there is one.
+  const gone = filters.deleted ? await deletedRevision(db, filters.deleted) : null;
+  const left = gone?.bom ? all.find((b) => b.name === gone.bom) : undefined;
 
   return (
     <>
@@ -60,6 +65,20 @@ export default async function BomsPage({ searchParams }: { searchParams: Promise
           </span>
         }
       />
+      {gone ? (
+        <p role="status" className="mb-4 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-4 py-2.5 text-sm">
+          {gone.bom ? <>{gone.bom}{gone.revision ? <> rev <span className="num">{gone.revision}</span></> : null}</> : "That BoM revision"} was deleted
+          {gone.by ? <> by {gone.by}</> : null} on <span className="num">{gone.at.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span>.
+          {left ? (
+            <>
+              {" "}
+              <Link href={`/boms/${left.id}/match`} className="font-medium underline underline-offset-4">
+                Open rev {left.revision}
+              </Link>
+            </>
+          ) : null}
+        </p>
+      ) : null}
       <Form action="/boms" className="mb-6 flex flex-wrap items-center gap-3">
         <div className="relative min-w-[180px] flex-1">
           <Search className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden />

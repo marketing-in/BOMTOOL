@@ -39,7 +39,7 @@ export type MountFacts = {
   text?: (string | null | undefined)[];
   /** From the footprint name (a KiCad footprint says so itself). */
   footprint?: Mount | null;
-  /** From the copper it stands on: drilled pads are through-hole. */
+  /** From the copper it stands on (`mountFromCopper`): a drilled land is through-hole, a land of surface pads surface-mount. */
   pads?: Mount | null;
   /** The shape of the body it is drawn with. */
   shape?: BodyShape | null;
@@ -47,15 +47,37 @@ export type MountFacts = {
   file?: Mount | null;
 };
 
+/** Words for a part placed and reflowed with some leads through the board (pin-in-paste): an SMD / THT hybrid. */
+const SAYS_HYBRID = /\bhybrid\b|pin[\s-]in[\s-]paste|\bSM[DT]\s*\/\s*TH[TD]\b|\bTH[TD]\s*\/\s*SM[DT]\b/i;
+
 /**
- * The mount the process route should plan with. A catalogue mount somebody chose (THT, press-fit, chassis, cable,
- * other) stands. An SMD or missing one gives way, in this order, to: the words on the line, drilled pads on the
- * board, the footprint's name, and a body shape that only exists with leads through the board.
+ * What the copper a part was placed on says of its mount, from the land's reading ("SOIC-8 1.27 mm", "0805",
+ * "2×10 through-hole, 2.54 mm"): a drilled land is through-hole, a land of surface pads surface-mount. Null where the
+ * copper says nothing of the part: no land read, a mounting hole, or one lone pad.
+ */
+export function mountFromCopper(label: string | null | undefined): Mount | null {
+  const l = (label ?? "").trim();
+  if (!l || /mounting hole/i.test(l) || /^1[\s-]pad\b/i.test(l)) return null;
+  return /through-hole|^DIP-/i.test(l) ? "THT" : "SMD";
+}
+
+/**
+ * The mount the process route should plan with.
  *
- * The placement file's own SMD / THT column comes before all of those (Phase 85): it is the land as the CAD tool
- * drew it, for this designator on this board, where the rest are guesses from words. It says which pass the part
- * goes through — the mounter, or hand insertion and the wave. Only a mount somebody chose that is no soldering
- * pass at all stands over it: chassis, cable, other; and press-fit, a kind of through-hole.
+ * The placement file's own SMD / THT column comes first (Phase 85): it is the land as the CAD tool drew it, for this
+ * designator on this board. It says which pass the part goes through — the mounter, or hand insertion and the wave.
+ *
+ * Without one, the land the part was placed on comes next (Phase 87, P1·8): surface pads cannot take a lead through
+ * the board, and drilled pads are made for one. A board read off its Gerbers alone counted surface-mount parts as
+ * through-hole because their BoM line's words said "SIP", "DIP" or "TO220" — a line written for another variant, or
+ * naming the wrong designators — and through-hole parts as surface-mount because a line said "SMD": the paste and the
+ * joints were split wrongly between reflow and the wave. Only a hybrid's own words (SMD / THT, pin-in-paste) keep a
+ * part on drilled pads with the mounter.
+ *
+ * Over both, a mount somebody chose that is no soldering pass at all stands: chassis, cable, other; and press-fit on
+ * drilled pads, a kind of through-hole. Then a catalogue mount other than SMD; then the line's words, the
+ * footprint's name and a body shape that only exists with leads through the board. The catalogue's SMD is the default
+ * every looked-up part gets, so it is the last word.
  */
 export function resolveMount(f: MountFacts): string | null {
   const c = f.catalogue ?? null;
@@ -64,11 +86,14 @@ export function resolveMount(f: MountFacts): string | null {
     if (c === "PRESS_FIT" && f.file === "THT") return c;
     return f.file;
   }
+  if (f.pads && c !== "CHASSIS" && c !== "CABLE" && c !== "OTHER") {
+    if (f.pads === "THT") return c === "PRESS_FIT" ? c : (f.text ?? []).some((t) => t && SAYS_HYBRID.test(t)) ? "SMD" : "THT";
+    return "SMD";
+  }
   if (c && c !== "SMD") return c;
   const said = mountFromText(...(f.text ?? []));
   if (said) return said;
-  if (f.pads === "THT") return "THT";
   if (f.footprint) return f.footprint;
   if (f.shape && THROUGH_HOLE_SHAPES.has(f.shape)) return "THT";
-  return c ?? f.pads ?? null;
+  return c;
 }

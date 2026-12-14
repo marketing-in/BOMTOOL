@@ -9,7 +9,7 @@ import { callKey, markKey, type FootprintMatch, type RefResult } from "@/lib/boa
 import { PLACEMENT_KIND_LABEL } from "@/lib/board/placement-class";
 
 export type Level = "green" | "amber" | "red";
-export type MismatchKey = "board" | "footprint" | "not-on-board" | "not-in-bom" | "value" | "part" | "check" | "qty" | "conflict" | "mpn" | "refdes" | "duplicate";
+export type MismatchKey = "board" | "footprint" | "not-on-board" | "not-read" | "not-in-bom" | "value" | "part" | "check" | "qty" | "conflict" | "mpn" | "refdes" | "duplicate";
 
 /**
  * One mismatch. `key`: where a reviewer's "not a problem" is stored — the Validation page's own flag key
@@ -42,7 +42,16 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
     count: (n) => `${plural(n, "placement")} not on the Gerbers`,
   },
   footprint: { title: "Wrong footprint on the board", level: "red", ask: "Ask the customer whether the BoM package or the board's land pattern is right before buying.", count: (n) => `${plural(n, "footprint")} ${n === 1 ? "differs" : "differ"}` },
-  "not-on-board": { title: "In the BoM, not on the board", level: "red", ask: "The part has nowhere to go. Ask for the missing placement or a corrected BoM.", count: (n) => `${plural(n, "designator")} not on the board` },
+  "not-on-board": { title: "In the BoM, not on the board", level: "red", ask: "The pick-and-place file has no placement for it: the part has nowhere to go. Ask for the missing placement or a corrected BoM.", count: (n) => `${plural(n, "designator")} not on the board` },
+  // With Gerbers alone the board's places are read off its silkscreen: a designator the reader could not tie to a
+  // land is the reader's miss (lettering far from its part, a land read in pieces, a line whose words fit no land
+  // near it) — almost always the part is on the board. Only a pick-and-place file can say a designator has no place.
+  "not-read": {
+    title: "In the BoM, not found on the silkscreen",
+    level: "amber",
+    ask: "Read from the Gerbers alone: the silkscreen reader could not tie these designators to a land. That is the reader's miss, not proof the part has nowhere to go — look for each on the board drawing, or add the pick-and-place file to settle it.",
+    count: (n) => `${plural(n, "designator")} not found on the silkscreen`,
+  },
   "not-in-bom": {
     title: "On the board, not in the BoM",
     level: "red",
@@ -82,7 +91,7 @@ const GROUPS: Record<MismatchKey, { title: string; level: Level; ask: string; co
 /** The package a designator's line stands for, with whose it is: the BoM's own, or the matched catalogue part's. */
 const linePkg = (r: Pick<RefResult, "bomPkg" | "partPkg">, none: string) => (r.bomPkg ? `BoM ${r.bomPkg}` : r.partPkg ? `matched part ${r.partPkg}` : `BoM ${none}`);
 
-const ORDER: MismatchKey[] = ["board", "footprint", "value", "not-on-board", "not-in-bom", "conflict", "mpn", "refdes", "qty", "part", "check", "duplicate"];
+const ORDER: MismatchKey[] = ["board", "footprint", "value", "not-on-board", "not-in-bom", "conflict", "mpn", "refdes", "qty", "part", "check", "not-read", "duplicate"];
 const RED_MPN = new Set(["MPN_VALUE_MISMATCH", "MPN_VOLTAGE_LOW", "MPN_SIZE_MISMATCH"]);
 
 export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], accepted: Map<string, string | null> = new Map()): Mismatches {
@@ -116,7 +125,7 @@ export function findMismatches(match: FootprintMatch, lines: MismatchLineIn[], a
       }
       for (const [k, { details, level }] of into) add(k, { ...it, detail: details.join("; ") }, level);
     } else if (r.status === "mismatch") add("footprint", { ...it, detail: `${linePkg(r, "—")} · board ${r.footprint ?? "—"}` });
-    else if (r.status === "not-on-board") add("not-on-board", it);
+    else if (r.status === "not-on-board") add(r.unread ? "not-read" : "not-on-board", it);
     else if (r.status === "not-in-bom") add("not-in-bom", { ...it, detail: `${r.footprint ?? "no footprint"} on the ${r.side === "BOTTOM" ? "bottom" : "top"}` });
     else if (r.status === "check") add("check", { ...it, detail: `${linePkg(r, "names no package")} · board ${r.footprint ?? "—"}` });
   }

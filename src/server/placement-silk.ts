@@ -26,8 +26,14 @@ type Layer = { type: string; side: string; svg: string };
  * 12: a mark is called only what the board says it is (a test point by its name alone; a pad drawn on its own and
  *     named nothing is a bare pad; made-up names are written as no designator is), a two-pad part with a test point's
  *     name at each end stays whole, and a board read with its BoM keeps its marks as placements too.
+ * 13: footprints of three pads and more stay whole: a SOT-23 whose lone pin's pad is longer, every SOT-23-5 of a
+ *     board, a crystal with its can's pad, a connector with its two hold-downs (Phase 87).
+ *     Also: names printed in a block with a leader arrow go to the parts ahead of its tip, in the block's order; a
+ *     run of BoM rows slipped against their part numbers (told by the values) tied by each row's own words; a socket
+ *     whose pins come in groups is one land inside its drawn body; names the BoM's numbering rules out (R0, TP03, a
+ *     pin-1 "1" run on: U181) take no land (Phase 87, P0·1 / P2·9 / P2·12).
  */
-const READER = 12;
+const READER = 13;
 export const SILK_READER = READER * 1000 + PART_BODIES_VERSION;
 
 /** What one reading gave, kept on the board (`BoardModel.alignment.silk`) so it is said once and not read again on every view. */

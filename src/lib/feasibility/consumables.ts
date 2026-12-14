@@ -17,6 +17,9 @@ export type Consumable = { key: string; label: string; unit: string; perBoard: n
 /** The row of the paste no board carries: wipes and the bead left on the stencils. With the "paste" row it is what stores issue. */
 export const PASTE_ALLOWANCE_KEY = "paste-allowance";
 
+/** The row of the paste for BoM designators no placement gives (src/lib/feasibility/paste.ts `unplacedPaste`): on the boards, an estimate. */
+export const PASTE_UNPLACED_KEY = "paste-unplaced";
+
 /** Parts that must be masked before conformal coating: anything that mates, moves or is probed. */
 export function maskedParts(parts: AsmPart[]): AsmPart[] {
   return parts.filter((p) => p.cls === "connector" || p.cls === "relay" || /^(SW|S|TP|RV|VR|BZ|LS|MK|BT)\d/i.test(p.refDes));
@@ -27,8 +30,11 @@ export type ConsumablesInput = {
   /** The job's soldering process: the alloy the paste and the bar rows are of. Left out: lead-free. */
   process?: SolderProcessKey;
   boardAreaCm2: number;
-  /** Paste on one board, and the lot's paste (src/lib/feasibility/paste.ts): printed, allowance, issue, jars. */
-  paste: { perBoardG: number; lot: Pick<PasteLot, "printedG" | "wipeG" | "beadG" | "allowanceG" | "stencils" | "issueG" | "jars" | "cost"> } | null;
+  /**
+   * Paste on one board, and the lot's paste (src/lib/feasibility/paste.ts): printed, not placed, allowance, issue,
+   * jars. `unplaced`: the BoM designators no placement gives, that `lot.unplacedG` is for.
+   */
+  paste: { perBoardG: number; lot: Pick<PasteLot, "printedG" | "wipeG" | "beadG" | "allowanceG" | "stencils" | "issueG" | "jars" | "cost"> & Partial<Pick<PasteLot, "unplacedG">>; unplaced?: number } | null;
   solder: { perBoardG: number; lotG: number; cost: number } | null;
   /** Wave or selective soldering on the route. */
   wave: boolean;
@@ -55,6 +61,11 @@ export function consumablesForLot(i: ConsumablesInput, cfg: AssemblyConfig = ASS
     const share = (g: number) => (l.issueG > 0 ? (l.cost * g) / l.issueG : 0);
     const alloy = SOLDER_PROCESSES[process].pasteAlloy;
     out.push({ key: "paste", label: `Solder paste (${alloy}) on the boards`, unit: "g", perBoard: i.paste.perBoardG, lot: l.printedG, cost: share(l.printedG), note: withPrice(`a board × ${qty.toLocaleString("en-IN")} boards`) });
+    // The parts no placement gives yet (Phase 87, P1·8): their paste is on the boards too, an estimate until they are placed.
+    if ((l.unplacedG ?? 0) > 0) {
+      const n = i.paste.unplaced ?? 0;
+      out.push({ key: PASTE_UNPLACED_KEY, label: `Solder paste (${alloy}), parts not placed`, unit: "g", perBoard: l.unplacedG! / qty, lot: l.unplacedG!, cost: share(l.unplacedG!), note: `estimate for ${n ? `${n.toLocaleString("en-IN")} BoM designator${n === 1 ? "" : "s"}` : "BoM designators"} no placement gives` });
+    }
     out.push({ key: PASTE_ALLOWANCE_KEY, label: `Solder paste (${alloy}), stencil allowance`, unit: "g", perBoard: null, lot: l.allowanceG, cost: share(l.allowanceG), note: `${allowanceNote(l, cfg)}; scrapped, not on the boards` });
   }
   if (i.solder && i.solder.lotG > 0) out.push({ key: "solder", label: `Bar solder (${SOLDER_PROCESSES[process].barAlloy})`, unit: "g", perBoard: i.solder.perBoardG, lot: i.solder.lotG, cost: i.solder.cost, note: withPrice(`with ${cfg.solder.drossPct} % dross`) });

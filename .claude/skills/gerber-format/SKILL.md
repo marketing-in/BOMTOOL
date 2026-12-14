@@ -80,3 +80,18 @@ Before saying the app does not read something, search both readers (`src/lib/boa
 - Attributes are the designer's statement; the copper is what is built. Where the two disagree the land wins, as
   everywhere else in the reader — and the disagreement is shown, not hidden.
 - Run the `board-sweep` skill afterwards.
+
+## Layer roles learnt from boards (Phase 87)
+
+- `.FileFunction,Profile` is "the board profile and only the board profile" (§5.6.3). `Keep-out` was removed as a file
+  function in revision 2017.11 ("use Profile instead"). The drawing functions `Drillmap`, `FabricationDrawing`,
+  `Vcutmap`, `AssemblyDrawing`, `ArrayDrawing` and `OtherDrawing,<topic>` are read as drawings (`layers.ts` `fromX2`).
+- Where a set has a profile that draws (X2 `Profile`, KiCad Edge.Cuts, Altium `.GM`), it alone is the board's edge: a
+  keep-out (`.GKO`) or mechanical (`.GM1`) layer beside it is written `OtherDrawing` at the upload and not measured
+  (`upload.ts` `layerRoles`, `board-edge.ts`). With no profile they still give the edge, as before.
+- Altium writes a layer report beside its Gerbers, `<board>.EXTREP` ("Gerber File Extension Report": `.GM  Profile`,
+  `.GKO  Keep-Out Layer`, `.GM3  Top Designator`). It wins over the extension (`readLayerReport`). It, the `.REP`,
+  `.DRR`, `.LDP`, `.APR`, "Status Report.Txt" and the DRC files are reports: never placements, never layers — the
+  `.EXTREP` and `.REP` name a "Top Designator" layer and were once taken for a pick-and-place file (`isCamReport`).
+- An Altium profile can hold the board's routed slots and mounting holes as filled regions inside a hairline (0.0254 mm)
+  rectangle. The board is the rectangle; a tool that drops the hairline measures only to the far edge of the holes.

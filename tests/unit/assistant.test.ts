@@ -236,7 +236,9 @@ describe("assistant digests", () => {
   it("counts pins and joints on the board and says there is no netlist", () => {
     const d = boardDigest(BUILD, null);
     expect(d.board).toMatchObject({ widthMm: 80, heightMm: 50, layers: 4, finish: "ENIG" });
-    expect(d.pinsAndJoints.placements).toBe(4);
+    // Surface-mount placements, named as such (Phase 87, P2·10): not every placement of the board.
+    expect(d.pinsAndJoints.smtPlacements).toBe(4);
+    expect(d.pinsAndJoints).not.toHaveProperty("placements");
     expect(d.pinsAndJoints.finestPitchMm).toBe(0.5);
     expect(d.pinsAndJoints.solderJoints).toBe(48 + 8 + 8 + 2);
     expect(d.pinsAndJoints.note).toMatch(/no netlist/);

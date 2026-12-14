@@ -281,10 +281,13 @@ export function validate(input: ValidationInput): Validation {
   // Placement and pin count need to know where the parts sit.
   if (input.placements && input.placements.length) {
     const placed = new Map(input.placements.map((p) => [p.refDes.toUpperCase(), p]));
+    // Every place read off the silkscreen (Gerbers only): a designator with none is the reader's miss, to check by eye.
+    const fromSilk = input.placements.some((p) => p.snap === "silk") && input.placements.every((p) => p.snap === "silk" || p.snap === "manual");
     for (const l of fitted)
       for (const ref of l.refs) {
         const p = placed.get(ref.toUpperCase());
-        if (!p) flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "in the BoM, not on the board or in the placement file" });
+        if (!p && fromSilk) flags.push({ key: `placement:${ref}`, check: "placement", level: "amber", subject: ref, lineNo: l.lineNo, refs: [ref], text: "in the BoM, not found on the board's silkscreen — check by eye, or add the pick-and-place file" });
+        else if (!p) flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "in the BoM, not on the board or in the placement file" });
         else if (p.snap === "off-copper") flags.push({ key: `placement:${ref}`, check: "placement", level: "red", subject: ref, lineNo: l.lineNo, refs: [ref], text: "placed where the board has no copper pad" });
       }
     // What each placement is by its own data: a fiducial, a test point or a bare pad needs no BoM line.

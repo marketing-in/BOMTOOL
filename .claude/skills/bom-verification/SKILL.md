@@ -81,6 +81,26 @@ A board is read right when every name sits on the land its own silkscreen prints
 | Two lands for one connector (2.54 mm and 2.00 mm), the name on the wrong one | The line's body has the wrong pitch | `src/knowledge/part-bodies.ts` (step 3) |
 | A part "missing" on the top | Look at `--side bottom` before calling it missing | — |
 | A designator on the board the BoM does not list | Not fitted, or missing from the BoM: say so | report |
+| Gerbers only (no XY file): step 4's through-hole joints above the XY file's through-hole pins and its SMT joints below; SOIC / TSSOP / QFN / chip parts in the "Wave / selective" rows | The BoM line's words ("SIP", "DIP", "TO-220", or "SMD" on a drilled row) decided the mount over the land the part stands on — a line written for another variant, or listing the wrong designators | `src/lib/board/mount.ts`: `mountFromCopper` (drilled land THT, surface land SMD, a mounting hole or one lone pad says nothing) and `resolveMount` (XY column first, then the land; only a hybrid's words — SMD/THT, pin-in-paste — keep drilled pads on the mounter). Check: with the XY file's mount column held back, the app's mount against it per pin (`tests/unit/mount.test.ts`) |
+| Step 4's paste and joints from a board whose placements miss BoM designators | They are of the placed parts only; the paste was ordered short | Not a reader fault to hide: `src/lib/board/placement-counts.ts` `bomPlaced` says "N of M BoM designators placed" on step 4, and `paste.ts` `unplacedPaste` adds the rest as its own figure in the issue. Fix the recall; the figures follow |
+| Dozens of SOT-23 / SC-70 parts named "0805" with a lone pad beside each (red against their description, or "accounted for" when the line names no package) | The library draws the lone pin's pad longer across than the pair's; the SOT-23 tile wanted three identical pads | `footprints.ts` `tiles` (`thirdLead`: as wide along the pair's line, up to twice as long across, never round) |
+| Every SOT-23-5 of a board read as two "2 pads 4.5 × 0.6 mm" and a lone pad, though one on its own reads right | Its outer pair stood "alone" as a pair, so each SOT-23-5 proved the others' pairs to be chips | `footprints.ts` `draft` (two leads facing a row of three are no pair standing alone) and `seenAs` (a part's own pads are no evidence) |
+| A leaded crystal "1×2 through-hole" with a big lone surface pad between its leads | The pad its can is soldered to: the footprint's third pin | `footprints.ts` `casePads` (read "… + case pad"); `place-from-silk.ts` `disagrees` lets a 2-pin HC-49 stand on it |
+| A flat-cable / FPC connector two pads short, its name tied to a lone pad past one end | The two hold-down pads | `footprints.ts` `holdDowns` (alike, larger than a lead, mirror images about the row's middle; read "N pads", never "SOIC-N") |
+| A part "accounted for" on a land of another pad count | No package to compare, and nothing compared the pads with the pins | `footprint-match.ts` `landPinsCheck`: check by eye (catalogue package first, then the part rules; more pads than pins only for small parts) |
+
+- Before changing the grouping for "N-pad parts read as 2", count pads against a position file's Pins column per
+  family (SOT-23, SOT-23-5, crystal, connector, relay): one symptom was four causes, none of them "pairing stops".
+- Not readable from the copper alone, left to the guard: a relay whose pins stand in no row with no closed outline
+  round it, a pin with a drill hit and no copper, a SIP with pins left out (2, a gap, 3) and no position file.
+- With Gerbers only, "in the BoM, not on the board" is the reader's miss, never proof: it is amber "not found on the
+  silkscreen — check by eye" (`RefResult.unread`, `mismatch.ts` "not-read"); red only when a pick-and-place file lacks
+  the designator. Measure a reading against the customer's XY file with `scripts/placement-recall.ts <gerbers> <xy>
+  [bom]` (found / false / misses by cause / pads vs the file's Pins / "not found" the file places) before and after.
+- Names printed in a block with a leader arrow to a cluster of small parts (a dense board's callout) are tied by the
+  arrow, in the block's arrangement, after the names printed by their own parts (`leaderArrows`, `leaderBlocks`,
+  `pointedTies`); a BoM block whose descriptions slipped a row is told by values too (`slipSteps`, `ownWords`), and a
+  name the BoM's own numbering rules out (X0, a leading zero, a pin-1 "1" run on) takes no land (`outsideNumbering`).
 
 Raw numbers when the picture is not enough: dump pads, holes and mask openings round a spot from `placements.json`,
 or read the Gerber itself (a pad that is a `D01` draw with a round aperture, not a `D03` flash).

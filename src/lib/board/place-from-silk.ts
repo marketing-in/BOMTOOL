@@ -17,13 +17,15 @@ import { copperPads, type CopperPad } from "./copper-pads";
 import { enclosedBy, findFootprints, type Footprint } from "./footprints";
 import { openSilk, strokesFromSvg, type SilkLabel, type SilkOutline, type SilkStroke } from "./silk-read";
 import { DESIGNATOR_PREFIXES } from "./designator-grammar";
-import { signature, signatureLabel } from "./footprint-match";
+import { lineMount, signature, signatureLabel } from "./footprint-match";
 import { bodyForLine, pinsToCopper, THROUGH_HOLE_SHAPES, type BodySpec } from "./bodies";
 import { kicadBody } from "./kicad-body";
 import { bodyFromFacts, parseFacts } from "./distributor-body";
 import type { FoundMark, FoundPart, FoundParts } from "./find-parts";
 import { inferType, type CfType } from "@/vendor/circuitflow/gerber-entry";
 import { boardRefs, compressRefs } from "@/lib/refdes";
+import { parseDescription } from "@/lib/bom/describe";
+import { decodeMpn } from "@/lib/bom/mpn-decode";
 
 // ───────────────────────────── What goes in and what comes out ─────────────────────────────
 
@@ -37,7 +39,8 @@ export type PlaceLine = { refDes: string | null; mpn?: string | null; descriptio
  * `dx`, `dy` (a unit vector): for a notch the way it bulges, which is into the part; for a cathode the way the diode
  * symbol points, from anode to cathode.
  */
-export type SilkMark = { kind: "plus" | "dot" | "chamfer" | "notch" | "cathode"; x: number; y: number; dx?: number; dy?: number };
+/** An "arrow" is a leader: at its tip, (dx, dy) the way it points, `len` its shaft (the tail is `len` back from the tip). */
+export type SilkMark = { kind: "plus" | "dot" | "chamfer" | "notch" | "cathode" | "arrow"; x: number; y: number; dx?: number; dy?: number; len?: number };
 
 /** What one silkscreen drawing gives (`readSilk`, and `silkMarks` over its strokes). */
 export type SilkSide = { labels: SilkLabel[]; outlines: SilkOutline[]; marks?: SilkMark[] };
@@ -275,6 +278,9 @@ function wantOf(line: PlaceLine, ref: string): Want | null {
   // says what the land is, with room for copper read in more than one group.
   const library = own || sig ? null : libraryBody(line.pkg, ref);
   const body = own ?? library;
+  // How the line's own words say it is mounted, over the package family's usual way: a socket for a PLCC ("PLCC-44
+  // SOCKET, THROUGH HOLE") goes through the board though the chip it takes sits on the surface.
+  const worded = lineMount(null, line.description);
   if (body) {
     // A chip by size: the name says so, or the body is a plain chip. A fuse or a moulded part of chip shape is not.
     // (A chip-shaped part with more than two terminals — a 4-pad LED such as a WS2812B-2020 — is no two-terminal chip.)
@@ -288,11 +294,11 @@ function wantOf(line: PlaceLine, ref: string): Want | null {
     // LED cannot stand on two pads).
     const exact = ((COUNTED_KINDS.has(body.kind) || (body.shape ? COUNTED_SHAPES.has(body.shape) : false)) && body.pins >= 3) || (!!library && body.pins >= 3);
     const name = sig && sig.kind !== "chip" ? signatureLabel(sig) : (body.shape ?? body.kind);
-    return { body, chip: null, pins: body.pins > 0 ? body.pins : null, exact, tht: through ? true : surface ? false : null, says: body.pins > 2 && !/\d$/.test(name) ? `${name}, ${body.pins} pins` : name };
+    return { body, chip: null, pins: body.pins > 0 ? body.pins : null, exact, tht: worded ? worded === "THT" : through ? true : surface ? false : null, says: body.pins > 2 && !/\d$/.test(name) ? `${name}, ${body.pins} pins` : name };
   }
   if (!sig) return null;
   if (sig.kind === "chip") return { body: null, chip: sig.size, pins: 2, exact: true, tht: false, says: sig.size };
-  if (sig.kind === "leaded") return { body: null, chip: null, pins: sig.pins, exact: true, tht: sig.family === "DIP", says: signatureLabel(sig) };
+  if (sig.kind === "leaded") return { body: null, chip: null, pins: sig.pins, exact: true, tht: worded ? worded === "THT" : sig.family === "DIP", says: signatureLabel(sig) };
   const named = NAMED_PADS[sig.name];
   return named ? { body: null, chip: null, pins: named.pins, exact: named.exact, tht: named.tht, says: sig.name } : null;
 }
@@ -342,6 +348,14 @@ function prefixFit(kind: CfType, ref: string, f: Footprint): number | null {
   if (/^(TP|TEST)\d/.test(ref)) return f.kind === "single" ? (!f.tht && Math.max(f.pads[0].w, f.pads[0].h) > MARK_PAD_MAX ? 0.6 : 0) : two || f.pads.length > 4 ? null : 0.9;
   // A lone pad is a test point; of lettered parts only a connector's own pad can stand alone.
   if (f.kind === "single") return kind === "connector" ? 0.9 : null;
+  // A resistor network or pack (RN, RP) is several resistors in one body — or, where RP names a potentiometer, three
+  // pins: never a two-pad land, whatever a single resistor's words on its line say. Through the board it stands on
+  // the 0.1-inch grid (a SIP or DIP network, a trimmer on 2.54 or 5.08 mm), not on a 2 mm header's land.
+  if (/^R[NP]\d/.test(ref)) {
+    const pitch = f.read.pitch;
+    if (f.tht && pitch && ![2.54, 5.08].some((p) => Math.abs(pitch - p) <= 0.1)) return null;
+    return f.pads.length >= 3 ? 0 : null;
+  }
   switch (kind) {
     case "resistor":
     case "capacitor":
@@ -401,6 +415,9 @@ function misfit(w: Want | null, kind: CfType, ref: string, f: Footprint): number
     if (off === 0) return clamp01(pitch);
     // A tab or an exposed pad is a pad some names count and some do not.
     if (off === 1 && (f.kind === "sot" || f.read.ep || w.pins <= 4)) return clamp01(0.3 + pitch);
+    // A connector's words count a key or a shell pin some lands leave out (a "5 PIN" header on four holes): its land
+    // all the same, at a cost — and a difference `disagrees` reports, not a designator lost.
+    if (off === 1 && w.body?.kind === "connector") return clamp01(0.6 + pitch);
     if (w.exact) return null;
     const share = off / Math.max(n, w.pins);
     return share > 0.67 ? null : clamp01(0.3 + share + pitch);
@@ -423,8 +440,9 @@ function disagrees(w: Want, f: Footprint): boolean {
     if (fill < 0.9 || fill > 1.45) return true;
   }
   if (w.chip) return f.kind === "chip" ? f.read.label !== w.chip : f.pads.length !== 2 || sizeCost(CHIP_LENGTH[w.chip], long) >= 1;
-  // An axial part drawn for two lead spacings has a third hole on its line: still that part's land.
-  if (w.pins === 2 && w.body?.shape === "axial" && f.tht && f.pads.length === 3) return false;
+  // An axial part drawn for two lead spacings has a third hole on its line: still that part's land. So is a leaded
+  // crystal's with the pad its can is soldered to between the leads (footprints.ts, casePads).
+  if (w.pins === 2 && (w.body?.shape === "axial" || w.body?.shape === "hc49") && f.tht && f.pads.length === 3) return false;
   if (w.pins === 2) return f.pads.length !== 2 || (!f.tht && !!w.body && sizeCost(w.body.length, long) >= 1);
   if (w.pins === null || w.pins < 3 || !w.exact) return false;
   const off = Math.abs(leadsOf(f) - w.pins);
@@ -611,6 +629,130 @@ function tie(rows: Row[], footprints: Footprint[], hull: { TOP: (Box | null)[]; 
   return out;
 }
 
+// ───────────────────────────── Names pointed at their parts ─────────────────────────────
+
+/** A name is beside a leader's shaft within this many of its own heights. */
+const BESIDE_SHAFT = 1.2;
+/** Names of one block stand at most this many heights apart, in a row or a column. */
+const BLOCK_GAP = 0.8;
+
+/** The gap from a box to a straight segment, mm (0 where they touch). */
+function segmentGap(b: Box, x0: number, y0: number, x1: number, y1: number): number {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.2));
+  let best = Infinity;
+  for (let i = 0; i <= n; i++) {
+    const [x, y] = [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n];
+    best = Math.min(best, Math.hypot(Math.max(b.x0 - x, x - b.x1, 0), Math.max(b.y0 - y, y - b.y1, 0)));
+    if (!best) break;
+  }
+  return best;
+}
+
+/**
+ * Blocks of names a leader arrow points from (a dense board's way of naming a cluster of small parts it has no room
+ * to letter one by one): the names beside the arrow's shaft, and those standing with them in one row or column of
+ * the same lettering — never a name beyond the arrow's tip, where the parts it points at carry their own.
+ */
+function leaderBlocks(sides: Record<"TOP" | "BOTTOM", SilkSide>, isName: (l: SilkLabel) => boolean): { side: "TOP" | "BOTTOM"; arrow: SilkMark; labels: SilkLabel[] }[] {
+  const out: { side: "TOP" | "BOTTOM"; arrow: SilkMark; labels: SilkLabel[] }[] = [];
+  for (const side of ["TOP", "BOTTOM"] as const) {
+    const names = sides[side].labels.filter(isName);
+    const arrows = (sides[side].marks ?? []).filter((m) => m.kind === "arrow" && m.dx !== undefined && m.dy !== undefined && !!m.len);
+    if (!arrows.length || !names.length) continue;
+    const ahead = (a: SilkMark, l: SilkLabel) => (l.x - a.x) * a.dx! + (l.y - a.y) * a.dy! >= 0;
+    const across = (a: SilkMark, l: SilkLabel) => (l.x - a.x) * a.dy! - (l.y - a.y) * a.dx!;
+    const shaftGap = (a: SilkMark, l: SilkLabel) => segmentGap(labelBox(l), a.x - a.dx! * a.len!, a.y - a.dy! * a.len!, a.x, a.y);
+    // A name beside a shaft goes with the nearest one: blocks of names stand close, each by its own arrow. A block
+    // stands on one side of its arrow's line (the side most of the names beside it are on): a name across the shaft
+    // goes with the next arrow it stands beside, on that one's side.
+    const beside = new Map(names.map((l) => [l, arrows.filter((a) => !ahead(a, l) && shaftGap(a, l) <= BESIDE_SHAFT * l.height).sort((p, q) => shaftGap(p, l) - shaftGap(q, l))]));
+    const leanOf = new Map<SilkMark, number>();
+    for (const [l, near] of beside) if (near.length) leanOf.set(near[0], (leanOf.get(near[0]) ?? 0) + across(near[0], l));
+    const onSide = (a: SilkMark, l: SilkLabel) => !leanOf.get(a) || across(a, l) * Math.sign(leanOf.get(a)!) >= -0.75 * l.height;
+    const seedsOf = new Map<SilkMark, SilkLabel[]>();
+    for (const [l, near] of beside) {
+      const a = near.find((n) => onSide(n, l));
+      if (a) seedsOf.set(a, [...(seedsOf.get(a) ?? []), l]);
+    }
+    const seeded = new Set([...seedsOf.values()].flat());
+    const used = new Set<SilkLabel>();
+    for (const [a, seeds] of seedsOf) {
+      const block = [...seeds];
+      // The rest of the block: the same lettering, standing in a row or a column with a name already in it.
+      for (let i = 0; i < block.length && block.length <= 12; i++) {
+        const m = block[i];
+        const box = labelBox(m);
+        for (const l of names) {
+          if (used.has(l) || seeded.has(l) || block.includes(l) || ahead(a, l) || !onSide(a, l) || l.rotation !== m.rotation || Math.abs(l.height - m.height) > 0.15 * m.height) continue;
+          const lined = Math.abs(l.x - m.x) <= 0.5 * m.height || Math.abs(l.y - m.y) <= 0.5 * m.height;
+          if (lined && boxGap(labelBox(l), box) <= BLOCK_GAP * m.height) block.push(l);
+        }
+      }
+      if (!block.length || block.length > 12) continue;
+      for (const l of block) used.add(l);
+      out.push({ side, arrow: a, labels: block });
+    }
+  }
+  return out;
+}
+
+/** Lands whose middles stand this close across a leader's line are one row of the parts it points at, mm. */
+const ROW_BAND = 1;
+
+/**
+ * The ties of a block of names pointed at its parts. The parts stand in rows along the arrow, ahead of its tip: the
+ * row nearest the arrow's line first, then the next, until there are as many free lands as names (each fitting one
+ * of the names; of the last row, those nearest the tip). They are given to the names in the block's own arrangement
+ * (the leftmost name to the leftmost land, the top row to the top row). Null when there are not that many such
+ * lands, or a name fits none it would be given: the block is then tied by nearness after all.
+ */
+function pointedTies(rows: Row[], a: SilkMark, side: "TOP" | "BOTTOM", footprints: Footprint[], taken: Set<Footprint>): Tie[] | null {
+  if (!rows.length || a.dx === undefined || a.dy === undefined) return rows.length ? null : [];
+  const k = rows.length;
+  const ahead = footprints
+    .filter((f) => !taken.has(f) && (f.side === side || f.tht) && f.kind !== "mount-hole" && f.kind !== "fiducial")
+    .map((f) => {
+      const along = (f.x - a.x) * a.dx! + (f.y - a.y) * a.dy!;
+      const across = (f.x - a.x) * a.dy! - (f.y - a.y) * a.dx!;
+      return { f, along, across, gap: Math.hypot(Math.max(f.box.x0 - a.x, a.x - f.box.x1, 0), Math.max(f.box.y0 - a.y, a.y - f.box.y1, 0)) };
+    })
+    .filter((v) => v.along >= -1.5 && v.along <= 6 + 3 * k && Math.abs(v.across) <= 3 + 2 * k && rows.some((r) => (misfit(r.want, r.kind, r.ref, v.f) ?? 1) <= 0.6))
+    .sort((p, q) => p.across - q.across);
+  // The rows: lands standing at one distance across the arrow's line.
+  const lines: (typeof ahead)[] = [];
+  for (const v of ahead) {
+    const last = lines[lines.length - 1];
+    if (last && v.across - last[last.length - 1].across <= ROW_BAND) last.push(v);
+    else lines.push([v]);
+  }
+  const nearLine = (l: typeof ahead) => Math.min(...l.map((v) => Math.abs(v.across)));
+  const near: typeof ahead = [];
+  for (const l of lines.sort((p, q) => nearLine(p) - nearLine(q))) {
+    near.push(...[...l].sort((p, q) => p.along - q.along).slice(0, k - near.length));
+    if (near.length >= k) break;
+  }
+  if (near.length < k) return null;
+  // Both sets laid on a unit square, each by its own extent: the block's arrangement is the parts' arrangement.
+  const norm = (vals: number[]) => {
+    const [lo, hi] = [Math.min(...vals), Math.max(...vals)];
+    return vals.map((v) => (hi - lo < 0.5 ? 0.5 : (v - lo) / (hi - lo)));
+  };
+  const [nx, ny, lx, ly] = [norm(rows.map((r) => r.label.x)), norm(rows.map((r) => r.label.y)), norm(near.map((v) => v.f.x)), norm(near.map((v) => v.f.y))];
+  const edges = rows.map((r, i) =>
+    near.flatMap((v, j) => {
+      const fit = misfit(r.want, r.kind, r.ref, v.f);
+      return fit === null || fit > 0.6 ? [] : [{ col: j, cost: Math.abs(nx[i] - lx[j]) + Math.abs(ny[i] - ly[j]) + 0.5 * fit }];
+    }),
+  );
+  const chosen = assignSparse(edges, near.length, 100);
+  if (chosen.some((c) => c < 0)) return null;
+  return rows.map((row, i) => {
+    const v = near[chosen[i]];
+    const fit = misfit(row.want, row.kind, row.ref, v.f) ?? 0;
+    return { row, f: v.f, gap: Math.min(REACH, v.gap), fit, cost: v.gap + FIT_WEIGHT * fit };
+  });
+}
+
 // ───────────────────────────── Which way round ─────────────────────────────
 
 /** Where things are on a body lying at rotation 0, x along its length: the conventions of the 3D models. */
@@ -785,8 +927,10 @@ export function silkMarks(strokes: SilkStroke[]): SilkMark[] {
   const bars: { x: number; y: number; len: number; flat: boolean }[] = [];
   const starred = stars(strokes, out);
   diodeSymbols(strokes, out);
+  // An arrow's head is no chamfer or bar of anything else.
+  const pointing = leaderArrows(strokes, out);
   for (const s of strokes) {
-    if (starred.has(s)) continue;
+    if (starred.has(s) || pointing.has(s)) continue;
     const xs = s.pts.map((p) => p[0]);
     const ys = s.pts.map((p) => p[1]);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -849,6 +993,92 @@ export function silkMarks(strokes: SilkStroke[]): SilkMark[] {
 
 type Pt = readonly [number, number];
 const sameSpot = (a: Pt, b: Pt, tol = 0.03) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol;
+
+/** A leader's shaft is at least this long, mm; each barb of its head at most this long and at most `BARB_SHARE` of the shaft. */
+const SHAFT_MIN = 1.2;
+const BARB_MAX = 1.2;
+const BARB_SHARE = 0.6;
+
+/**
+ * Leader arrows: a straight shaft ending in a head of two short barbs swept back either side of it, at 15 – 70° to
+ * the shaft and alike — drawn as two lines from the tip, or as a small triangle closed on it. A dense board points
+ * from a block of names to the parts they name this way ("R11 R12" over "R13 R14" in a box, an arrow to the four resistors).
+ * Each is given at its tip, (dx, dy) the way it points, and its shaft's length. The strokes that drew one are returned.
+ */
+function leaderArrows(strokes: SilkStroke[], out: SilkMark[]): Set<SilkStroke> {
+  type End = { to: Pt; len: number; s: SilkStroke };
+  const at = new Map<string, { p: Pt; ends: End[] }>();
+  const key = (p: Pt) => `${Math.round(p[0] * 20)},${Math.round(p[1] * 20)}`;
+  for (const s of strokes) {
+    if (s.pts.length > 12) continue;
+    for (let i = 1; i < s.pts.length; i++) {
+      const [a, b] = [s.pts[i - 1], s.pts[i]];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.1 || len > 60) continue;
+      for (const [p, q] of [[a, b], [b, a]] as const) {
+        const k = key(p);
+        const v = at.get(k);
+        if (v) v.ends.push({ to: q, len, s });
+        else at.set(k, { p, ends: [{ to: q, len, s }] });
+      }
+    }
+  }
+  const used = new Set<SilkStroke>();
+  const [cosWide, cosNarrow] = [Math.cos((70 * Math.PI) / 180), Math.cos((15 * Math.PI) / 180)];
+  // Shafts by where they end, for a head drawn as an open triangle with the shaft meeting its back ("─▷").
+  const SHAFT_CELL = 0.5;
+  const shafts = new Map<string, { p: Pt; e: End }[]>();
+  for (const { p, ends } of at.values())
+    for (const e of ends) {
+      if (e.len < SHAFT_MIN) continue;
+      const k = `${Math.floor(p[0] / SHAFT_CELL)},${Math.floor(p[1] / SHAFT_CELL)}`;
+      const list = shafts.get(k);
+      if (list) list.push({ p, e });
+      else shafts.set(k, [{ p, e }]);
+    }
+  for (const { p: tip, ends } of at.values()) {
+    if (ends.length === 2 && ends.every((e) => e.len >= 0.15 && e.len <= BARB_MAX) && Math.max(ends[0].len, ends[1].len) <= 1.6 * Math.min(ends[0].len, ends[1].len)) {
+      // The two sides of a head and nothing else at its tip: its shaft, if it has one, ends on the middle of its back.
+      const u = ends.map((e) => [(e.to[0] - tip[0]) / e.len, (e.to[1] - tip[1]) / e.len] as const);
+      const between = u[0][0] * u[1][0] + u[0][1] * u[1][1];
+      if (between > Math.cos((30 * Math.PI) / 180) || between < Math.cos((140 * Math.PI) / 180)) continue;
+      const [sx, sy] = [u[0][0] + u[1][0], u[0][1] + u[1][1]];
+      const norm = Math.hypot(sx, sy);
+      const [dx, dy] = [-sx / norm, -sy / norm];
+      const depth = (ends[0].len * -(u[0][0] * dx + u[0][1] * dy) + ends[1].len * -(u[1][0] * dx + u[1][1] * dy)) / 2;
+      const [mx, my] = [tip[0] - dx * depth, tip[1] - dy * depth];
+      let shaft: { p: Pt; e: End } | undefined;
+      for (let i = -1; i <= 1 && !shaft; i++)
+        for (let j = -1; j <= 1 && !shaft; j++)
+          shaft = shafts.get(`${Math.floor(mx / SHAFT_CELL) + i},${Math.floor(my / SHAFT_CELL) + j}`)?.find(
+            (c) => Math.hypot(c.p[0] - mx, c.p[1] - my) <= 0.25 && -((c.e.to[0] - c.p[0]) * dx + (c.e.to[1] - c.p[1]) * dy) / c.e.len >= 0.97,
+          );
+      if (!shaft) continue;
+      out.push({ kind: "arrow", x: r3(tip[0]), y: r3(tip[1]), dx: r3(dx) || 0, dy: r3(dy) || 0, len: r3(shaft.e.len + depth) });
+      for (const s of [shaft.e.s, ends[0].s, ends[1].s]) used.add(s);
+      continue;
+    }
+    if (ends.length < 3) continue;
+    for (const shaft of ends) {
+      if (shaft.len < SHAFT_MIN) continue;
+      const [dx, dy] = [(tip[0] - shaft.to[0]) / shaft.len, (tip[1] - shaft.to[1]) / shaft.len];
+      const barbs = ends
+        .filter((e) => e !== shaft && e.len >= 0.15 && e.len <= Math.min(BARB_MAX, BARB_SHARE * shaft.len))
+        .map((e) => {
+          const [ux, uy] = [(e.to[0] - tip[0]) / e.len, (e.to[1] - tip[1]) / e.len];
+          return { e, back: -(ux * dx + uy * dy), cross: dx * uy - dy * ux };
+        })
+        .filter((b) => b.back >= cosWide && b.back <= cosNarrow);
+      const left = barbs.find((b) => b.cross > 0);
+      const right = left && barbs.find((b) => b.cross < 0 && Math.abs(b.back - left.back) <= 0.2 && Math.max(b.e.len, left.e.len) <= 1.6 * Math.min(b.e.len, left.e.len));
+      if (!left || !right) continue;
+      out.push({ kind: "arrow", x: r3(tip[0]), y: r3(tip[1]), dx: r3(dx) || 0, dy: r3(dy) || 0, len: r3(shaft.len) });
+      for (const s of [shaft.s, left.e.s, right.e.s]) used.add(s);
+      break;
+    }
+  }
+  return used;
+}
 
 /**
  * Stars: three or more short single lines crossing at their middles, not all one way. Adds a dot at each and gives
@@ -1008,6 +1238,8 @@ export function seatByPins(f: Footprint, side: "TOP" | "BOTTOM", body: BodySpec,
 // ───────────────────────────── The whole board ─────────────────────────────
 
 const DESIGNATOR = /^([A-Z]{1,3})([0-9]{1,4})$/;
+/** A designator's letters and its number as written (leading zeros kept), a letter after the number allowed ("X3B"). */
+const NUMBERED = /^([A-Z]{1,4})([0-9]{1,4})[A-Z]?$/;
 /** Letters that start a reference designator (src/lib/board/designator-grammar.ts). */
 const PREFIXES = DESIGNATOR_PREFIXES;
 
@@ -1123,13 +1355,64 @@ function sharedPartWord(text: string, other: string, own: string): boolean {
  *   - a passive's designators (R, C, L) on a line whose words describe a part of three or more leads (a "TO-220").
  */
 export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
+  return new Set(slipSteps(lines).keys());
+}
+
+/**
+ * For each line whose words are another's (`wordsOfAnother`): the description that is its own, where the run it
+ * slipped in says which — rows that slipped by one step give each line's words to the line `step` away, so a line's
+ * own words stand on the line `-step` from it, when that line slipped the same way. Null where nothing says which
+ * words are its own (the end of a run, a single slip): the line is then tied by its part number and package alone.
+ */
+export function ownWords(lines: PlaceLine[]): Map<PlaceLine, string | null> {
+  const steps = slipSteps(lines);
+  const out = new Map<PlaceLine, string | null>();
+  for (const [line, step] of steps) {
+    const at = lines.indexOf(line);
+    const from = step === null ? undefined : lines[at - step];
+    out.set(line, from && steps.get(from) === step && from.description?.trim() ? from.description : null);
+  }
+  return out;
+}
+
+/** A passive's value as its words say it: the kind and the value in ohms, farads or henries. */
+function valueSaid(text: string | null | undefined): { kind: string; value: number } | null {
+  if (!text?.trim()) return null;
+  const d = parseDescription(text);
+  const value = d.kind === "resistor" ? d.resistance : d.kind === "capacitor" ? d.capacitance : d.kind === "inductor" ? d.inductance : undefined;
+  return value !== undefined && d.kind ? { kind: d.kind, value } : null;
+}
+const sameValue = (a: { kind: string; value: number }, b: { kind: string; value: number }) => a.kind === b.kind && Math.abs(a.value - b.value) <= Math.max(Math.abs(a.value), Math.abs(b.value)) * 0.01;
+
+/** The lines whose words are not their own, each with the step its run slipped by (null: not known). */
+function slipSteps(lines: PlaceLine[]): Map<PlaceLine, number | null> {
   const out = new Set<PlaceLine>();
   /** How many lines away the line is whose part a slipped description tells of. */
   const step = new Map<PlaceLine, number>();
+  // A passive's value: what its part number says (makers that build the value into the number) against what its words
+  // say. Words that give the value of a neighbour's part number and not their own line's, on two lines in a row the
+  // same way, are a run of rows slipped against their part numbers ("47K" beside a 2.2 kΩ number, "2.2K" on the next
+  // line beside a 100 kΩ one). One such line alone is a typing slip, not a run: it is left to the line checks.
+  const coded = lines.map((l) => {
+    const d = decodeMpn(l.mpn);
+    return d ? { kind: d.kind, value: d.value } : null;
+  });
+  const valueStep = lines.map((l, i) => {
+    const said = valueSaid(l.description);
+    const own = coded[i];
+    if (!said || !own || sameValue(said, own)) return null;
+    const ks = [-2, -1, 1, 2].filter((k) => coded[i + k] && sameValue(said, coded[i + k]!));
+    return ks.length === 1 ? ks[0] : null;
+  });
+  valueStep.forEach((k, i) => {
+    if (k === null || (valueStep[i - 1] !== k && valueStep[i + 1] !== k)) return;
+    out.add(lines[i]);
+    step.set(lines[i], k);
+  });
   const numbers = lines.map((l) => plain(l.mpn)).filter((m) => m.length >= 5);
   for (const line of lines) {
     const description = (line.description ?? "").toUpperCase();
-    if (!description) continue;
+    if (!description || out.has(line)) continue;
     const own = plain(line.mpn);
     const names = (description.match(PART_WORD) ?? []).map(plain).filter((w) => w.length >= 5 && !/^\d+(?:MM|PIN|V|W|A|R|K|E|UF|NF|PF|MHZ|KHZ)$/.test(w));
     const named = own ? names.find((w) => !own.includes(w) && !w.includes(own) && numbers.some((m) => m !== own && m.startsWith(w))) : undefined;
@@ -1167,9 +1450,11 @@ export function wordsOfAnother(lines: PlaceLine[]): Set<PlaceLine> {
     const run = before.find((v) => after.includes(v));
     if (run === undefined) return;
     const own = plain(line.mpn);
-    if (!sharedPartWord(plain(line.description.toUpperCase()), own, "")) out.add(line);
+    if (sharedPartWord(plain(line.description.toUpperCase()), own, "")) return;
+    out.add(line);
+    step.set(line, run);
   });
-  return out;
+  return new Map([...out].map((line) => [line, step.get(line) ?? null]));
 }
 
 /**
@@ -1246,6 +1531,69 @@ function joinPinGroups(footprints: Footprint[], labels: SilkLabel[], lines: Plac
       box: b,
     } as Footprint);
   }
+  return extra.length ? [...footprints.filter((f) => !joined.has(f)), ...extra] : footprints;
+}
+
+/** A drawn body outline is the part's own when it is no smaller than this share of the body the line describes, and no larger than its inverse: a socket's frame round a PLCC, a connector's housing. */
+const OWN_BODY = 0.6;
+
+/**
+ * A part of many pins whose pins come off the copper as several groups — a through-hole socket for a PLCC (two
+ * staggered rows on each of four sides), a pin grid in blocks — is one land when the silkscreen draws its body round
+ * them: a closed outline by its label, of about the size of the body its line describes, that holds whole groups whose
+ * pads add up to exactly the part's pin count. Only for a line that counts its pins exactly (an IC, a socket, a
+ * connector) and only where no one land by the label already has that many pads.
+ */
+function joinInOutlines(footprints: Footprint[], sides: Record<"TOP" | "BOTTOM", SilkSide>, lines: PlaceLine[]): Footprint[] {
+  const joined = new Set<Footprint>();
+  const extra: Footprint[] = [];
+  for (const line of lines)
+    for (const ref of boardRefs(line.refDes)) {
+      const w = wantOf(line, ref);
+      if (!w?.exact || !w.pins || w.pins < 6) continue;
+      const pins = w.pins;
+      const mountOk = (f: Footprint) => (w.tht === null || f.tht === w.tht) && f.kind !== "mount-hole" && f.kind !== "fiducial";
+      for (const side of ["TOP", "BOTTOM"] as const)
+        for (const label of sides[side].labels) {
+          if (label.text !== ref) continue;
+          const box = labelBox(label);
+          const onSide = (f: Footprint) => f.side === side || f.tht;
+          // A land of its own by the label: nothing to join.
+          if (footprints.some((f) => !joined.has(f) && onSide(f) && mountOk(f) && boxGap(box, f.box) <= REACH && f.pads.length >= pins && f.pads.length <= pins + 1)) continue;
+          let best: { inside: Footprint[]; area: number; o: SilkOutline } | null = null;
+          for (const o of sides[side].outlines) {
+            if (!o.closed || o.round || boxGap(box, o) > REACH) continue;
+            const [ow, oh] = [o.x1 - o.x0, o.y1 - o.y0];
+            if (w.body) {
+              const [bl, bw] = [Math.max(w.body.length, w.body.width), Math.min(w.body.length, w.body.width)];
+              const [ol, os] = [Math.max(ow, oh), Math.min(ow, oh)];
+              if (ol < OWN_BODY * bl || ol > bl / OWN_BODY || os < OWN_BODY * bw || os > bw / OWN_BODY) continue;
+            }
+            const inside = footprints.filter((f) => !joined.has(f) && onSide(f) && f.box.x0 >= o.x0 - 0.5 && f.box.y0 >= o.y0 - 0.5 && f.box.x1 <= o.x1 + 0.5 && f.box.y1 <= o.y1 + 0.5);
+            if (inside.length < 2 || !inside.every(mountOk) || inside.reduce((s, f) => s + f.pads.length, 0) !== pins) continue;
+            if (!best || ow * oh < best.area) best = { inside, area: ow * oh, o };
+          }
+          if (!best) continue;
+          const run = best.inside;
+          const pads = run.flatMap((g) => g.pads);
+          const b = { x0: Math.min(...run.map((g) => g.box.x0)), y0: Math.min(...run.map((g) => g.box.y0)), x1: Math.max(...run.map((g) => g.box.x1)), y1: Math.max(...run.map((g) => g.box.y1)) };
+          const along = b.x1 - b.x0 >= b.y1 - b.y0;
+          const tht = run[0].tht;
+          for (const g of run) joined.add(g);
+          extra.push({
+            id: run.map((g) => g.id).join("+"),
+            side: tht ? "TOP" : side,
+            x: r3((b.x0 + b.x1) / 2),
+            y: r3((b.y0 + b.y1) / 2),
+            rotation: along ? 0 : 90,
+            pads,
+            read: { pads: pads.length, length: r3(along ? b.x1 - b.x0 : b.y1 - b.y0), width: r3(along ? b.y1 - b.y0 : b.x1 - b.x0), pitch: null, ep: false, tht, label: tht ? `${pads.length} through-hole pins in ${run.length} groups: ${groupWords(run)}` : `${pads.length} pads in ${run.length} groups` },
+            kind: tht ? "tht-grid" : "other",
+            tht,
+            box: b,
+          } as Footprint);
+        }
+    }
   return extra.length ? [...footprints.filter((f) => !joined.has(f)), ...extra] : footprints;
 }
 
@@ -1330,7 +1678,11 @@ function boxedApart(f: Footprint, closed: SilkOutline[]): boolean {
 
 export function placeFromSilk(input: PlaceInput): PlaceResult {
   const sides = { TOP: input.top ?? { labels: [], outlines: [] }, BOTTOM: input.bottom ?? { labels: [], outlines: [] } };
-  const footprints = splitNamedMarks(joinPinGroups(input.footprints, [...sides.TOP.labels, ...sides.BOTTOM.labels], input.lines ?? []), sides);
+  // A slipped line is tied by its own words where the run it slipped in says which they are (`ownWords`), else by
+  // its part number and package alone.
+  const notOwn = ownWords(input.lines ?? []);
+  const asWorded = (input.lines ?? []).map((l) => (notOwn.has(l) ? { ...l, description: notOwn.get(l) ?? null } : l));
+  const footprints = splitNamedMarks(joinInOutlines(joinPinGroups(input.footprints, [...sides.TOP.labels, ...sides.BOTTOM.labels], asWorded), sides, asWorded), sides);
   const hull = {
     TOP: footprints.map((f) => (f.side === "TOP" ? hullOf(f, sides.TOP.outlines) : null)),
     BOTTOM: footprints.map((f) => (f.side === "BOTTOM" || f.tht ? hullOf(f, sides.BOTTOM.outlines) : null)),
@@ -1343,17 +1695,18 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   // Lines whose words are not their own (`wordsOfAnother`): tied by their part number, package column and letters, as
   // if the description were blank, and reported — the board is what is built, the BoM is what needs correcting.
   const offBom = new Set<string>();
-  const notOwn = wordsOfAnother(input.lines ?? []);
+  const wordsOf = (line: PlaceLine | undefined) => (line && notOwn.has(line) ? notOwn.get(line) : line?.description) ?? null;
   const wants = new Map<PlaceLine, Want | null>();
-  const said = new Map<PlaceLine, string>();
+  /** What a slipped line's printed words (another line's) say the part is. */
+  const said = new Map<PlaceLine, Want>();
   const wantFor = (ref: string) => {
     const line = lineOf.get(ref);
     if (!line) return null;
     if (!wants.has(line)) {
       const own = wantOf(line, ref);
       if (notOwn.has(line)) {
-        if (own) said.set(line, own.says);
-        wants.set(line, wantOf({ ...line, description: null }, ref));
+        if (own) said.set(line, own);
+        wants.set(line, wantOf({ ...line, description: wordsOf(line) }, ref));
       } else wants.set(line, own);
     }
     if (notOwn.has(line)) offBom.add(ref);
@@ -1373,7 +1726,7 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   for (const [ref, line] of lineOf) {
     const letters = ref.match(/^[A-Z]+/)?.[0];
     if (!letters) continue;
-    const kind = inferType(ref, line.pkg ?? "", line.description ?? "") as CfType;
+    const kind = inferType(ref, line.pkg ?? "", wordsOf(line) ?? "") as CfType;
     kindOfLetters.set(letters, kindOfLetters.has(letters) && kindOfLetters.get(letters) !== kind ? null : kind);
   }
   const kindFor = (ref: string) => {
@@ -1382,28 +1735,66 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       const known = kindOfLetters.get(ref.match(/^[A-Z]+/)?.[0] ?? "");
       if (known) return known;
     }
-    return inferType(ref, line?.pkg ?? "", line?.description ?? "");
+    return inferType(ref, line?.pkg ?? "", wordsOf(line) ?? "");
   };
 
   // A designator the board spells with a look-alike character: the BoM's DO1 printed D01. Only for a BoM designator
   // printed nowhere as written, and lettering that is no BoM designator itself.
   const printedAs = new Map<string, string>();
+  // The BoM's numbering, which a name the board prints and the BoM does not list is held against: whether any BoM
+  // designator is numbered 0 or written with a leading zero, and the highest number it gives each prefix.
+  const numbering = { zero: false, leading: false, top: new Map<string, number>() };
+  for (const ref of lineOf.keys()) {
+    const m = ref.match(NUMBERED);
+    if (!m) continue;
+    if (/^0+$/.test(m[2])) numbering.zero = true;
+    else if (m[2].startsWith("0")) numbering.leading = true;
+    numbering.top.set(m[1], Math.max(numbering.top.get(m[1]) ?? 0, Number(m[2])));
+  }
+  const printedNames = new Set((["TOP", "BOTTOM"] as const).flatMap((side) => sides[side].labels.filter((l) => l.designator).map((l) => l.text)));
+  /**
+   * A printed name the BoM's own numbering rules out as one of its parts: numbered 0 ("R0", a word "LO" read as L0)
+   * or written with a leading zero ("TP03") where no BoM designator is; or a number of more digits than the BoM gives
+   * its letter, past twice its highest, with no printed name of that letter numbered near it ("U181" where the BoM's
+   * U stop at U18) — a pin or net name, or a name with a mark run on. A block of names numbered apart
+   * (R101 … R110 beside R1 … R45) is a sheet of the design, and stays.
+   */
+  const outsideNumbering = (text: string) => {
+    if (!withBom || lineOf.has(text)) return false;
+    const m = text.match(NUMBERED);
+    if (!m) return false;
+    if (/^0+$/.test(m[2])) return !numbering.zero;
+    if (m[2].startsWith("0")) return !numbering.leading;
+    const top = numbering.top.get(m[1]);
+    if (top === undefined || top < 5 || m[2].length <= String(top).length || Number(m[2]) <= 2 * top) return false;
+    const n = Number(m[2]);
+    return ![...printedNames].some((t) => {
+      const o = t.match(NUMBERED);
+      return !!o && t !== text && o[1] === m[1] && Math.abs(Number(o[2]) - n) <= 10;
+    });
+  };
   if (withBom) {
-    const printed = new Set((["TOP", "BOTTOM"] as const).flatMap((side) => sides[side].labels.filter((l) => l.designator).map((l) => l.text)));
     const byLook = new Map<string, string[]>();
-    for (const ref of lineOf.keys()) if (!printed.has(ref)) byLook.set(lookAlike(ref), [...(byLook.get(lookAlike(ref)) ?? []), ref]);
-    for (const text of printed) {
+    for (const ref of lineOf.keys()) if (!printedNames.has(ref)) byLook.set(lookAlike(ref), [...(byLook.get(lookAlike(ref)) ?? []), ref]);
+    for (const text of printedNames) {
       const refs = lineOf.has(text) ? undefined : byLook.get(lookAlike(text));
       if (refs?.length === 1) printedAs.set(text, refs[0]);
     }
   }
-  const refOf = (text: string) => printedAs.get(text) ?? text;
+  // A pin-1 mark printed just after a name runs on into it ("U18" and a "1" read as "U181"): a name the BoM's
+  // numbering rules out, that is a BoM designator printed nowhere with its last "1" taken off, is that designator.
+  const runOn = new Map<string, string>();
+  for (const text of printedNames) {
+    const shorter = text.match(/^([A-Z]+\d+)1$/)?.[1];
+    if (shorter && !printedAs.has(text) && lineOf.has(shorter) && !printedNames.has(shorter) && outsideNumbering(text)) runOn.set(text, shorter);
+  }
+  const refOf = (text: string) => printedAs.get(text) ?? runOn.get(text) ?? text;
+  const rowOf = (label: SilkLabel, side: "TOP" | "BOTTOM", kind: (ref: string) => CfType = kindFor): Row => ({ label, side, ref: refOf(label.text), want: wantFor(refOf(label.text)), kind: kind(refOf(label.text)), box: labelBox(label) });
+  // Names in a block pointed at their parts by a leader arrow are tied by the arrow (`leaderBlocks`), not by nearness.
+  const blocks = withBom ? leaderBlocks(sides, (l) => (l.designator || bomWay(l.text)) && lineOf.has(refOf(l.text))) : [];
+  const pointed = new Set(blocks.flatMap((b) => b.labels));
   const rowsOf = (keep: (text: string) => boolean, kind: (ref: string) => CfType = kindFor): Row[] =>
-    (["TOP", "BOTTOM"] as const).flatMap((side) =>
-      sides[side].labels
-        .filter((l) => (l.designator || bomWay(l.text)) && keep(refOf(l.text)))
-        .map((label) => ({ label, side, ref: refOf(label.text), want: wantFor(refOf(label.text)), kind: kind(refOf(label.text)), box: labelBox(label) })),
-    );
+    (["TOP", "BOTTOM"] as const).flatMap((side) => sides[side].labels.filter((l) => !pointed.has(l) && (l.designator || bomWay(l.text)) && keep(refOf(l.text))).map((label) => rowOf(label, side, kind)));
   const startsLikeOne = (text: string) => PREFIXES.has(text.match(DESIGNATOR)?.[1] ?? "") || bomWay(text);
 
   // A designator printed twice (once by the part, once in a table or a pin list) is the part where it ties best.
@@ -1418,10 +1809,35 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
   const taken = new Set<Footprint>();
   const own = best(tie(rowsOf((t) => (withBom ? lineOf.has(t) : startsLikeOne(t))), footprints, hull, taken));
   for (const t of own) taken.add(t.f);
+  // Then each block of names a leader arrow points from takes the free lands ahead of the arrow's tip, in the block's
+  // own arrangement. (Before the names printed by their own parts, it took lands they hold: measured worse.) A block
+  // that cannot be laid out so is tied by nearness after all.
+  if (blocks.length) {
+    const tied = new Set(own.map((t) => t.row.ref));
+    const leftover: Row[] = [];
+    for (const b of blocks) {
+      const rows = b.labels.map((l) => rowOf(l, b.side)).filter((r) => !tied.has(r.ref));
+      const got = pointedTies(rows, b.arrow, b.side, footprints, taken);
+      if (!got) {
+        leftover.push(...rows);
+        continue;
+      }
+      for (const t of got) {
+        own.push(t);
+        taken.add(t.f);
+        tied.add(t.row.ref);
+      }
+    }
+    for (const t of best(tie(leftover.filter((r) => !tied.has(r.ref)), footprints, hull, taken))) {
+      own.push(t);
+      taken.add(t.f);
+    }
+  }
   // Then what else is lettered, on the footprints still free. With a BoM these are designators it does not list.
   // Without one they are letters no designator usually starts with ("RC13"): they name a footprint that is left for
   // them, and never make a part of a lone pad — most such lettering is pin and net names.
-  const others = best(tie(rowsOf((t) => !lineOf.has(t) && (withBom ? startsLikeOne(t) : !startsLikeOne(t)), withBom ? kindFor : () => "other"), footprints, hull, taken));
+  // A name the BoM's own numbering rules out ("R0", "TP03") is lettering, not a part the BoM forgot: it takes no land.
+  const others = best(tie(rowsOf((t) => !lineOf.has(t) && (withBom ? startsLikeOne(t) && !outsideNumbering(t) : !startsLikeOne(t)), withBom ? kindFor : () => "other"), footprints, hull, taken));
   for (const t of others) taken.add(t.f);
 
   const labelBoxes = { TOP: sides.TOP.labels.map((l) => grow(labelBox(l), 0.2)), BOTTOM: sides.BOTTOM.labels.map((l) => grow(labelBox(l), 0.2)) };
@@ -1555,7 +1971,10 @@ export function placeFromSilk(input: PlaceInput): PlaceResult {
       const want = wantFor(p.refDes);
       const f = byId.get(p.footprintId)!;
       const line = lineOf.get(p.refDes);
-      if (offBom.has(p.refDes) && line && said.has(line)) report.mismatches.push({ refDes: p.refDes, bom: `${said.get(line)} (the description is another line's)`, copper: p.copper });
+      // A slipped line's printed words are reported where they say another land than the part stands on (an SO16's
+      // words at a 14-lead land); words that tell of the same package (a run of 0805 resistors a row out of step)
+      // leave the land as it is — their values are the line checks' to report.
+      if (offBom.has(p.refDes) && line && said.has(line) && disagrees(said.get(line)!, f)) report.mismatches.push({ refDes: p.refDes, bom: `${said.get(line)!.says} (the description is another line's)`, copper: p.copper });
       else if (!want) report.unchecked.push(p.refDes);
       else if (disagrees(want, f)) report.mismatches.push({ refDes: p.refDes, bom: want.says, copper: p.copper });
     }

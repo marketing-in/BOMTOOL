@@ -9,7 +9,10 @@ import { normaliseMpn } from "@/lib/normalise";
 import type { PartReport } from "@/server/part-report";
 import type { PlantCheck } from "@/lib/ops/machines";
 import { coverageLabel, shownPrices } from "@/lib/costing/components";
+import { boardBasis, estimateConfidence, type EstimateConfidence } from "@/lib/costing/confidence";
 import { edgeSaid } from "@/lib/board/board-edge";
+import { saidWords } from "@/lib/board/stackup";
+import { PLACEMENT_TERMS, placedText } from "@/lib/board/placement-counts";
 import { SELLER_SHIP_WEEKS, materialText, notKnownText, shortSaid, type Material } from "@/lib/costing/lead";
 import type { BuildLike } from "./types";
 
@@ -237,12 +240,19 @@ function materialDigest(m: Material) {
   };
 }
 
+/** Whether a quantity's price is a quote, as the Estimate says it: the bare board's price basis, and why it is not one. */
+function quoteFooting(c: EstimateConfidence) {
+  return { bareBoardPricedBy: c.board.label, ...(c.firm ? { isAQuote: true } : { notAQuote: c.why }) };
+}
+
 /**
  * The whole-BoM picture. The price is the Estimate's: exact while every line is priced, else a floor with the lines
  * priced beside it (fix workbook D-16); the wait is the material's, never a merged delivery figure (RC-7).
  * `material` is read when the build carries it (the server's build always does).
  */
-export function overviewDigest(b: BuildLike & { material?: Material }, deep: DeepReport | null) {
+export function overviewDigest(b: BuildLike & { material?: Material; board: Partial<Parameters<typeof boardBasis>[0]> }, deep: DeepReport | null) {
+  // How firm the price is (Phase 87, P2·14): read where the build says which bare board it is priced on.
+  const board = b.board.chosen !== undefined ? { chosen: b.board.chosen, fabs: b.board.fabs, online: b.board.online } : null;
   return {
     revisionId: b.revisionId,
     bom: b.title,
@@ -279,6 +289,7 @@ export function overviewDigest(b: BuildLike & { material?: Material }, deep: Dee
           ? { pricePerBoardInr: r2(q.unitPrice), lotInr: s.lot, gstInr: s.gst, totalWithGstInr: s.total }
           : { pricePerBoardAtLeastInr: s.unit, lotAtLeastInr: s.lot, gstAtLeastInr: s.gst, totalWithGstAtLeastInr: s.total, priceIsAFloor: "lines without a price are not in it, so the real price is higher" }),
         ...(cov ? { linesPriced: coverageLabel(cov) } : {}),
+        ...(board ? quoteFooting(estimateConfidence({ coverage: cov, board })) : {}),
         nreInr: s.nre,
         perBoardByGroupInr: Object.fromEntries(Object.entries(q.byGroup).map(([k, v]) => [k, r2(v)])),
         linesWithoutPrice: q.unpriced,
@@ -313,6 +324,8 @@ export function boardDigest(b: BuildLike, reverse: ReverseReport | null) {
       thicknessMm: f.thicknessMm,
       finish: f.finish,
       copperOz: f.copperOz ?? null,
+      // Where each figure came from (Phase 87, P0·4): an "assumed" one is the usual value, not read anywhere.
+      ...(f.said ? { figuresFrom: { layers: saidWords(f.said.layers), thicknessMm: saidWords(f.said.thicknessMm), finish: saidWords(f.said.finish), copperOz: saidWords(f.said.copperOz) } } : {}),
       material: f.material ?? null,
       technology: b.board.technology.name,
       outlineFrom: b.viewer.board.source === "gerber" ? "the uploaded Gerbers" : "the board spec (no Gerbers uploaded)",
@@ -325,7 +338,11 @@ export function boardDigest(b: BuildLike, reverse: ReverseReport | null) {
     },
     pinsAndJoints: {
       note: "Pin counts come from each part's package. The platform holds no netlist, so pin functions and signal names are not known.",
-      placements: j.placements,
+      // Each count under its own term (src/lib/board/placement-counts.ts): these are surface-mount parts, not every placement.
+      smtPlacements: j.placements,
+      smtPlacementsMeans: PLACEMENT_TERMS.smt.means,
+      // What the joints and pins rest on: short of every BoM designator, they are of the placed ones only (Phase 87).
+      ...(b.viewer.placedOfBom ? { bomDesignatorsPlaced: placedText(b.viewer.placedOfBom), ...(b.viewer.placedOfBom.notPlaced ? { jointsArePlacedOnly: `${b.viewer.placedOfBom.notPlaced} BoM designators have no placement, so their joints and pins are not in these figures` } : {}) } : {}),
       solderJoints: j.total,
       pinsAsThePlantCountsThem: j.weighted,
       smtTop: j.smt.TOP,

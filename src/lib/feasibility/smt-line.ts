@@ -66,7 +66,8 @@ export type SmtLineInput = {
   line: { code: string; name: string; capacityCph: number | null; feederSlots: number | null; hasSpi: boolean; hasAoi: boolean; hasXray: boolean } | null;
   feeders: { needed: number; slots: number | null; setups: number } | null;
   moistureSensitive: number;
-  board: { layers: number; thicknessMm: number };
+  /** `thicknessAssumed`: nobody said the thickness (src/lib/board/stackup.ts) — the soak note says so. */
+  board: { layers: number; thicknessMm: number; thicknessAssumed?: boolean };
   /** A leaded (Non-RoHS) job: tin-lead paste and its own oven profile (Phase 85; the BoM's process, step 1). */
   leaded?: boolean;
 };
@@ -232,7 +233,11 @@ export function smtLineSheet(input: SmtLineInput, cfg: AssemblyConfig = ASSEMBLY
       settings: [
         "Profile measured with thermocouples on the heaviest and the smallest part",
         bga.length || (finest !== null && finest <= 0.4) ? "Nitrogen recommended for the BGA / LGA and fine-pitch joints" : "Air atmosphere is enough for this board",
-        input.board.layers >= 6 || input.board.thicknessMm > 1.6 ? `A ${input.board.layers}-layer, ${input.board.thicknessMm} mm board heats slowly: longer soak, check the BGA centre` : "Standard soak for a board of this mass",
+        input.board.layers >= 6 || input.board.thicknessMm > 1.6
+          ? `A ${input.board.layers}-layer, ${input.board.thicknessMm} mm${input.board.thicknessAssumed ? " (thickness assumed)" : ""} board heats slowly: longer soak, check the BGA centre`
+          : input.board.thicknessAssumed
+            ? `Standard soak for a ${input.board.thicknessMm} mm board — the thickness is assumed, not in the files or the BoM`
+            : "Standard soak for a board of this mass",
       ],
       watch: [
         ...(hanging.length ? [`${hanging.length} heavy part${hanging.length === 1 ? "" : "s"} on the first side (${hanging.slice(0, 4).map((x) => x.refDes).join(", ")}) hang upside down now: glue them or check they hold by surface tension.`] : []),

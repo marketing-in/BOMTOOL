@@ -97,8 +97,9 @@ export default async function QuickLookBoardPage({ params }: { params: Promise<{
         {[
           `${data.board.width.toFixed(1)} × ${data.board.height.toFixed(1)} mm`,
           `${copper || data.board.layerCount} copper layers`,
-          data.board.finish,
-          `${data.board.maskColor} mask`,
+          // The form's own value is the usual one unless changed, and the Gerbers never say it: marked when assumed.
+          `${data.board.finish}${data.board.said?.finish.by === "assumed" ? " · assumed" : ""}`,
+          `${data.board.maskColor} mask${data.board.said?.mask.by === "assumed" ? " · assumed" : ""}`,
           `${files.length} files`,
           createdAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
         ].map((c) => (

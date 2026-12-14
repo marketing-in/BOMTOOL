@@ -9,12 +9,14 @@ import { fromDrawings, measureEdgeAgain, placeFromBoard, readByOlderReader, wasG
 import { landWords } from "@/lib/board/place-from-silk";
 import { drawnBody, type FiledPart } from "@/lib/board/drawn-body";
 import { anglesNote, filedAt, type FileAngles, type PlacedNote } from "@/lib/board/placed-note";
-import { resolveMount } from "@/lib/board/mount";
+import { mountFromCopper, resolveMount } from "@/lib/board/mount";
+import { bomPlaced, type BomPlaced } from "@/lib/board/placement-counts";
 import { bodyFromFootprint, kindLabel, mountFromFootprint, squareUp, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { ENCLOSURES, boardFits, type EnclosureSpec } from "@/lib/board/enclosures";
 import { analyseBox, type KitLine } from "@/lib/board/box";
 import { EDGE_KEEPOUT, resistorCode } from "@/lib/board/artwork";
 import { readFab } from "@/lib/board/fab-measure";
+import { stackupOf } from "@/lib/board/stackup";
 import { normaliseMpn } from "@/lib/normalise";
 import { buildRoute, type RoutePart } from "@/lib/ops/route";
 import { effectiveCapability } from "@/lib/ops/machines";
@@ -165,9 +167,8 @@ export async function viewerDataWithAnalysis(
     const p = line?.part ?? null;
     const extra = line && p ? enrich(line) : { kind: null, supply: null, risk: null };
     const pkg = p?.package ?? packages.find((k) => k.name === packageFromFootprint(footprint, pkgNames)) ?? null;
-    // No part yet (a footprint read off the Gerbers, say): the footprint still says through-hole or not.
-    // Neither says: a part placed on its pads is through-hole when its pads are drilled.
-    const onPads = copper?.label ? (/through-hole|^DIP-/.test(copper.label) ? "THT" : "SMD") : null;
+    // The land the part was placed on: drilled pads are through-hole, surface pads surface-mount (src/lib/board/mount.ts).
+    const onPads = mountFromCopper(copper?.label);
     const scores = line?.scores ?? null;
     const body = bodyOf(ref, pkg, line, footprint, copper, file);
     // The catalogue marks every part SMD until someone says otherwise: the line's own words, the drilled pads and
@@ -243,6 +244,7 @@ export async function viewerDataWithAnalysis(
   let routeSource: ViewerPart[];
   let approximateLayout = false;
   let placementNote: string | null = null;
+  let placedOfBom: BomPlaced | null = null;
   if (placements.length) {
     // Where the placement file has each part, beside where it is drawn, and why they differ (Phase 86).
     const aligned = (board?.alignment ?? {}) as { dx?: number; dy?: number; placed?: Record<string, PlacedNote>; angles?: FileAngles };
@@ -255,6 +257,10 @@ export async function viewerDataWithAnalysis(
     });
     placementNote = anglesNote(aligned.angles);
     routeSource = parts;
+    // How many of the BoM's designators the placements give (Phase 87, P1·8): the route, the joints and the paste are
+    // the placed ones only, so the pages that show them say what they rest on. The bare board and off-board parts are
+    // no designators a placement could give.
+    placedOfBom = bomPlaced(a.lines.filter((l) => !OFF_BOARD.has(l.part?.category.slug ?? "") && l.part?.category.slug !== "pcb"), placements.map((pl) => pl.refDes));
   } else {
     // No centroid: shelf-pack every placed RefDes, biggest first, inside the board outline.
     approximateLayout = true;
@@ -283,7 +289,10 @@ export async function viewerDataWithAnalysis(
   }
 
   const enc = opts.enclosure !== undefined ? (opts.enclosure ?? undefined) : spec.enclosure ? ENCLOSURES[spec.enclosure] : undefined;
-  const thickness = board?.thicknessMm ?? spec.thicknessMm ?? 1.6;
+  // The board's build, each figure with where it came from: the BoM, a fab note among the files, the Gerbers, or
+  // assumed (Phase 87, P0·4) — a default is never shown as read.
+  const stack = stackupOf({ spec, board, files: board?.files });
+  const thickness = stack.values.thicknessMm;
   const encPart = enc
     ? await db.part.findFirst({
         where: { mpnNormalised: normaliseMpn(enc.mpn) },
@@ -300,8 +309,8 @@ export async function viewerDataWithAnalysis(
     qty: l.qtyPerBoard,
   }));
   const boxInfo = enc ? analyseBox(enc, { w: box.w, h: box.h, thickness }, parts, kitLines) : null;
-  const layerCount = board?.layerCount ?? spec.layers ?? 2;
-  const finish = board?.finish ?? spec.finish ?? "ENIG";
+  const layerCount = stack.values.layers;
+  const finish = stack.values.finish;
   const jobSpec = readJobSpec(rev.pack);
   const jobNow = jobInEffect(jobSpec, spec.ipcClass);
   const route = buildRoute({
@@ -325,9 +334,11 @@ export async function viewerDataWithAnalysis(
       height: box.h,
       thickness,
       layerCount,
-      maskColor: board?.maskColor ?? spec.mask ?? "green",
-      silkColor: board?.silkColor ?? spec.silk ?? "white",
+      maskColor: stack.values.mask,
+      silkColor: stack.values.silk,
       finish,
+      copperOz: stack.values.copperOz,
+      said: stack.said,
       origin: artwork?.box ? { x: artwork.box.x, y: artwork.box.y } : null,
       top: artwork?.top ?? null,
       bottom: artwork?.bottom ?? null,
@@ -337,6 +348,7 @@ export async function viewerDataWithAnalysis(
     parts,
     approximateLayout,
     ...(placementNote ? { placementNote } : {}),
+    ...(placedOfBom ? { placedOfBom } : {}),
     product: { name: rev.bom.project.name, partNumber: rev.bom.assemblyPartNumber, revision: rev.revision, customer: rev.bom.project.customer.name },
     enclosure: enc ? { ...enc, fits: boardFits(enc, box.w, box.h).fits, partId: encPart?.id ?? null, ipRating: encPart?.parameters[0]?.valueText ?? null } : null,
     box: boxInfo,
@@ -419,6 +431,8 @@ export async function getPreviewViewerData(
     supply: null,
     risk: null,
   }));
+  // A quick look has no BoM: its figures are the form's, a fab note's among its files, or assumed.
+  const stack = stackupOf({ spec: null, board: { ...b, source: "gerber" }, files: b.files });
   return {
     revisionId: null,
     title: b.name,
@@ -427,11 +441,13 @@ export async function getPreviewViewerData(
       source: "gerber",
       width: artwork?.box?.w ?? b.widthMm,
       height: artwork?.box?.h ?? b.heightMm,
-      thickness: b.thicknessMm,
-      layerCount: b.layerCount,
-      maskColor: b.maskColor,
-      silkColor: b.silkColor,
-      finish: b.finish,
+      thickness: stack.values.thicknessMm,
+      layerCount: stack.values.layers,
+      maskColor: stack.values.mask,
+      silkColor: stack.values.silk,
+      finish: stack.values.finish,
+      copperOz: stack.values.copperOz,
+      said: stack.said,
       origin: artwork?.box ? { x: artwork.box.x, y: artwork.box.y } : null,
       top: artwork?.top ?? null,
       bottom: artwork?.bottom ?? null,

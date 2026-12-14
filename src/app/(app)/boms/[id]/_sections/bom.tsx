@@ -28,6 +28,7 @@ import { manualOpsInRoute } from "@/lib/ops/route";
 import { routeOf } from "@/server/lines";
 import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
 import type { ColumnMapping } from "@/lib/bom/fields";
+import { PLACEMENT_TERMS, termCount } from "@/lib/board/placement-counts";
 
 
 export default async function BomSection({ id }: { id: string }) {
@@ -202,7 +203,7 @@ export default async function BomSection({ id }: { id: string }) {
         description={
           <>
             <span className="num">{rev.sourceFileName}</span>
-            {rev.sheetName ? <> · sheet “{rev.sheetName}”</> : null} · {lines.length} lines · {totals.placementsPerBoard} placements per board
+            {rev.sheetName ? <> · sheet “{rev.sheetName}”</> : null} · {lines.length} lines · <span title={PLACEMENT_TERMS.bomParts.means}>{termCount("bomParts", totals.placementsPerBoard)}</span>
           </>
         }
         actions={

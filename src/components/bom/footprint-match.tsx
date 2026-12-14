@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { BookOpen, Check, CircleAlert, FileSpreadsheet, FileUp, ScanSearch, TriangleAlert } from "lucide-react";
 import type { FootprintMatch, MatchStatus, RefResult, SetAside, ValuePair } from "@/lib/board/footprint-match";
 import { PLACEMENT_KIND_LABEL } from "@/lib/board/placement-class";
+import { PLACEMENT_TERMS, termCount } from "@/lib/board/placement-counts";
 import type { PartBody } from "@/lib/board/placement-film";
 import { ACCOUNTED, ASIDE, ORDER, READ, STATUS } from "@/components/bom/footprint-status";
 import type { BoardArt } from "@/components/bom/placement-film";
@@ -262,22 +263,30 @@ function Reconciled({ m }: { m: FootprintMatch }) {
     marks: marksLabel((m.marks ?? []).filter((x) => !x.printed)).toLowerCase(),
     repeated: "listed twice",
   };
+  // The marks term by kind, each with its own count — "46 test points + 1 bare pad or hole" — as the 3D view counts
+  // them (Phase 87, P2·10): one figure under a label naming every kind read as that many of the first.
+  const markKinds = (["fiducial", "test-point", "pad"] as const)
+    .map((k) => ({ k, n: (m.marks ?? []).filter((x) => !x.printed && (x.kind ?? "pad") === k).length }))
+    .filter((x) => x.n > 0);
+  const termsShown = sum.terms
+    .filter((x) => x.count > 0 || x.key === "excluded")
+    .flatMap((x): { key: string; count: number; label: string }[] => (x.key === "marks" && markKinds.reduce((s, y) => s + y.n, 0) === x.count ? markKinds.map((y) => ({ key: `marks:${y.k}`, count: y.n, label: PLACEMENT_KIND_LABEL[y.k][y.n === 1 ? "one" : "many"] })) : [{ key: x.key, count: x.count, label: LABEL[x.key] }]));
   return (
     <p className="text-sm text-muted-foreground" aria-label="Placements accounted for">
-      <span className="num font-semibold text-foreground">{sum.placements.toLocaleString("en-IN")}</span> placement{sum.placements === 1 ? "" : "s"} ={" "}
-      {sum.terms
-        .filter((x) => x.count > 0 || x.key === "excluded")
-        .map((x, i) => (
-          <span key={x.key}>
-            {i ? " + " : ""}
-            <span className="num font-medium text-foreground">{x.count.toLocaleString("en-IN")}</span> {LABEL[x.key]}
-          </span>
-        ))}
+      <span className="num font-semibold text-foreground" title={PLACEMENT_TERMS.placements.means}>{termCount("placements", sum.placements)}</span> ={" "}
+      {termsShown.map((x, i) => (
+        <span key={x.key}>
+          {i ? " + " : ""}
+          <span className="num font-medium text-foreground">{x.count.toLocaleString("en-IN")}</span> {x.label}
+        </span>
+      ))}
       {sum.unaccounted ? <span className="ml-2 font-medium text-risk-red">· {Math.abs(sum.unaccounted).toLocaleString("en-IN")} not accounted for</span> : null}
       {/* No placements, so beside the sum: BoM designators nothing places, and names the board prints that nothing lists. */}
       {t.notOnBoard || t.printed ? (
         <span className="block text-xs">
-          Not placements: {[t.notOnBoard ? `${t.notOnBoard.toLocaleString("en-IN")} BoM designator${t.notOnBoard === 1 ? "" : "s"} not on the board` : null, t.printed ? `${t.printed.toLocaleString("en-IN")} name${t.printed === 1 ? "" : "s"} printed on the board that no placement or BoM line gives` : null].filter(Boolean).join(" · ")}
+          Not placements: {t.notOnBoard ? <span title={PLACEMENT_TERMS.bomPlaced.means}>{t.notOnBoard.toLocaleString("en-IN")} BoM designator{t.notOnBoard === 1 ? "" : "s"} not placed</span> : null}
+          {t.notOnBoard && t.printed ? " · " : null}
+          {t.printed ? <span title={PLACEMENT_TERMS.printedOnly.means}>{termCount("printedOnly", t.printed)}</span> : null}
         </span>
       ) : null}
     </p>
@@ -323,6 +332,7 @@ export function FootprintMatchView({
   const problemKeys = problems.flatMap((r) => r.keys);
   const excluded = m.excluded ?? [];
   const marks = m.marks ?? [];
+  const placedMarks = marks.filter((x) => !x.printed);
   const matchLabel = matchWords(m).label;
   const plain = !!m.basis?.ownBom;
   const marksOff = marksOffGerbers(marks).length;
@@ -354,7 +364,7 @@ export function FootprintMatchView({
 
       {m.hasBoard ? (
         <>
-          <ul className={cn("grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3", marks.length ? "xl:grid-cols-7" : "xl:grid-cols-6")} aria-label="Designators by result">
+          <ul className={cn("grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3", placedMarks.length ? "xl:grid-cols-7" : "xl:grid-cols-6")} aria-label="Designators by result">
             {ORDER.map((s) => {
               const S = STATUS[s];
               const words = labelOf(m, s);
@@ -371,10 +381,11 @@ export function FootprintMatchView({
               );
             })}
             {/* Set aside on purpose, and said so: do-not-populate parts always (even none), marks of the board when there are any. */}
-            {([["excluded", excluded.length], ...(marks.length ? [["marks", marks.length] as const] : [])] as const).map(([k, count]) => {
+            {/* The marks tile counts the placements that are marks, as the sum below and the 3D view do; a mark's name the board only prints is a printed name without a placement (Phase 87). */}
+            {([["excluded", excluded.length], ...(placedMarks.length ? [["marks", placedMarks.length] as const] : [])] as const).map(([k, count]) => {
               const A = ASIDE[k];
               // The marks tile is named for the kinds it holds: never "fiducials & test points" over a count of bare pads.
-              const label = k === "marks" ? marksLabel(marks) : A.label;
+              const label = k === "marks" ? marksLabel(placedMarks) : A.label;
               return (
                 <li key={k} title={A.short} className="bg-card p-5">
                   <div className={cn("text-3xl leading-none font-semibold tracking-tight tabular-nums", !count && "text-muted-foreground/50")}>{count.toLocaleString("en-IN")}</div>

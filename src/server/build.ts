@@ -302,13 +302,13 @@ export const getBuild = cache(async (revisionId: string) => {
   if (!at) return null;
 
   // ── Step 1: the bare board
-  const facts: PcbFacts & { mask: string; silk: string; source: "gerber" | "spec"; /** False: nobody set the class — it is the default. */ ipcClassSet: boolean } = {
+  const facts: PcbFacts & { mask: string; silk: string; source: "gerber" | "spec"; /** False: nobody set the class — it is the default. */ ipcClassSet: boolean; /** Where each figure of the build came from (src/lib/board/stackup.ts). */ said?: ViewerData["board"]["said"] } = {
     widthMm: data.board.width,
     heightMm: data.board.height,
     layers: data.board.layerCount,
     thicknessMm: data.board.thickness,
     finish: data.board.finish,
-    copperOz: spec.copperOz ?? 1,
+    copperOz: data.board.copperOz ?? spec.copperOz ?? 1,
     material: spec.material ?? null,
     // The BoM's class drives the bare board: not a second default of its own.
     ipcClass: jobNow.ipcClass,
@@ -316,6 +316,7 @@ export const getBuild = cache(async (revisionId: string) => {
     mask: data.board.maskColor,
     silk: data.board.silkColor,
     source: data.board.source,
+    said: data.board.said,
   };
   const tech = classifyPcb({ layers: facts.layers, thicknessMm: facts.thicknessMm, copperOz: facts.copperOz, material: facts.material, finish: facts.finish });
   const production = rev.bom.project.stage === "PRODUCTION";

@@ -41,7 +41,7 @@ export type AskResult = {
 export type BuildLike = Pick<Build, "revisionId" | "title" | "refQty" | "quantities" | "lines" | "sourcing" | "quotes" | "leadDays" | "leadDriver" | "warnings"> & {
   product: { name: string; partNumber: string | null; revision: string } | null;
   board: Pick<Build["board"], "facts" | "areaCm2" | "technology" | "chosenName" | "leadDays">;
-  viewer: Pick<Build["viewer"], "parts" | "approximateLayout" | "route" | "enclosure"> & { board: Pick<Build["viewer"]["board"], "source" | "fab"> };
+  viewer: Pick<Build["viewer"], "parts" | "approximateLayout" | "route" | "enclosure" | "placedOfBom"> & { board: Pick<Build["viewer"]["board"], "source" | "fab"> };
   assembly: Build["assembly"];
 };
 

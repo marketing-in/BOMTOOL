@@ -17,6 +17,8 @@ import { getViewerData } from "@/server/board-view";
 import { getDisplayCurrency } from "@/lib/prefs";
 import { readFab } from "@/lib/board/fab-measure";
 import { edgeSaid } from "@/lib/board/board-edge";
+import { saidGroups } from "@/lib/board/stackup";
+import { PLACEMENT_TERMS, placementBreakdown, termCount } from "@/lib/board/placement-counts";
 
 
 /**
@@ -31,9 +33,10 @@ export default async function GerbersSection({ id }: { id: string }) {
     include: { board: { select: { source: true, files: true, widthMm: true, heightMm: true, layerCount: true, updatedAt: true, fab: true } }, _count: { select: { placements: true } } },
   });
   if (!rev) notFound();
-  const files = (rev.board?.files ?? []) as { name: string; type: string; side: string; label?: string }[];
-  // Fabrication drawings received with the layers (via plugging, drill drawings): listed, never drawn.
-  const drawings = files.filter((f) => f.type === "drawing").length;
+  const files = (rev.board?.files ?? []) as { name: string; type: string; side: string; label?: string; stack?: unknown }[];
+  // Fabrication drawings received with the layers (via plugging, drill drawings): listed, never drawn. A fab note is
+  // no drawing: it is read for the board's build.
+  const drawings = files.filter((f) => f.type === "drawing" && !f.stack).length;
   const gerbers = rev.board?.source === "gerber";
   const placements = rev._count.placements;
   const uploaded = gerbers || placements > 0;
@@ -42,6 +45,18 @@ export default async function GerbersSection({ id }: { id: string }) {
   const [stack, viewer, fit] = uploaded
     ? await Promise.all([boardStackFor(id).catch(() => null), getDisplayCurrency().then((c) => getViewerData(id, c)).catch(() => null), boardFitFor(id).catch(() => null)])
     : [null, null, null];
+  // Thickness, copper and finish as the bare-board step prices them, each with where it came from (Phase 87, P0·4):
+  // a fab note among the files, the BoM, or assumed — the Gerber layers themselves never say them.
+  const vb = viewer?.board;
+  const build = vb?.said
+    ? (() => {
+        const figures = [`${vb.thickness} mm`, `${vb.copperOz ?? 1} oz copper`, vb.finish];
+        const groups = saidGroups(vb.said, ["thicknessMm", "copperOz", "finish"]);
+        const assumed = groups.some((g) => g.said.by === "assumed");
+        return { assumed, text: `Thickness, copper and finish: ${figures.join(" · ")} — ${groups.map((g) => (groups.length > 1 ? `${g.fields.join(", ")} ${g.words}` : g.words)).join("; ")}${assumed ? ". Not in these files: confirm with the customer." : "."}` };
+      })()
+    : null;
+  const split = viewer && !viewer.approximateLayout ? placementBreakdown(viewer.parts) : null;
 
   const onFile = (
     <ul className="space-y-2 text-sm" aria-label="On file">
@@ -62,7 +77,7 @@ export default async function GerbersSection({ id }: { id: string }) {
         {files.map((f) => (
           <li key={f.name} className="flex justify-between gap-2 px-4 py-1.5">
             <span className="num truncate">{f.name}</span>
-            <span className="shrink-0 text-muted-foreground">{f.type === "drawing" ? `${f.label ?? "drawing"} · not used for the board` : `${f.type} · ${f.side}`}</span>
+            <span className="shrink-0 text-muted-foreground">{f.stack ? "fab note · read for the board's build" : f.type === "drawing" ? `${f.label ?? "drawing"} · not used for the board` : `${f.type} · ${f.side}`}</span>
           </li>
         ))}
       </ul>
@@ -87,10 +102,13 @@ export default async function GerbersSection({ id }: { id: string }) {
               { label: "Copper layers", value: rev.board?.layerCount ?? "—" },
               { label: "Layer files", value: gerbers ? files.length : "none", tone: gerbers ? undefined : "amber", note: gerbers ? (drawings ? `incl. ${drawings} fab drawing${drawings === 1 ? "" : "s"}, not drawn` : undefined) : "drawn from the project spec" },
               {
-                label: "Placements",
+                // Every row of the placement list, split into its terms (src/lib/board/placement-counts.ts), so it is
+                // not read against step 4's SMT placements or the 3D view's parts on each side (Phase 87, P2·10).
+                label: PLACEMENT_TERMS.placements.label,
                 value: placements || "none",
                 tone: placements ? undefined : "amber",
-                note: placements ? undefined : "positions estimated",
+                note: placements ? (split ? [termCount("parts", split.top + split.bottom), split.marks.total ? termCount("marks", split.marks.total) : null, split.dnp ? `${split.dnp.toLocaleString("en-IN")} DNP` : null].filter(Boolean).join(" · ") : undefined) : "positions estimated",
+                title: PLACEMENT_TERMS.placements.means,
               },
             ]}
           />
@@ -98,6 +116,12 @@ export default async function GerbersSection({ id }: { id: string }) {
             <p className={edge.warn ? "-mt-2 flex items-start gap-1.5 text-xs font-medium text-risk-amber" : "-mt-2 flex items-start gap-1.5 text-xs text-muted-foreground"}>
               <Ruler className="mt-px size-3.5 shrink-0" aria-hidden />
               <span>Board size: {edge.text}</span>
+            </p>
+          ) : null}
+          {build ? (
+            <p className={build.assumed ? "-mt-2 flex items-start gap-1.5 text-xs font-medium text-risk-amber" : "-mt-2 flex items-start gap-1.5 text-xs text-muted-foreground"}>
+              <Layers className="mt-px size-3.5 shrink-0" aria-hidden />
+              <span>{build.text}</span>
             </p>
           ) : null}
           <BoardFitNote fit={fit} />

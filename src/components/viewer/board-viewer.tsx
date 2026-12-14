@@ -29,6 +29,7 @@ import { useBoardTextures, useStudioBoard } from "./board-textures";
 import { BareFlat } from "./bare-flat";
 import { stackGap } from "@/lib/board/stack-view";
 import { PLACEMENT_KIND_LABEL, notFittedCounts, type MarkKind } from "@/lib/board/placement-class";
+import { placementBreakdown, termCount } from "@/lib/board/placement-counts";
 
 /** bare: the finished board with nothing on it · pcb: its layers pulled apart · pcba: assembled · box: in its enclosure. */
 export type Mode = "bare" | "pcb" | "pcba" | "box";
@@ -618,15 +619,12 @@ export default function BoardViewer({
   const flatFace = flat && tex ? (flatSide === "top" ? tex.top : tex.bottom).map.image : null;
   /** The assembled board is drawn by the circuitflow studio; bare board, layers and box stay on the scene below. */
   const usesStudio = mode === "pcba";
-  const sides = useMemo(
-    () => ({
-      top: data.parts.filter((p) => !p.dnp && p.side !== "BOTTOM").length,
-      bottom: data.parts.filter((p) => !p.dnp && p.side === "BOTTOM").length,
-      // Drawn dashed: do-not-populate parts, and apart from them the marks of the board by kind.
-      notFitted: notFittedLine(notFittedCounts(data.parts)),
-    }),
-    [data.parts],
-  );
+  const sides = useMemo(() => {
+    // The placements in their terms (src/lib/board/placement-counts.ts): parts placed on each side, then what is drawn
+    // dashed — do-not-populate parts, and apart from them the marks of the board by kind. They add up to the placements.
+    const b = placementBreakdown(data.parts);
+    return { top: b.top, bottom: b.bottom, total: b.total, notFitted: notFittedLine(notFittedCounts(data.parts)) };
+  }, [data.parts]);
   const stack = useMemo(() => (tex ? buildStack(data, tex) : []), [data, tex]);
   const sel = data.parts.find((p) => p.refDes === selected) ?? null;
   // The clicked part's own data sheet, read from its BoM line: kind, value, voltage, current …
@@ -784,7 +782,8 @@ export default function BoardViewer({
         {/* Where the parts are: the top shows only the top side's fitted parts, so say how many sit underneath or are not fitted. */}
         {usesStudio && (sides.bottom || sides.notFitted) ? (
           <p className="pointer-events-none absolute top-14 left-3 inline-flex flex-wrap items-center gap-x-2 rounded-md border bg-card/95 px-2.5 py-1 text-xs backdrop-blur">
-            <span><b className="font-semibold tabular-nums">{sides.top}</b> on top</span>
+            {data.approximateLayout ? null : <span className="sr-only">{termCount("placements", sides.total)}:</span>}
+            <span><b className="font-semibold tabular-nums">{sides.top}</b> {sides.top === 1 ? "part" : "parts"} on top</span>
             {sides.bottom ? <span>· <b className="font-semibold tabular-nums">{sides.bottom}</b> underneath — flip to see</span> : null}
             {sides.notFitted ? <span className="text-muted-foreground">· {sides.notFitted} (dashed)</span> : null}
           </p>
@@ -893,8 +892,13 @@ export default function BoardViewer({
               </>
             ) : mode === "bare" ? (
               <ul className="flex flex-wrap gap-1.5 text-[13px]">
-                <li className="rounded-md border px-2.5 py-1">{data.board.maskColor} mask</li>
-                <li className="rounded-md border px-2.5 py-1">{data.board.finish}</li>
+                {/* A figure nobody said (src/lib/board/stackup.ts) is marked assumed, not shown as read off the Gerbers. */}
+                <li className={cn("rounded-md border px-2.5 py-1", data.board.said?.mask.by === "assumed" && "border-dashed border-risk-amber text-risk-amber")} title={data.board.said?.mask.by === "assumed" ? "Assumed: not in the files or the BoM" : undefined}>
+                  {data.board.maskColor} mask{data.board.said?.mask.by === "assumed" ? " · assumed" : ""}
+                </li>
+                <li className={cn("rounded-md border px-2.5 py-1", data.board.said?.finish.by === "assumed" && "border-dashed border-risk-amber text-risk-amber")} title={data.board.said?.finish.by === "assumed" ? "Assumed: not in the files or the BoM" : undefined}>
+                  {data.board.finish}{data.board.said?.finish.by === "assumed" ? " · assumed" : ""}
+                </li>
                 <li className="rounded-md border border-dashed px-2.5 py-1 text-muted-foreground">{data.board.source === "gerber" ? "From Gerbers" : "From the board spec"}</li>
               </ul>
             ) : !data.revisionId ? (

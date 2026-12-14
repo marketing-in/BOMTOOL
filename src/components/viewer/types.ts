@@ -7,6 +7,8 @@ import type { EnclosureSpec } from "@/lib/board/enclosures";
 import type { BoxAnalysis } from "@/lib/board/box";
 import type { RouteStep } from "@/lib/ops/route";
 import type { FabMeasure } from "@/lib/feasibility/paste";
+import type { BomPlaced } from "@/lib/board/placement-counts";
+import type { StackSaid } from "@/lib/board/stackup";
 
 /** A route step with its dictionary machine and knowledge article named for display. */
 export type ViewerRouteStep = RouteStep & { machineName: string | null; articleTitle: string | null };
@@ -93,9 +95,19 @@ export type ViewerData = {
     layers: ViewerLayer[];
     /** Paste apertures and drills measured off the Gerbers at upload (null: no Gerbers, or uploaded before Phase 15). */
     fab?: FabMeasure | null;
+    /** Copper weight, oz (src/lib/board/stackup.ts). */
+    copperOz?: number;
+    /** Where each figure of the build came from — the BoM, a fab note, the Gerbers, or assumed (src/lib/board/stackup.ts). */
+    said?: StackSaid;
   };
   parts: ViewerPart[];
   approximateLayout: boolean;
+  /**
+   * BoM designators placed (src/lib/board/placement-counts.ts): of the designators the fitted BoM lines list that a
+   * board carries, how many a placement gives. Absent with no placements (the layout is then the BoM's own) and on a
+   * quick-look board. The joints, pins and paste read off the board are of the placed ones only.
+   */
+  placedOfBom?: BomPlaced;
   /** What the board's placement file says of its angles as a whole, when anything (src/lib/board/placed-note.ts `anglesNote`). */
   placementNote?: string;
   /** The finished product this board goes into (null for a quick-look board). */

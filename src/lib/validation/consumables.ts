@@ -4,7 +4,7 @@
  * (src/lib/feasibility/consumables.ts, paste.ts); what we have from the consumables register. Pure. Looking only —
  * nothing is ordered from here.
  */
-import { PASTE_ALLOWANCE_KEY, type Consumable as LotNeed } from "@/lib/feasibility/consumables";
+import { PASTE_ALLOWANCE_KEY, PASTE_UNPLACED_KEY, type Consumable as LotNeed } from "@/lib/feasibility/consumables";
 
 export type RegisterKind = "SOLDER_PASTE" | "FLUX" | "STENCIL" | "OTHER";
 
@@ -108,9 +108,11 @@ export function consumableNeeds(input: NeedsInput, register: RegisterItem[]): Co
 
   // Paste: grams for the lot, from jars that are still in date. Stores issue what the boards carry and the stencil
   // allowance together (two rows of the lot's consumables, so each adds up on its own).
+  // Paste for BoM designators no placement gives is on the boards too (Phase 87, P1·8): issued with them.
   const onBoards = input.lot.find((l) => l.key === "paste");
+  const unplaced = input.lot.find((l) => l.key === PASTE_UNPLACED_KEY)?.lot ?? 0;
   const allowance = input.lot.find((l) => l.key === PASTE_ALLOWANCE_KEY);
-  const paste = onBoards ? { perBoard: onBoards.perBoard ?? 0, printed: onBoards.lot, allowance: allowance?.lot ?? 0, lot: onBoards.lot + (allowance?.lot ?? 0) } : null;
+  const paste = onBoards ? { perBoard: onBoards.perBoard ?? 0, printed: onBoards.lot + unplaced, allowance: allowance?.lot ?? 0, lot: onBoards.lot + unplaced + (allowance?.lot ?? 0) } : null;
   if (paste) {
     const jars = register.filter((i) => i.kind === "SOLDER_PASTE");
     const fresh = jars.filter((i) => !expired(i, now));

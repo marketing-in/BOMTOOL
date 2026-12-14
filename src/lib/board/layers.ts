@@ -4,11 +4,24 @@
  * one table (cam-names.ts).
  */
 import { CAM_COMMENTS, GERBER_EXTENSIONS, layerFromExtension, layerFromWords } from "./cam-names";
+import { readFabNote, type NoteStack } from "./stackup";
 
 export type LayerType = "outline" | "copper" | "soldermask" | "silkscreen" | "solderpaste" | "drill" | "drawing" | "unknown";
 export type LayerSide = "top" | "bottom" | "inner" | "all";
-/** `label` names a layer the picture leaves out ("Via plugging", "Drill drawing"). */
-export type LayerInfo = { type: LayerType; side: LayerSide; index?: number; label?: string };
+/**
+ * What an outline layer is for (Phase 87, P1·5): the board's `profile` (Gerber X2 `Profile`, KiCad Edge.Cuts, Altium
+ * .GM), or a `keep-out` or `mechanical` layer that may draw the edge and more besides (keep-out lines, dimensions, a
+ * frame). Where a set has a profile, it alone is the board.
+ */
+export type EdgeRole = "profile" | "keep-out" | "mechanical";
+/**
+ * `label` names a layer the picture leaves out ("Via plugging", "Drill drawing"). `stack`: a fab note among the files
+ * (a plain-text read-me), with what it says of the board's build — thickness, finish, copper (src/lib/board/stackup.ts).
+ */
+export type LayerInfo = { type: LayerType; side: LayerSide; index?: number; label?: string; edge?: EdgeRole; stack?: NoteStack };
+
+/** A CAD tool's layer report: what each extension in the set is, in the tool's own words (".GM" → "Profile"). */
+export type LayerReport = Map<string, string>;
 
 const KICAD: [RegExp, LayerInfo][] = [
   [/F[._-]Cu/i, { type: "copper", side: "top" }],
@@ -20,7 +33,7 @@ const KICAD: [RegExp, LayerInfo][] = [
   [/B[._-]Silk/i, { type: "silkscreen", side: "bottom" }],
   [/F[._-]Paste/i, { type: "solderpaste", side: "top" }],
   [/B[._-]Paste/i, { type: "solderpaste", side: "bottom" }],
-  [/Edge[._-]Cuts/i, { type: "outline", side: "all" }],
+  [/Edge[._-]Cuts/i, { type: "outline", side: "all", edge: "profile" }],
 ];
 
 /** RS-274X: a format statement, a unit or an aperture definition near the top. */
@@ -33,7 +46,7 @@ export const looksExcellon = (text: string) => {
 };
 
 /** The X2 file function, from the attribute itself or from the comment form KiCad and others also write. */
-function fromX2(head: string): LayerInfo | null {
+export function fromX2(head: string): LayerInfo | null {
   const x2 = head.match(/%TF\.FileFunction,([^*]+)\*%/) ?? head.match(/G04\s*#@!\s*TF\.FileFunction,([^*]+)\*/);
   if (!x2) return null;
   const f = x2[1].split(",").map((s) => s.trim());
@@ -43,9 +56,59 @@ function fromX2(head: string): LayerInfo | null {
   if (f[0] === "Soldermask") return { type: "soldermask", side };
   if (f[0] === "Legend") return { type: "silkscreen", side };
   if (f[0] === "Paste") return { type: "solderpaste", side };
-  if (f[0] === "Profile") return { type: "outline", side: "all" };
+  if (f[0] === "Profile") return { type: "outline", side: "all", edge: "profile" };
   if (/^(Plated|NonPlated)$/.test(f[0])) return { type: "drill", side: "all" };
+  // Drawings by the specification's own names (Gerber Layer Format Specification, §5.6.3 .FileFunction): never the
+  // board's copper or its edge. The upload writes `OtherDrawing` into a keep-out or mechanical layer a profile outranks.
+  const drawn = DRAWING_FUNCTIONS[f[0]];
+  if (drawn) return { type: "drawing", side: "all", label: f[0] === "OtherDrawing" && f[1] ? f.slice(1).join(", ") : drawn };
   return null;
+}
+
+const DRAWING_FUNCTIONS: Record<string, string> = {
+  Drillmap: "Drill drawing",
+  FabricationDrawing: "Fabrication drawing",
+  AssemblyDrawing: "Assembly drawing",
+  ArrayDrawing: "Panel drawing",
+  Vcutmap: "V-score drawing",
+  OtherDrawing: "Drawing",
+};
+
+/**
+ * The layer a CAD tool's layer report gives a file (Altium's .EXTREP: ".GM  Profile", ".GKO  Keep-Out Layer"), by its
+ * extension. Words this reader knows give the layer; a mechanical, designator, pad-master or drill-guide layer is a
+ * drawing; anything else is left to the extension. Null when the report does not name the file.
+ */
+function fromReport(base: string, report: LayerReport | undefined): LayerInfo | null {
+  const ext = base.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  const said = ext ? report?.get(ext) : undefined;
+  if (!said) return null;
+  // An assembly drawing by its short names first ("ASM TOP", "ASSY BOT"): the words reader would take "ASM" for a solder
+  // mask, and a second mask over the copper hides the pads (a 12-layer board lost half its lands so).
+  if (/\b(asm|assy|assembly)\b/i.test(said)) return { type: "drawing", side: "all", label: said.trim() };
+  const known = layerFromWords(said);
+  if (known) {
+    // The extension's reading keeps its layer number when the report agrees with it.
+    const byExt = layerFromExtension(ext!);
+    return byExt && byExt.type === known.type && byExt.side === known.side && byExt.edge === known.edge ? byExt : known;
+  }
+  if (/mechanical|mech\b|designator|pad\s*master|drill\s*(guide|drawing)|assembly|courtyard|component\s*(outline|centre|center)|dimension/i.test(said)) return { type: "drawing", side: "all", label: said.trim() };
+  return null;
+}
+
+/**
+ * Reads a CAD tool's layer report among the files, or null: Altium's Gerber File Extension Report (.EXTREP), a table of
+ * extension and layer — ".GTO   Top Overlay", ".GM   Profile". Other report files are not layer files and are not
+ * read for this.
+ */
+export function readLayerReport(name: string, text: string): LayerReport | null {
+  if (!/\.extrep$/i.test(name) && !/Gerber File Extension Report/i.test(text.slice(0, 2000))) return null;
+  const out: LayerReport = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*\.([A-Za-z0-9]{1,6})\s{2,}(\S.*?)\s*$/);
+    if (m) out.set(m[1].toLowerCase(), m[2]);
+  }
+  return out.size ? out : null;
 }
 
 /** The layer a comment at the top of the file names ("G04 -- layer:tl*"), as written. */
@@ -80,22 +143,31 @@ function padsLayer(base: string): LayerInfo | null {
   return { type: "drawing", side: "all", label: "Assembly drawing" };
 }
 
-export function classifyLayer(filename: string, content?: string): LayerInfo {
+/**
+ * `report`: the set's layer report (readLayerReport), when the CAD tool wrote one: it names each file's layer in the
+ * tool's own words and is trusted after the X2 attribute, before the file's name.
+ */
+export function classifyLayer(filename: string, content?: string, report?: LayerReport): LayerInfo {
   const head = content?.slice(0, 4000) ?? "";
   const x2 = fromX2(head);
   if (x2) return x2;
+
+  const base = filename.split(/[\\/]/).pop() ?? filename;
+  const ext = base.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
+  const excellon = content !== undefined && looksExcellon(content);
+  if (report && (content === undefined || looksGerber(content))) {
+    const said = fromReport(base, report);
+    if (said) return said;
+  }
 
   for (const [re, info] of KICAD) {
     const m = filename.match(re);
     if (m) return { ...info, index: info.side === "inner" ? Number(m[1]) + 1 : undefined };
   }
 
-  const base = filename.split(/[\\/]/).pop() ?? filename;
   const pads = padsLayer(base);
   if (pads) return pads;
-  const ext = base.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
   const stem = ext ? base.slice(0, -(ext.length + 1)) : base;
-  const excellon = content !== undefined && looksExcellon(content);
 
   if (ext) {
     const byExt = layerFromExtension(ext);
@@ -103,6 +175,13 @@ export function classifyLayer(filename: string, content?: string): LayerInfo {
     if (byExt && !(byExt.type === "drill" && ext === "txt" && content !== undefined && !excellon && !looksGerber(content))) return byExt;
   }
   if (excellon) return { type: "drill", side: "all" };
+
+  // A plain-text fab note beside the layers ("Read me.txt": thickness, finish, copper …): kept for what it says of the
+  // board's build, never drawn (src/lib/board/stackup.ts).
+  if (content !== undefined && !looksGerber(content)) {
+    const stack = readFabNote(content);
+    if (stack) return { type: "drawing", side: "all", label: "Fab note", stack };
+  }
 
   // Only a Gerber can be named by a comment or by its name: given the content, it must be one; given only the
   // name, it must have no extension or a plain Gerber one ("readme.pdf" is not a layer).

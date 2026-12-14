@@ -10,7 +10,7 @@ import type { SheetKind } from "./sheet-kinds";
 import { autoMap, detectHeaderRow, headerSignature, isHeaderLike, normaliseHeader } from "./columns";
 import { certainMapping } from "./certain-mapping";
 import type { BomField, ColumnMapping } from "./fields";
-import { findBareBoard, scrubRows, type ScrubbedLine } from "./scrub";
+import { countLines, findBareBoard, leftOutSays, scrubRows, type ScrubbedLine } from "./scrub";
 import { boardSpecLabel, parseBoardSpec, type BoardSpecText } from "./bare-board";
 import { isHeaderless, joinAlternates, joinSameParts, mergeTables, notPartOfBuild, readAlternatesSheet, readBomTable, tableRows, type AlternatesJoin, type AlternatesSheet, type BomTable, type MergeVerdict, type SamePartsJoin } from "./bom-table";
 import {
@@ -65,6 +65,12 @@ export type BoardGroup = { name: string; refs: string[]; top: number; bottom: nu
 export type LoadRow = { refDes: string; x: number; y: number; rotation: number; partNumber: string | null };
 export type NotFitted = { refDes: string; side: Side | null; why: string };
 export type PackFinding = { level: "amber" | "red"; text: string };
+
+/**
+ * A board file the upload could not read: the Gerbers (no board at all), or the file taken for the part positions
+ * (left out; the silkscreen and the pads placed the parts instead). Kept on the revision so the pages say it.
+ */
+export type BoardProblem = { file: string | null; step: "gerbers" | "placements"; text: string };
 
 export type JobPack = {
   bomSheet: string | null;
@@ -757,6 +763,8 @@ export type PackSummary = {
   board: { text: string; label: string; customerPn: string | null } | null;
   /** What the upload did to the fabrication files (a panel cut to one board, a drill file rewritten). */
   boardNotes: string[];
+  /** A board file the upload could not read, and what was done instead. */
+  boardProblem?: BoardProblem;
   /** What the file says about itself, with where each value came from, and its totals as checked (Phase 37). */
   details?: PackDetails;
   alternates?: AlternatesJoin | null;
@@ -809,6 +817,24 @@ function checkTotals(pack: JobPack, lines: ScrubbedLine[]): PackDetails["totals"
  * The summary kept on the revision, from the pack and the BoM as mapped: not-fitted designators become not-fitted
  * lines, the bare board's line is read, and the sheets, the details and the totals are checked against the lines.
  */
+/**
+ * The BoM sheet counted in lines, as the steps count them (src/lib/bom/scrub.ts countLines), not in rows: a sign-off,
+ * a total or the bare board's note under the table is said as left out, so the upload, the mapping page and every step
+ * give one number. A BoM taken from several sheets keeps each sheet's rows; their lines are counted together.
+ */
+function withLineCount(pack: JobPack, rows: string[][], headerRow: number, mapping: ColumnMapping): PackSheet[] {
+  if (pack.bomSheets.length !== 1) return pack.sheets;
+  const { lines, leftOut } = countLines(rows, headerRow, mapping);
+  const out = leftOutSays(leftOut);
+  return pack.sheets.map((s) => {
+    if (s.kind !== "bom" || !s.used || s.name !== pack.bomSheets[0]) return s;
+    const rowsSaid = `${s.count.toLocaleString("en-IN")} row${s.count === 1 ? "" : "s"}`;
+    if (!s.says.startsWith(`${rowsSaid} — `)) return s.count === lines ? s : { ...s, count: lines };
+    const [first, ...rest] = s.says.slice(rowsSaid.length).split(" · ");
+    return { ...s, count: lines, says: [`${lines.toLocaleString("en-IN")} line${lines === 1 ? "" : "s"}${first}`, out || null, ...rest].filter(Boolean).join(" · ") };
+  });
+}
+
 export function summarisePack(pack: JobPack, args: { rows: string[][]; headerRow: number; mapping: ColumnMapping; boardNotes?: string[] }): { summary: PackSummary; rows: string[][]; spec: BoardSpecText | null; lines: ScrubbedLine[] } {
   const { headerRow, mapping } = args;
   let rows = args.rows;
@@ -821,7 +847,7 @@ export function summarisePack(pack: JobPack, args: { rows: string[][]; headerRow
   const totals = checkTotals(pack, before);
   const off = totals.filter((t) => t.read !== null && t.read !== undefined && t.read !== t.said);
   const summary: PackSummary = {
-    sheets: pack.sheets,
+    sheets: withLineCount(pack, args.rows, headerRow, mapping),
     placementSource: pack.placementSource,
     placements: pack.placements.length,
     notFitted: pack.notFitted,

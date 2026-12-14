@@ -12,9 +12,14 @@
 import { chainOutline } from "@/vendor/circuitflow/gerber-entry";
 import { flashesFromSvg } from "./copper-pads";
 import { linesFromSvg, strokesFromSvg } from "./silk-read";
+import { classifyLayer, type EdgeRole } from "./layers";
 
-/** Raise when the rule changes: saved boards are measured again (src/server/up-to-date.ts). */
-export const BOARD_EDGE = 1;
+/**
+ * Raise when the rule changes: saved boards are measured again (src/server/up-to-date.ts).
+ * 2 (Phase 87, P1·5): where the outline layers include the board's profile, the profile alone is the board — a
+ * keep-out or mechanical layer beside it is not measured.
+ */
+export const BOARD_EDGE = 2;
 
 export type EdgeBox = { x: number; y: number; w: number; h: number };
 /**
@@ -40,8 +45,9 @@ export type BoardEdge = {
 /** What is kept with the board's measures (src/lib/feasibility/paste.ts FabMeasure.edge): the facts, no drawing. */
 export type EdgeFacts = Omit<BoardEdge, "box"> & { w: number; h: number };
 
-type Layer = { type: string; side: string; svg: string };
-type Loop = { minX: number; minY: number; maxX: number; maxY: number; area: number };
+/** `edge`: what an outline layer is for (src/lib/board/layers.ts `EdgeRole`), when known. */
+type Layer = { type: string; side: string; svg: string; edge?: EdgeRole };
+type Loop ={ minX: number; minY: number; maxX: number; maxY: number; area: number };
 
 /** Two contours closer than this on every side are the same contour drawn on two layers. */
 const SAME = 0.3;
@@ -155,9 +161,12 @@ export function boardEdge(layers: Layer[], drawn: EdgeBox | null): BoardEdge | n
     return { version: BOARD_EDGE, from, box, drawn: beyond ? drawn : null, layers: n };
   };
 
-  // 1 · The outline layer's closed contour.
+  // 1 · The outline layer's closed contour: the profile's alone where the set has one (a keep-out or mechanical layer
+  // beside it draws the edge and more — keep-out lines, dimensions, a frame), else every outline layer's.
   const outline = layers.filter((l) => l.type === "outline");
-  const fromOutline = boardAmong(outline.flatMap((l) => loopsOf(l.svg, true)).sort((a, b) => b.area - a.area), holds, stepIn);
+  const profile = outline.filter((l) => l.edge === "profile");
+  const among = (ls: Layer[]) => boardAmong(ls.flatMap((l) => loopsOf(l.svg, true)).sort((a, b) => b.area - a.area), holds, stepIn);
+  const fromOutline = (profile.length && profile.length < outline.length ? among(profile) : null) ?? among(outline);
   if (fromOutline) return result("outline", fromOutline, 1);
 
   // 2 · No outline layer (or none closed): the closed contour drawn on several layers, a mask or legend among them —
@@ -181,8 +190,27 @@ export function boardEdge(layers: Layer[], drawn: EdgeBox | null): BoardEdge | n
   return drawn ? { version: BOARD_EDGE, from: "extent", box: drawn, drawn: null, layers: 0, outlineLayer: outline.length > 0 } : null;
 }
 
+/**
+ * A saved board's layer drawings with what each outline layer is for, for measuring it again: from the role kept with
+ * the drawing, else from the name of its file in the board's kept file list (the drawings and the outline files are in
+ * the same order — both follow the files as they were drawn). Layers it cannot pair are left as they are.
+ */
+export function withEdgeRoles<L extends { type: string; edge?: EdgeRole }>(layers: L[], files: unknown): L[] {
+  if (layers.every((l) => l.type !== "outline" || l.edge)) return layers;
+  const named = Array.isArray(files) ? files.filter((f): f is { name: string; type: string; edge?: EdgeRole } => !!f && typeof f === "object" && (f as { type?: unknown }).type === "outline" && typeof (f as { name?: unknown }).name === "string") : [];
+  const drawn = layers.filter((l) => l.type === "outline");
+  if (named.length !== drawn.length) return layers;
+  let k = 0;
+  return layers.map((l) => {
+    if (l.type !== "outline") return l;
+    const f = named[k++];
+    const edge = l.edge ?? f.edge ?? classifyLayer(f.name).edge;
+    return edge ? { ...l, edge } : l;
+  });
+}
+
 /** The facts kept with the board's measures. */
-export const edgeFacts = (e: BoardEdge): EdgeFacts => {
+export const edgeFacts =(e: BoardEdge): EdgeFacts => {
   const { box, ...rest } = e;
   return { ...rest, w: box.w, h: box.h };
 };

@@ -16,6 +16,7 @@ import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { Info } from "@/components/viz/info";
 import { BREAKAWAY_LABEL } from "@/lib/board/panel";
 import { edgeSaid } from "@/lib/board/board-edge";
+import { isAssumed, saidGroups, saidWords, type Said } from "@/lib/board/stackup";
 import { cn } from "@/lib/utils";
 
 
@@ -33,6 +34,22 @@ export default async function BareBoardSection({ id }: { id: string }) {
   const panel = b.viewer.board.fab?.panel ?? null;
   // What the size — and so every fab price below — was measured on (accuracy report defect 3).
   const edge = f.source === "gerber" ? edgeSaid(b.viewer.board.fab?.edge) : null;
+  // Where each figure of the build came from (Phase 87, P0·4): one nobody said is shown as assumed, never as read.
+  const said = f.said;
+  const either = (a?: Said, c?: Said): Said | undefined => (isAssumed(a) ? a : isAssumed(c) ? c : a ?? c);
+  const groups = saidGroups(said);
+  const assumed = (
+    [
+      ["layers", `${f.layers} layers`],
+      ["thicknessMm", `${f.thicknessMm} mm thick`],
+      ["copperOz", `${f.copperOz ?? 1} oz copper`],
+      ["finish", `${f.finish} finish`],
+      ["mask", `${f.mask} mask`],
+      ["silk", `${f.silk} legend`],
+    ] as const
+  )
+    .filter(([k]) => isAssumed(said?.[k]))
+    .map(([, v]) => v);
   const perBoardAtRef = (o: FabOption) => {
     const p = o.prices.find((x) => x.qty === b.refQty);
     return p?.unit === null || !p ? null : p.unit + p.nre / b.refQty;
@@ -90,20 +107,22 @@ export default async function BareBoardSection({ id }: { id: string }) {
             [
               [Ruler, edge ? `Size, ${edge.note}` : "Size", `${f.widthMm.toFixed(1)} × ${f.heightMm.toFixed(1)} mm`],
               [Scan, "Area", `${b.board.areaCm2.toFixed(0)} cm²`],
-              [Layers, "Layers", String(f.layers)],
-              [MoveVertical, "Thickness", `${f.thicknessMm} mm`],
-              [Weight, "Copper", `${f.copperOz ?? 1} oz`],
-              [Sparkles, "Finish", String(f.finish)],
-              [Paintbrush, "Mask / silk", `${f.mask} / ${f.silk}`],
+              [Layers, "Layers", String(f.layers), said?.layers],
+              [MoveVertical, "Thickness", `${f.thicknessMm} mm`, said?.thicknessMm],
+              [Weight, "Copper", `${f.copperOz ?? 1} oz`, said?.copperOz],
+              [Sparkles, "Finish", String(f.finish), said?.finish],
+              [Paintbrush, "Mask / silk", `${f.mask} / ${f.silk}`, either(said?.mask, said?.silk)],
               // The BoM's own class (step 1), not a default of this step's own.
               [BadgeCheck, "IPC class", `${f.ipcClass ?? 2}${f.ipcClassSet ? "" : " (default)"}`],
-            ] as [LucideIcon, string, string][]
-          ).map(([Icon, k, v]) => (
-            <div key={k} className="bg-card px-4 py-3.5">
-              <dd className="text-base leading-tight font-semibold tabular-nums">{v}</dd>
-              <dt className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            ] as [LucideIcon, string, string, Said?][]
+          ).map(([Icon, k, v, s]) => (
+            <div key={k} className={cn("bg-card px-4 py-3.5", isAssumed(s) && "bg-risk-amber-soft/40")} title={s ? `${k}: ${saidWords(s)}` : undefined}>
+              {/* An assumed figure is not a reading: drawn lighter, and said so under it. */}
+              <dd className={cn("text-base leading-tight font-semibold tabular-nums", isAssumed(s) && "font-normal text-muted-foreground italic")}>{v}</dd>
+              <dt className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <Icon className="size-3.5" aria-hidden />
                 {k}
+                {isAssumed(s) ? <span className="rounded border border-dashed border-risk-amber px-1 text-[10px] leading-4 font-medium text-risk-amber">assumed</span> : null}
               </dt>
             </div>
           ))}
@@ -114,10 +133,23 @@ export default async function BareBoardSection({ id }: { id: string }) {
             <span>Board size: {edge.text}{edge.warn ? " Every fab price on this step is priced on that size." : ""}</span>
           </p>
         ) : null}
+        {/* Where each figure came from, field by field: the size from the Gerbers or the spec, each figure of the build
+            from the Gerbers, a fab note, the BoM, or assumed. */}
         <p className="mt-2 text-xs text-muted-foreground">
-          {f.source === "gerber" ? "From the Gerbers" : "From the project spec"} ·{" "}
+          {f.source === "gerber" ? "Size from the Gerbers" : "Size from the project spec"}
+          {groups
+            .filter((g) => g.said.by !== "assumed")
+            .map((g) => (
+              <span key={g.words}> · {g.fields.join(", ")} {g.words}</span>
+            ))}{" "}
+          ·{" "}
           <Link href={`/boms/${id}/board`} className="underline decoration-border hover:decoration-foreground">Gerbers &amp; centroid</Link>{" "}
           · IPC class from <Link href={`/boms/${id}`} className="underline decoration-border hover:decoration-foreground">step 1, the BoM</Link>
+          {assumed.length ? (
+            <span className="mt-1 block font-medium text-risk-amber">
+              Assumed, not in the files or the BoM: {assumed.join(", ")}. Confirm with the customer before a fab quotes — every fab price on this step is priced on {assumed.length === 1 ? "it" : "them"}.
+            </span>
+          ) : null}
         </p>
       </section>
 
@@ -138,7 +170,7 @@ export default async function BareBoardSection({ id }: { id: string }) {
             ) : null}
             {finish ? (
               <li className="px-4 py-3">
-                <span className="block text-xs text-muted-foreground">Surface finish</span>
+                <span className="block text-xs text-muted-foreground">Surface finish{isAssumed(said?.finish) ? " (assumed)" : ""}</span>
                 <Link href="/directory/pcb?view=finishes" className="font-medium hover:underline">{finish.name}</Link>
                 <span className="mt-1 block text-xs text-muted-foreground">{finish.best} Shelf life {finish.shelfLifeMonths} months.</span>
               </li>

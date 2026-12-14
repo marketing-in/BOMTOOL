@@ -111,7 +111,7 @@ export function MappingEditor({ revisionId, rows, totalRows, initialHeaderRow, i
           </table>
         </div>
         <div className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-          <span className="num">{preview.length} of {Math.max(0, totalRows - headerRow - 1)}</span> rows shown
+          <span className="num">{preview.length} of {Math.max(0, totalRows - headerRow - 1)}</span> sheet rows under the header shown
         </div>
       </div>
 

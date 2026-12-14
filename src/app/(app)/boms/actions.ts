@@ -9,7 +9,7 @@ import { quantitiesAfter } from "@/lib/costing/quote";
 import { requireUser } from "@/lib/auth";
 import { MAX_BOM_BYTES } from "@/lib/bom/parse";
 import { autoMap, detectHeaderRow, headerSignature, templateMapping } from "@/lib/bom/columns";
-import { BOM_AMONG_BOARD_FILES, boardSpecFromDetails, bomAmong, pickDetail, readJobPack, readPackSummary, sameRevision, summarisePack, summaryWorthKeeping, type JobPack, type PackSummary } from "@/lib/bom/workbook";
+import { BOM_AMONG_BOARD_FILES, boardSpecFromDetails, bomAmong, pickDetail, readJobPack, readPackSummary, sameRevision, summarisePack, summaryWorthKeeping, type BoardProblem, type JobPack, type PackSummary } from "@/lib/bom/workbook";
 import { isBomField, mappingProblem, type ColumnMapping } from "@/lib/bom/fields";
 import { certainMapping, decidingColumns, type Certainty } from "@/lib/bom/certain-mapping";
 import { ingestRevision, scoreRevision } from "@/server/bom-pipeline";
@@ -36,6 +36,16 @@ const codeFrom = (name: string) =>
     .replace(/[^A-Z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 24) || "NEW";
+
+/** Why a step failed, in words: the error's own message, else a plain "could not be read". */
+const reason = (e: unknown) => (e instanceof Error && e.message ? e.message.replace(/\.$/, "") : "it could not be read");
+
+/** A board-file failure kept on the revision: a red finding of the upload, and what the footprint match says of it. */
+async function keepBoardProblem(revisionId: string, pack: Record<string, unknown> | null, problem: BoardProblem) {
+  const base: PackSummary = readPackSummary(pack) ?? { sheets: [], placementSource: null, placements: 0, notFitted: [], added: [], findings: [], board: null, boardNotes: [] };
+  const kept = { ...(pack ?? {}), ...base, findings: [...base.findings, { level: "red" as const, text: `Board files: ${problem.text}` }], boardProblem: problem };
+  await db.bomRevision.update({ where: { id: revisionId }, data: { pack: kept as unknown as Prisma.InputJsonValue } });
+}
 
 const uploadSchema = z.object({
   customerId: z.string().optional(),
@@ -264,6 +274,11 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
     },
   });
   let boardNote = "";
+  // What went wrong with the board files, kept on the revision and said where the board is looked at (the mapping
+  // page, the BoM, the footprint match) — never only a flag in the address while the pages that follow look as if
+  // the files read cleanly. Gerbers that could not be read stop at the mapping page; a placement file that could not
+  // be read does not stop anything: it is left out, and the parts are placed from the silkscreen and the pads.
+  let boardProblem: BoardProblem | null = null;
   let fromPlacements = false;
   try {
     if (board?.gerbers.length) await saveGerbers(db, revision.id, board.gerbers, { panel: board.panel });
@@ -283,6 +298,12 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
           artwork: (preview.artwork ?? undefined) as Prisma.InputJsonValue | undefined,
         },
       });
+  } catch (e) {
+    console.error(`BoM revision ${revision.id}: the Gerbers could not be read`, e);
+    boardNote = "boardError=1";
+    boardProblem = { file: null, step: "gerbers", text: `The Gerbers could not be read (${reason(e)}). There is no board to check the footprints against: add the board files again.` };
+  }
+  if (!boardNote) try {
     if (board?.centroid) {
       // Saved, then set on their pads.
       await savePlacementsFromFile(db, revision.id, board.centroid.name, board.centroid.bytes);
@@ -308,9 +329,18 @@ export async function uploadBom(_prev: ActionState, form: FormData): Promise<Act
       const read = board?.gerbers.length ? findParts(board.gerbers) : found;
       if (hasRealDesignators(read) && read.source !== "silkscreen") await savePlacementsFromFound(db, revision.id, read.parts);
     }
-  } catch {
-    boardNote = "boardError=1";
+  } catch (e) {
+    const file = board?.centroid?.name ?? null;
+    console.error(`BoM revision ${revision.id}: the part positions could not be read${file ? ` from ${file}` : ""}`, e);
+    boardProblem = {
+      file,
+      step: "placements",
+      text: file
+        ? `${file} was taken as the pick-and-place file and could not be read (${reason(e)}). It is not used: the parts are placed from the silkscreen and the pads, so check the placements by eye.`
+        : `The part positions could not be read (${reason(e)}). The parts are placed from the silkscreen and the pads, so check the placements by eye.`,
+    };
   }
+  if (boardProblem) await keepBoardProblem(revision.id, packToKeep, boardProblem);
   await db.auditLog.create({
     data: {
       userId: user.id,

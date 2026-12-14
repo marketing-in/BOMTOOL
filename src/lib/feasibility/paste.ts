@@ -219,9 +219,36 @@ export function dnpPasteGrams(dnp: AsmPart[], cfg: AssemblyConfig = ASSEMBLY, pr
   return (area * (stencilFor(smt, cfg) / 1000) * cfg.paste.transfer * pasteDensity(process, cfg)) / 1000;
 }
 
+/**
+ * Paste for the BoM designators the board's placements do not give (Phase 87, P1·8). A board read off its Gerbers
+ * alone misses some of its parts, and a deposit estimated from the packages is of the placed parts only: ordered from,
+ * it ran short. Until every designator is placed, the shortfall is an allowance of its own — the placed designators'
+ * average paste for each one not placed. A side measured off the paste layer or the mask openings has every aperture
+ * already, whatever was placed, so it needs none.
+ */
+export type UnplacedPaste = {
+  /** Grams a board for the designators not placed. */
+  gramsPerBoard: number;
+  /** BoM designators with no placement. */
+  designators: number;
+  /** "packages": worked out from the placed parts' share; "measured": every side was measured, no allowance needed; "none": nothing missing, or nothing to go by. */
+  basis: "packages" | "measured" | "none";
+};
+
+export function unplacedPaste(est: Pick<PasteEstimate, "sides">, placed: { placed: number; notPlaced: number } | null | undefined): UnplacedPaste {
+  const missing = placed?.notPlaced ?? 0;
+  if (!placed || missing <= 0 || !est.sides.length) return { gramsPerBoard: 0, designators: Math.max(0, missing), basis: "none" };
+  const estimated = est.sides.filter((s) => s.source === "packages").reduce((s, x) => s + x.grams, 0);
+  if (estimated <= 0) return { gramsPerBoard: 0, designators: missing, basis: "measured" };
+  if (placed.placed <= 0) return { gramsPerBoard: 0, designators: missing, basis: "none" };
+  return { gramsPerBoard: (estimated * missing) / placed.placed, designators: missing, basis: "packages" };
+}
+
 export type PasteLot = {
   /** Paste that ends up on the boards: the deposit of one board × the boards of the lot. */
   printedG: number;
+  /** Paste for the BoM designators no placement gives (`unplacedPaste`) × the boards: on the boards too, an estimate. */
+  unplacedG: number;
   /** Under-stencil wipes and misprints: a share of what is printed. */
   wipeG: number;
   /** The bead left on the stencils and scrapped: per stencil, per shift it is on the printer. */
@@ -230,7 +257,7 @@ export type PasteLot = {
   allowanceG: number;
   /** Each printed side's stencil: the shifts it is on the printer (whole shifts, at least one) and the bead it costs. */
   stencils: { side: "TOP" | "BOTTOM"; shifts: number; beadG: number }[];
-  /** To issue from stores: printed + allowance. */
+  /** To issue from stores: printed + not placed + allowance. */
   issueG: number;
   jars: number;
   cost: number;
@@ -251,10 +278,14 @@ export type PasteLot = {
  *
  * The alloy is the estimate's: the bead is the same roll of paste, so it weighs more on a leaded job, as the boards'
  * paste does. `inrPerKg` is that alloy's rate (`pasteRate`).
+ *
+ * `unplacedGPerBoard`: paste a board for the BoM designators no placement gives (`unplacedPaste`), its own figure in
+ * the lot — printed on the boards like the rest, so the wipes take their share of it too.
  */
-export function pasteForLot(est: PasteEstimate, qty: number, shifts: number | Partial<Record<"TOP" | "BOTTOM", number>>, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY): PasteLot {
+export function pasteForLot(est: PasteEstimate, qty: number, shifts: number | Partial<Record<"TOP" | "BOTTOM", number>>, inrPerKg: number, cfg: AssemblyConfig = ASSEMBLY, unplacedGPerBoard = 0): PasteLot {
   const printedG = est.gramsPerBoard * qty;
-  const wipeG = est.sides.length ? (printedG * cfg.paste.wipeLossPct) / 100 : 0;
+  const unplacedG = est.sides.length ? Math.max(0, unplacedGPerBoard) * qty : 0;
+  const wipeG = est.sides.length ? ((printedG + unplacedG) * cfg.paste.wipeLossPct) / 100 : 0;
   const bead = beadGrams(est.process, cfg);
   const stencils = est.sides.map((s) => {
     const n = Math.max(1, Math.ceil((typeof shifts === "number" ? shifts : (shifts[s.side] ?? 0)) - 1e-9));
@@ -262,9 +293,9 @@ export function pasteForLot(est: PasteEstimate, qty: number, shifts: number | Pa
   });
   const beadG = stencils.reduce((a, x) => a + x.beadG, 0);
   const allowanceG = wipeG + beadG;
-  const issueG = est.sides.length ? printedG + allowanceG : 0;
+  const issueG = est.sides.length ? printedG + unplacedG + allowanceG : 0;
   const cost = (issueG / 1000) * inrPerKg;
-  return { printedG, wipeG, beadG, allowanceG, stencils, issueG, jars: Math.ceil(issueG / cfg.paste.jarG), cost, costPerBoard: qty > 0 ? cost / qty : 0, process: est.process, alloy: est.alloy };
+  return { printedG, unplacedG, wipeG, beadG, allowanceG, stencils, issueG, jars: Math.ceil(issueG / cfg.paste.jarG), cost, costPerBoard: qty > 0 ? cost / qty : 0, process: est.process, alloy: est.alloy };
 }
 
 /** The allowance in a few words: "150 g bead × 2 stencils + 8 % wipes". The bead is the lot's own: heavier on a leaded job. */

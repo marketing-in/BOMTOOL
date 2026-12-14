@@ -61,8 +61,12 @@ export function enclosedBy(o: OutlineHint, x: number, y: number): boolean {
 }
 
 type Axis = "x" | "y";
-/** Pads found to be one part. `kind` is left to the copper's reading when the pattern does not settle it. */
-type Group = { pads: CopperPad[]; rotation: 0 | 90; kind: FootprintKind | null };
+/**
+ * Pads found to be one part. `kind` is left to the copper's reading when the pattern does not settle it. `named`:
+ * what the land reads as, where its pads alone would read as something it is not — a connector's leads and
+ * hold-downs as a "SOIC", a crystal's two leads and its can's pad as a row of three pins.
+ */
+type Group = { pads: CopperPad[]; rotation: 0 | 90; kind: FootprintKind | null; named?: Pick<CopperRead, "label" | "kind"> & Partial<Pick<CopperRead, "pitch">> };
 type Row = { axis: Axis; pads: CopperPad[]; pitch: number };
 
 const at = (p: CopperPad, a: Axis) => (a === "x" ? p.x : p.y);
@@ -660,8 +664,14 @@ const pairKey = (a: CopperPad, axis: Axis) => {
   return `${lo.toFixed(2)}x${hi.toFixed(2)}${hi - lo <= 0.03 ? "s" : size(a, axis) === lo ? "n" : "l"}`;
 };
 /** The pairings seen standing alone, by key and distance (to a tenth of a millimetre either way). */
-type Seen = Set<string>;
-const seenAs = (seen: Seen, key: string, d: number) => [-1, 0, 1].some((k) => seen.has(`${key}@${Math.round(d * 10) + k}`));
+type Seen = Map<string, Edge[]>;
+/**
+ * Whether the board shows this pairing standing alone — somewhere else than among `own`. A row of two leads is no row
+ * of three, so its two pads are also "a pair standing alone": a part's own pads are no evidence of what that part is
+ * (the two outer leads of a SOT-23-5 would otherwise prove themselves a chip, and the part fall apart).
+ */
+const seenAs = (seen: Seen, key: string, d: number, own: CopperPad[] = []) =>
+  [-1, 0, 1].some((k) => (seen.get(`${key}@${Math.round(d * 10) + k}`) ?? []).some((e) => !own.includes(e.a) || !own.includes(e.b)));
 
 type Facing = { a: Row; b: Row; gap: number };
 
@@ -729,6 +739,9 @@ function draft(smd: CopperPad[], blockers: CopperPad[], twins: Set<CopperPad>): 
   const groups = ballGrids(smd, taken);
   const rows = leadRows(smd.filter((p) => !taken.has(p)));
   const inRow = new Set(rows.filter((r) => r.pads.length >= 3).flatMap((r) => r.pads));
+  // Two leads facing a row of three (a SOT-23-5's outer pair) are leads of that part, not a pair standing alone:
+  // otherwise every SOT-23-5 on the board proves the others' outer pairs to be chips, and each falls apart.
+  for (const f of facingRows(rows)) if (f.a.pads.length >= 3 || f.b.pads.length >= 3) for (const p of [...f.a.pads, ...f.b.pads]) inRow.add(p);
   return { smd, blockers, taken, groups, rows, twins, alone: pairEdges(smd.filter((p) => !taken.has(p) && !inRow.has(p)), smd, blockers, [], twins) };
 }
 
@@ -787,7 +800,7 @@ function assemble(d: Draft, seen: Seen): Work {
   const { smd, taken } = d;
   const groups = [...d.groups, ...dipLands(d)];
   // Chips end to end at an even spacing are not a row of leads when the board uses that chip on its own too.
-  const rows = d.rows.filter((r) => !(chipChain(r) && seenAs(seen, pairKey(r.pads[0], r.axis), r.pitch)));
+  const rows = d.rows.filter((r) => !(chipChain(r) && seenAs(seen, pairKey(r.pads[0], r.axis), r.pitch, r.pads)));
   const pairs = facingRows(rows).filter((f) => !seenAs(seen, pairKey(f.a.pads[0], cross(f.a.axis)), f.gap));
   const padsOf = (f: Facing) => [...f.a.pads, ...f.b.pads];
   const inBox = indexOf(smd);
@@ -833,7 +846,10 @@ function assemble(d: Draft, seen: Seen): Work {
   for (const f of duals) for (const p of padsOf(f)) taken.add(p);
   for (const f of duals) {
     used.add(f.a).add(f.b);
-    groups.push({ pads: withInside(padsOf(f), 2.5 * area(f.a.pads[0])), rotation: turn(f.a.axis), kind: "dual" });
+    // Three leads facing two is the SOT-23-5 family at any pitch (SOT-353 0.65 mm, SOT-553 0.5 mm): a small-outline
+    // transistor's land, whatever its pitch reads as.
+    const fiveLead = Math.min(f.a.pads.length, f.b.pads.length) === 2 && Math.max(f.a.pads.length, f.b.pads.length) === 3;
+    groups.push({ pads: withInside(padsOf(f), 2.5 * area(f.a.pads[0])), rotation: turn(f.a.axis), kind: fiveLead ? "sot" : "dual" });
   }
   // A row with one big pad facing its middle: SOT-223, DPAK, TO-263. A row left on its own that reads as chips end to
   // end is chips; any other is kept as a row (a flat-cable connector) unless its pads pair off across it.
@@ -884,6 +900,28 @@ function tabOfLeads(pair: { a: CopperPad; b: CopperPad; axis: Axis }, pool: Copp
   const tab = tabFor(leads, axis, pool, taken);
   if (!tab || area(tab) < 4 * area(leads[0]) || size(tab, axis) < 0.8 * (at(leads[1], axis) - at(leads[0], axis))) return null;
   return tab;
+}
+
+/**
+ * The two hold-down pads of a connector whose leads are `row` (a flat-cable, FPC or board-to-board connector): a pair
+ * of alike pads, each well larger than a lead, one past each end of the row, mirror images of each other about the
+ * row's middle and level with each other across it. They carry no signal and are no part of their own; without them
+ * the connector reads two pads short and each of them as a lone pad that a designator may be printed beside.
+ */
+function holdDowns(row: Row, pool: CopperPad[], taken: Set<CopperPad>): CopperPad[] {
+  const { axis, pads } = row;
+  const across = cross(axis);
+  const [first, last] = [at(pads[0], axis), at(pads[pads.length - 1], axis)];
+  const [mid, line] = [(first + last) / 2, rowLine(row)];
+  const lead = Math.max(...pads.map(area));
+  const reach = Math.max(8, 4 * row.pitch);
+  const free = pool.filter((p) => !taken.has(p) && !pads.includes(p) && !sliver(p) && area(p) >= 2 * lead && Math.abs(at(p, across) - line) <= reach);
+  const before = free.filter((p) => at(p, axis) < first && first - at(p, axis) <= reach);
+  const after = free.filter((p) => at(p, axis) > last && at(p, axis) - last <= reach);
+  const found = before
+    .flatMap((a) => after.filter((b) => samePad(a, b) && Math.abs(at(a, across) - at(b, across)) <= 0.1 && Math.abs((at(a, axis) + at(b, axis)) / 2 - mid) <= 0.25).map((b) => [a, b] as const))
+    .sort((p, q) => Math.abs(at(p[0], across) - line) - Math.abs(at(q[0], across) - line))[0];
+  return found ? [...found] : [];
 }
 
 // ───────────────────────────── Surface-mount: two-terminal parts ─────────────────────────────
@@ -1018,7 +1056,15 @@ function tiles(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<s
   }
   const pool = new Set(w.pool);
   const inBox = indexOf(w.all);
-  // SOT-23: two alike pads on a line and a third opposite, exactly between them.
+  // SOT-23: two alike pads on a line and a third opposite, exactly between them. Many libraries draw the lone pin's
+  // pad longer than the pair's (it carries the collector or the common cathode): as wide along the pair's line, up to
+  // twice as long across it — still a lead, not a tab or a pad of another part. A round pad is a test point.
+  const thirdLead = (a: CopperPad, c: CopperPad, axis: Axis) =>
+    samePad(a, c) ||
+    (!(c.shape === "round" && Math.abs(c.w - c.h) <= 0.03) &&
+      Math.abs(size(c, axis) - size(a, axis)) <= 0.1 * size(a, axis) + 0.03 &&
+      size(c, cross(axis)) >= size(a, cross(axis)) - 0.03 &&
+      size(c, cross(axis)) <= 2 * size(a, cross(axis)));
   for (const a of w.pool)
     for (const axis of ["x", "y"] as const) {
       const across = cross(axis);
@@ -1026,7 +1072,7 @@ function tiles(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<s
       for (const b of near) {
         if (!pool.has(b) || !samePad(a, b) || at(b, axis) - at(a, axis) - size(a, axis) < 0.25) continue;
         const mid = (at(a, axis) + at(b, axis)) / 2;
-        const third = (axis === "x" ? inBox(mid - 0.08, a.y - 3.3, mid + 0.08, a.y + 3.3) : inBox(a.x - 3.3, mid - 0.08, a.x + 3.3, mid + 0.08)).filter((c) => pool.has(c) && samePad(a, c) && Math.abs(at(c, across) - at(a, across)) >= Math.max(1.4, size(a, across) + 0.2));
+        const third = (axis === "x" ? inBox(mid - 0.08, a.y - 3.3, mid + 0.08, a.y + 3.3) : inBox(a.x - 3.3, mid - 0.08, a.x + 3.3, mid + 0.08)).filter((c) => pool.has(c) && thirdLead(a, c, axis) && Math.abs(at(c, across) - at(a, across)) >= Math.max(1.4, (size(a, across) + size(c, across)) / 2 + 0.2));
         for (const c of third) {
           const box = extent([a, b, c]);
           if (inBox(box.x0, box.y0, box.x1, box.y1).length === 3) out.push({ pads: [a, b, c], rotation: turn(axis), kind: "sot", score: 0 });
@@ -1174,10 +1220,15 @@ function pairUp(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<
     g.pads = [...g.pads, tab];
     g.kind = "sot";
   }
-  // A row of leads with no row facing it: a flat-cable connector, a single-row header.
+  // A row of leads with no row facing it: a flat-cable connector, a single-row header — with the hold-down pads a
+  // flat-cable or board-to-board connector is soldered by at its two ends.
   for (const r of w.rows) {
     const rest = allot([r], taken)[0];
-    if (rest && rest.pads.length >= 3) groups.push({ pads: rest.pads, rotation: turn(r.axis), kind: "other" });
+    if (!rest || rest.pads.length < 3) continue;
+    const tabs = holdDowns(rest, w.pool, taken);
+    for (const p of tabs) taken.add(p);
+    // Read as a row of pads, as it is without them: the two tabs on a line of their own would make it a "SOIC".
+    groups.push({ pads: [...rest.pads, ...tabs], rotation: turn(r.axis), kind: "other", ...(tabs.length ? { named: { label: `${rest.pads.length + tabs.length} pads`, kind: "other" as const } } : {}) });
   }
   // Lone pads. A board has a handful of fiducials: small round pads standing clear of everything. Dozens of alike
   // lone round pads are test points.
@@ -1198,7 +1249,8 @@ function pairUp(w: Work, edges: Edge[], score: Map<Edge, number>, chipKeys: Set<
 
 function footprint(g: Group, side: "TOP" | "BOTTOM", ids: Set<string>): Footprint {
   const box = extent(g.pads);
-  const read = readCopper(g.pads, g.rotation ? Math.PI / 2 : 0)!;
+  const raw = readCopper(g.pads, g.rotation ? Math.PI / 2 : 0)!;
+  const read = g.named ? { ...raw, ...g.named } : raw;
   const kind: FootprintKind = g.kind === "dual" && read.kind === "sot" ? "sot" : (g.kind ?? (read.kind === "chip" ? "chip" : "two-pad"));
   const [x, y] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -1241,10 +1293,44 @@ function throughBoardTwins(top: CopperPad[], bottom: CopperPad[]): Set<CopperPad
   return out;
 }
 
+/**
+ * A surface pad in the middle of a two-lead through-hole part, between its leads: the pad the part's metal case is
+ * soldered to (a crystal's can, strapped down against shock), drawn in the same footprint as a third pin. It is
+ * that part's, not a part of its own: a lone pad (no pairing took it) whose centre is the leads' midpoint and which
+ * stays clear of both lead pads. Moved into the lead group; the groups it leaves are returned.
+ */
+function casePads(tht: Group[], smd: Group[]): Set<Group> {
+  const moved = new Set<Group>();
+  const lone = smd.filter((g) => g.pads.length === 1 && g.kind === "single" && Math.min(g.pads[0].w, g.pads[0].h) >= 0.8);
+  if (!lone.length) return moved;
+  const inBox = indexOf(lone.map((g) => g.pads[0]));
+  const owner = new Map(lone.map((g) => [g.pads[0], g]));
+  for (const g of tht) {
+    if (g.pads.length !== 2 || g.pads.some((p) => p.hole <= 0) || Math.abs(g.pads[0].hole - g.pads[1].hole) > 0.1) continue;
+    const [a, b] = g.pads;
+    const axis: Axis = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) ? "x" : "y";
+    const d = Math.abs(at(a, axis) - at(b, axis));
+    const [mx, my] = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+    const ring = Math.max(size(a, axis), size(b, axis)) / 2;
+    const c = inBox(mx - 0.15, my - 0.15, mx + 0.15, my + 0.15).find((p) => {
+      const o = owner.get(p)!;
+      return !moved.has(o) && size(p, axis) / 2 + ring + 0.1 <= d / 2 && size(p, cross(axis)) <= 1.5 * d;
+    });
+    if (!c) continue;
+    moved.add(owner.get(c)!);
+    // Named by its leads, as it read without the pad ("1×2 through-hole, 5.08 mm"), and the pad: a row of three it is not.
+    const own = readCopper([a, b], g.rotation ? Math.PI / 2 : 0)!;
+    g.named = { label: `${own.label} + case pad`, kind: "tht", pitch: own.pitch };
+    g.pads = [...g.pads, c];
+    g.kind = "tht-other";
+  }
+  return moved;
+}
+
 export function findFootprints(pads: CopperPads, opts?: { outlines?: { top?: OutlineHint[]; bottom?: OutlineHint[] } }): Footprint[] {
   const leads = leadPads(pads);
   const ids = new Set<string>();
-  const out: Footprint[] = throughHole(leads, [...(opts?.outlines?.top ?? []), ...(opts?.outlines?.bottom ?? [])]).map((g) => footprint(g, "TOP", ids));
+  const tht = throughHole(leads, [...(opts?.outlines?.top ?? []), ...(opts?.outlines?.bottom ?? [])]);
   const [topSmd, bottomSmd] = [pads.top.filter((p) => p.hole <= 0), pads.bottom.filter((p) => p.hole <= 0)];
   const twins = throughBoardTwins(topSmd, bottomSmd);
   const sides = [
@@ -1253,13 +1339,20 @@ export function findFootprints(pads: CopperPads, opts?: { outlines?: { top?: Out
   ];
   // Both sides are read before anything is decided: an 0805 standing alone on the bottom says what a row of the
   // same pads on the top is, and how they pair.
-  const seen: Seen = new Set(sides.flatMap((s) => s.draft.alone.map((e) => `${e.key}@${Math.round(e.d * 10)}`)));
+  const seen: Seen = new Map();
+  for (const e of sides.flatMap((s) => s.draft.alone)) {
+    const k = `${e.key}@${Math.round(e.d * 10)}`;
+    seen.set(k, [...(seen.get(k) ?? []), e]);
+  }
   const work = sides.map((s) => assemble(s.draft, seen));
   const edges = work.map((w) => pairEdges(w.pool, w.all, w.blockers, w.rows, w.twins));
   const score = support(edges.flat());
   const chipKeys = chipEvidence(edges.flat());
+  const smd = sides.map((s, i) => [...work[i].groups, ...pairUp(work[i], edges[i], score, chipKeys, s.hints)]);
+  const cased = casePads(tht, smd.flat());
+  const out: Footprint[] = tht.map((g) => footprint(g, "TOP", ids));
   sides.forEach((s, i) => {
-    for (const g of [...work[i].groups, ...pairUp(work[i], edges[i], score, chipKeys, s.hints)]) out.push(footprint(g, s.side, ids));
+    for (const g of smd[i]) if (!cased.has(g)) out.push(footprint(g, s.side, ids));
   });
   return out.sort((a, b) => (a.side === b.side ? a.x - b.x || a.y - b.y : a.side === "TOP" ? -1 : 1));
 }

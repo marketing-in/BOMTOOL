@@ -39,9 +39,11 @@ type Layer = { type: string; side: string; svg: string };
  * either way round is turned only by a sign — the square pad, a polarity mark the silkscreen reading read (never its
  * bare axis), or the file's own point on pin 1; the bottom side's angles are read the way the file's pin-1 points say
  * (a CAD tool that mirrors bottom parts about the other axis); what was drawn other than the file has it is noted for
- * the viewer (Phase 86).
+ * the viewer (Phase 86). 10: the lands are grouped again — a SOT-23 whose third pad is longer, a SOT-23-5's two
+ * leads, a leaded crystal's case pad, a connector's hold-downs — so the land and pad count kept under each part are
+ * taken again (Phase 87).
  */
-export const ALIGNER = 9;
+export const ALIGNER = 10;
 
 
 export type Alignment = {

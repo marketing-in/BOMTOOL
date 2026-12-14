@@ -1,5 +1,5 @@
-import { Ban, Check, ChevronDown, CircuitBoard, EyeOff, FileQuestion, FileText, History, LayoutGrid, Library, ListChecks, MapPin, Replace, Table2, type LucideIcon } from "lucide-react";
-import type { PackSummary } from "@/lib/bom/workbook";
+import { Ban, Check, ChevronDown, CircuitBoard, EyeOff, FileQuestion, FileText, History, LayoutGrid, Library, ListChecks, MapPin, Replace, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
+import type { BoardProblem, PackSummary } from "@/lib/bom/workbook";
 import { SHEET_KIND_LABEL, type SheetKind } from "@/lib/bom/sheet-kinds";
 import { DETAIL_LABEL, pickDetail, type DetailKey, type FileDetail } from "@/lib/bom/details";
 import { RiskDot } from "@/components/data/badges";
@@ -33,6 +33,20 @@ const isLong = (d: FileDetail) => isLink(d.value) || shownValue(d).length > 22;
 /** "Board / assembly" reads as "name" in a sentence. */
 const inline = (d: FileDetail) => (d.key === "name" ? "name" : d.key ? DETAIL_LABEL[d.key].toLowerCase() : d.label.toLowerCase());
 const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en-IN")} ${k === 1 ? one : many}`;
+
+/**
+ * A board file the upload could not read (src/lib/bom/workbook.ts BoardProblem): what failed, which file, and what the
+ * numbers that follow rest on instead. Red when there is no board; amber when only the placement file was left out.
+ */
+export function BoardProblemNote({ problem, className }: { problem: BoardProblem; className?: string }) {
+  const red = problem.step === "gerbers";
+  return (
+    <p role="alert" className={cn("flex items-start gap-2 rounded-md border px-4 py-2.5 text-sm", red ? "border-risk-red/40 bg-risk-red-soft" : "border-risk-amber/40 bg-risk-amber-soft", className)}>
+      <TriangleAlert className={cn("mt-0.5 size-4 shrink-0", red ? "text-risk-red" : "text-risk-amber")} aria-hidden />
+      <span>{problem.text}</span>
+    </p>
+  );
+}
 
 type Choice = { selected: string[]; onToggle: (sheet: string) => void; candidates: string[]; disabled?: boolean };
 

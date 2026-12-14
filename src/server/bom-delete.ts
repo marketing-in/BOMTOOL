@@ -63,3 +63,11 @@ export async function removeBoardFiles(db: DbT, revisionId: string) {
   ]);
   return { boards: board.count, placements: placements.count };
 }
+
+/** A revision deleted on purpose, read from the audit log: its BoM and revision, when, by whom. Null when no delete is on record. */
+export async function deletedRevision(db: DbT, revisionId: string): Promise<{ bom: string | null; revision: string | null; at: Date; by: string | null; bomDeleted: boolean } | null> {
+  const log = await db.auditLog.findFirst({ where: { entity: "BomRevision", entityId: revisionId, action: "bom.delete" }, orderBy: { createdAt: "desc" }, select: { createdAt: true, data: true, user: { select: { name: true, email: true } } } });
+  if (!log) return null;
+  const d = (log.data ?? {}) as Record<string, unknown>;
+  return { bom: typeof d.bom === "string" ? d.bom : null, revision: typeof d.revision === "string" ? d.revision : null, at: log.createdAt, by: log.user?.name ?? log.user?.email ?? null, bomDeleted: d.bomDeleted === true };
+}

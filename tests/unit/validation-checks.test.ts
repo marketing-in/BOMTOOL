@@ -68,9 +68,21 @@ describe("validating a BoM", () => {
         footprint: { hasBoard: true, refs: [{ ref: "U1", status: "mismatch", why: "BoM SOIC-8, board SOIC-14", lineNo: 1, mpn: null, bomPkg: "SOIC-8", footprint: null, x: 0, y: 0, side: "TOP" }] },
       }),
     );
-    expect(v.flags.map((f) => `${f.key} ${f.level}`)).toEqual(["footprint:U1 red", "placement:R2 red", "placement:D9 amber", "pins:U1 red"]);
+    // Every place here was read off the silkscreen: R2 with none is the reader's miss, to check by eye (Phase 87).
+    expect(v.flags.map((f) => `${f.key} ${f.level}`)).toEqual(["footprint:U1 red", "placement:R2 amber", "placement:D9 amber", "pins:U1 red"]);
+    expect(v.flags.find((f) => f.key === "placement:R2")?.text).toBe("in the BoM, not found on the board's silkscreen — check by eye, or add the pick-and-place file");
     expect(v.flags.find((f) => f.key === "pins:U1")?.text).toBe("8 pins by package SOIC-8, 14 pads on the board");
     expect(v.ready).toBe(false);
+  });
+
+  it("a designator a pick-and-place file leaves out has nowhere to go: red", () => {
+    const v = validate(
+      input({
+        lines: [line({ lineNo: 2, refs: ["R1", "R2"], pkg: "0805", part: part(), offers: offers(["DigiKey", 100], ["LCSC", 9]) })],
+        placements: [{ refDes: "R1", footprint: "R_0805", copper: "0805", padCount: 2, snap: "pads" }],
+      }),
+    );
+    expect(v.flags.find((f) => f.key === "placement:R2")).toMatchObject({ level: "red", text: "in the BoM, not on the board or in the placement file" });
   });
 
   it("flags availability and visibility from the distributors, and says which checks could not run", () => {

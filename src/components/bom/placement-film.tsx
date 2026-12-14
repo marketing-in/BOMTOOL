@@ -171,8 +171,8 @@ type Handles = { el: Record<string, SVGElement | undefined>; state: number };
 const LEGEND: MatchStatus[] = ["match", "check", "mismatch", "not-in-bom", "not-on-board"];
 
 /** `plain`: a match is no pass here (nothing was checked): its glyph is the bare part, in the text's own colour. */
-export function LegendGlyph({ s, plain = false }: { s: MatchStatus; plain?: boolean }) {
-  const c = STATUS[s].color;
+export function LegendGlyph({ s, plain = false, color }: { s: MatchStatus; plain?: boolean; color?: string }) {
+  const c = color ?? STATUS[s].color;
   if (plain && s === "match")
     return (
       <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-muted-foreground" aria-hidden>
@@ -208,6 +208,33 @@ export function LegendGlyph({ s, plain = false }: { s: MatchStatus; plain?: bool
 
 const fmt = (n: number) => n.toLocaleString("en-IN");
 
+/**
+ * The tray of BoM designators with no place, said by where the places came from. With a pick-and-place file it is
+ * red: the file has no place for them. With Gerbers alone it is amber: the silkscreen reader did not find them,
+ * which is the reader's miss and no proof the part has nowhere to go.
+ */
+export function trayWords(refs: readonly Pick<RefResult, "status" | "unread">[]) {
+  return refs.some((r) => r.status === "not-on-board" && r.unread)
+    ? {
+        unread: true,
+        head: "In the BoM · not found on the silkscreen — check by eye",
+        label: "BoM designators not found on the silkscreen",
+        box: "border-risk-amber/50",
+        text: "text-risk-amber",
+        lit: "data-[on=true]:border-risk-amber data-[on=true]:text-risk-amber",
+        color: "var(--risk-amber)" as string | undefined,
+      }
+    : {
+        unread: false,
+        head: "In the BoM · no place on the board",
+        label: "BoM designators not on the board",
+        box: "border-risk-red/50",
+        text: "text-risk-red",
+        lit: "data-[on=true]:border-risk-red data-[on=true]:text-risk-red",
+        color: undefined as string | undefined,
+      };
+}
+
 /** A dashed outline: a bottom-side part in the 2D film, a part not fitted on the 3D board. */
 const DashedGlyph = () => (
   <svg viewBox="0 0 16 16" className="size-4 shrink-0" aria-hidden>
@@ -230,6 +257,7 @@ export function FilmLegend({
   marks,
   matchLabel,
   plain = false,
+  unread = false,
 }: {
   counts: Record<MatchStatus, number>;
   bottoms: number;
@@ -242,13 +270,15 @@ export function FilmLegend({
   matchLabel?: string;
   /** Nothing was checked: the match entry is no pass (no green). */
   plain?: boolean;
+  /** The board was read off its silkscreen: a BoM designator with no place was not found by the reader (amber). */
+  unread?: boolean;
 }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-2 px-5 pt-3 pb-4 text-xs" aria-label="Legend">
       {LEGEND.map((s) => (
         <li key={s} className={cn("inline-flex items-center gap-1.5", !counts[s] && "opacity-45", plain && s === "match" && "text-muted-foreground")}>
-          <LegendGlyph s={s} plain={plain} />
-          <span>{s === "match" && matchLabel ? matchLabel : STATUS[s].label}</span>
+          <LegendGlyph s={s} plain={plain} color={unread && s === "not-on-board" ? "var(--risk-amber)" : undefined} />
+          <span>{s === "match" && matchLabel ? matchLabel : unread && s === "not-on-board" ? "Not found on the silkscreen" : STATUS[s].label}</span>
           <span className="num font-semibold tabular-nums">{fmt(counts[s])}</span>
         </li>
       ))}
@@ -294,6 +324,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, m
   }, [refs]);
   const film = useMemo(() => (frame ? buildFilm({ refs, frame, bodies, art: frame.real }) : null), [refs, frame, bodies]);
   const byRef = useMemo(() => new Map(refs.map((r) => [r.ref, r])), [refs]);
+  const trayCopy = useMemo(() => trayWords(refs), [refs]);
   const svgRef = useRef<SVGSVGElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const trayRef = useRef<HTMLUListElement>(null);
@@ -461,13 +492,13 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, m
       </div>
 
       {film.tray.length ? (
-        <div className="mx-3 mt-3 rounded-lg border border-dashed border-risk-red/50 px-3 py-2 sm:mx-5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-risk-red">
-            <LegendGlyph s="not-on-board" /> In the BoM · no place on the board
+        <div className={cn("mx-3 mt-3 rounded-lg border border-dashed px-3 py-2 sm:mx-5", trayCopy.box)}>
+          <div className={cn("flex items-center gap-1.5 text-xs font-medium", trayCopy.text)}>
+            <LegendGlyph s="not-on-board" color={trayCopy.color} /> {trayCopy.head}
           </div>
-          <ul ref={trayRef} className="mt-1.5 flex flex-wrap gap-1.5" aria-label="BoM designators not on the board">
+          <ul ref={trayRef} className="mt-1.5 flex flex-wrap gap-1.5" aria-label={trayCopy.label}>
             {film.tray.slice(0, 40).map((t) => (
-              <li key={t.ref} data-at={t.at} data-on="false" className="num rounded border px-1.5 py-0.5 text-xs transition-colors duration-300 data-[on=true]:border-risk-red data-[on=true]:text-risk-red">
+              <li key={t.ref} data-at={t.at} data-on="false" className={cn("num rounded border px-1.5 py-0.5 text-xs transition-colors duration-300", trayCopy.lit)}>
                 {t.ref}
               </li>
             ))}
@@ -476,7 +507,7 @@ export function PlacementFilm({ refs, board, art, bodies, mask, counts, tools, m
         </div>
       ) : null}
 
-      <FilmLegend counts={counts} bottoms={bottoms} matchLabel={matchLabel} plain={plain} />
+      <FilmLegend counts={counts} bottoms={bottoms} matchLabel={matchLabel} plain={plain} unread={trayCopy.unread} />
     </figure>
   );
 }

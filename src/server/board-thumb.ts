@@ -9,6 +9,7 @@ import { boardFrameFor } from "@/server/workflow";
 import { slimArtwork, SVG_HEAD } from "@/server/board-art";
 import { filedAt, type FiledAt, type FileAngles, type PlacedNote } from "@/lib/board/placed-note";
 import { MANUAL } from "@/lib/board/manual-snap";
+import { stackupOf } from "@/lib/board/stackup";
 
 /** A placed part as the small board picture needs it: where it sits and what its body looks like from above. */
 export type ThumbPart = {
@@ -88,14 +89,18 @@ export type BoardStack = {
  * frame, kept with the slim artwork); the drawings themselves are fetched by the picture as images.
  */
 export const boardStackFor = cache(async (revisionId: string): Promise<BoardStack | null> => {
-  const [board, thumb, art] = await Promise.all([
-    db.boardModel.findUnique({ where: { revisionId }, select: { source: true, widthMm: true, heightMm: true, thicknessMm: true, layerCount: true, finish: true, maskColor: true } }),
+  const [board, thumb, art, rev] = await Promise.all([
+    db.boardModel.findUnique({ where: { revisionId }, select: { source: true, widthMm: true, heightMm: true, thicknessMm: true, layerCount: true, finish: true, maskColor: true, silkColor: true, files: true } }),
     boardThumbFor(revisionId).catch(() => null),
     // The slim artwork (src/server/board-art.ts): asking the database for parts of the drawings unpacks all of
     // them each time, and a small database runs out of memory on a large board.
     slimArtwork(revisionId).catch(() => null),
+    db.bomRevision.findUnique({ where: { id: revisionId }, select: { bom: { select: { project: { select: { boardSpec: true } } } } } }),
   ]);
   if (!board) return null;
+  // The build as the bare-board step has it, with the figures nobody said marked assumed (src/lib/board/stackup.ts).
+  const stack = stackupOf({ spec: (rev?.bom.project.boardSpec ?? null) as Parameters<typeof stackupOf>[0]["spec"], board, files: board.files });
+  const assumed = (k: keyof typeof stack.said) => stack.said[k].by === "assumed";
   const layers = (art?.layers ?? []).map((l) => ({ key: l.key, type: l.type as string, side: l.side as string, index: l.index ?? null, head: l.head ?? l.svg?.slice(0, SVG_HEAD) ?? null }));
   const box = art?.box ?? { x: 0, y: 0, w: board.widthMm, h: board.heightMm };
   const frame = { width: box.w, height: box.h, origin: { x: box.x, y: box.y } };
@@ -105,9 +110,11 @@ export const boardStackFor = cache(async (revisionId: string): Promise<BoardStac
   const head = new Map(drawn.map((l) => [l.key, l.head!]));
   const sheets = buildSheets({
     layerCount: board.layerCount,
-    thicknessMm: board.thicknessMm,
-    maskColor: board.maskColor,
-    finish: board.finish,
+    thicknessMm: stack.values.thicknessMm,
+    maskColor: stack.values.mask,
+    finish: stack.values.finish,
+    copperOz: stack.values.copperOz,
+    assumed: { thickness: assumed("thicknessMm"), finish: assumed("finish"), copper: assumed("copperOz"), mask: assumed("mask") },
     layers: drawn.map((l) => ({ key: l.key, type: l.type, side: l.side, index: l.index })),
   }).map((s): StackSheet => ({
     ...s,
@@ -116,10 +123,10 @@ export const boardStackFor = cache(async (revisionId: string): Promise<BoardStac
   return {
     width: box.w,
     height: box.h,
-    thickness: board.thicknessMm,
+    thickness: stack.values.thicknessMm,
     layerCount: board.layerCount,
     gerbers: board.source === "gerber" && drawn.length > 0,
-    maskColor: board.maskColor,
+    maskColor: stack.values.mask,
     faces: { top: !!art?.top, bottom: !!art?.bottom },
     sheets,
     parts: thumb?.parts ?? [],

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useRef, useState } from "react";
+import { startTransition, useActionState, useId, useRef, useState } from "react";
 import { ArrowRight, Check, CircuitBoard, Cpu, Factory, FileSpreadsheet, Layers, Loader2, ScanSearch, X } from "lucide-react";
 import { uploadBom } from "@/app/(app)/boms/actions";
 import { Button } from "@/components/ui/button";
@@ -276,7 +276,16 @@ export function UploadForm({ customers, templates = {}, projects, defaults, prev
   ];
 
   return (
-    <form action={action} className="grid gap-6 lg:grid-cols-[1fr_360px]">
+    <form
+      // Sent by hand, not through the form's action: React empties a form's file boxes after an action runs, even one
+      // that refuses (a revision label taken), while the cards and the reading stay on screen. Kept, the files go again.
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => action(data));
+      }}
+      className="grid gap-6 lg:grid-cols-[1fr_360px]"
+    >
       <ol aria-label="How it goes" className="grid gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-stretch lg:col-span-2">
         {flow.map((f, i) => (
           <li key={f.title} className="contents">

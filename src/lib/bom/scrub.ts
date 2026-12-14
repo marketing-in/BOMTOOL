@@ -395,6 +395,39 @@ function boardNote(row: string[], mapping: ColumnMapping): string | null {
   return isBareBoardLine(text, null) ? text : null;
 }
 
+/** Why a row under the header is not a BoM line: blank of what a line needs, a sign-off, a total, the bare board's note. */
+export type LeftOutRow = "empty" | "sign-off" | "total" | "board";
+
+/**
+ * Whether a row under the header is a BoM line, and if not, why. The one rule for it: the lines saved (scrubRows) and
+ * every count of a BoM's lines (countLines) use it, so the upload, the mapping page and the steps say one number.
+ */
+export function notALine(row: string[], mapping: ColumnMapping): LeftOutRow | null {
+  if (!isContentRow(row, mapping)) return isSignOffRow(row) ? "sign-off" : isTotalRow(row, mapping) ? "total" : "empty";
+  if (isBareBoardLine(pick(row, mapping, "description") ?? pick(row, mapping, "value"), pick(row, mapping, "refDes")) || boardNote(row, mapping)) return "board";
+  return null;
+}
+
+/** How many BoM lines the rows under the header give, and the rows that are not lines by why (blank rows not counted). */
+export function countLines(rows: string[][], headerRow: number, mapping: ColumnMapping): { lines: number; leftOut: Partial<Record<Exclude<LeftOutRow, "empty">, number>> } {
+  const leftOut: Partial<Record<Exclude<LeftOutRow, "empty">, number>> = {};
+  let lines = 0;
+  for (const row of rows.slice(headerRow + 1)) {
+    const why = notALine(row, mapping);
+    if (!why) lines++;
+    else if (why !== "empty") leftOut[why] = (leftOut[why] ?? 0) + 1;
+  }
+  return { lines, leftOut };
+}
+
+/** The rows left out, in words: "a sign-off row and a total row left out". Empty when none. */
+export function leftOutSays(leftOut: Partial<Record<Exclude<LeftOutRow, "empty">, number>>): string {
+  const words: Record<Exclude<LeftOutRow, "empty">, string> = { "sign-off": "sign-off", total: "total", board: "board note" };
+  const parts = (Object.keys(words) as Exclude<LeftOutRow, "empty">[]).filter((k) => leftOut[k]).map((k) => `${leftOut[k] === 1 ? "a" : leftOut[k]} ${words[k]} row${leftOut[k] === 1 ? "" : "s"}`);
+  const said = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : (parts[0] ?? "");
+  return said ? `${said} left out` : "";
+}
+
 /** Whether a row as uploaded is such a note: what a line saved from it by an older reader is checked against. */
 export const isBoardNoteRow = (row: string[], mapping: ColumnMapping): boolean => !!boardNote(row, mapping);
 
@@ -441,7 +474,8 @@ export const LINE_CHECKS_VERSION = 5;
 export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMapping, aliases: AliasIndex): ScrubbedLine[] {
   const lines: ScrubbedLine[] = [];
   for (const row of rows.slice(headerRow + 1)) {
-    if (!isContentRow(row, mapping)) continue;
+    // Not a line (a blank, a sign-off, a total, the bare board's note): the same rule countLines counts by.
+    if (notALine(row, mapping)) continue;
     const issues: string[] = [];
     // "Maker / PART" in the part-number cell: the part number is what follows the maker (who goes to the maker field).
     const mpnCell = pick(row, mapping, "mpn");
@@ -450,8 +484,6 @@ export function scrubRows(rows: string[][], headerRow: number, mapping: ColumnMa
     const refDes = pick(row, mapping, "refDes");
     const description = pick(row, mapping, "description");
     const value = pick(row, mapping, "value");
-    // The bare board's own line is the board's spec, not a component (src/lib/bom/bare-board.ts).
-    if (isBareBoardLine(description ?? value, refDes) || boardNote(row, mapping)) continue;
     // The line's part and its second sources from every column of the row: the cell when it is a part number, else
     // the other part-number column; a conflict between them is the customer's to settle (accuracy report, 4 and 5).
     const read = partNumbersOfRow(row, mapping, { header: rows[headerRow], aliases });

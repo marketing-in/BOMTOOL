@@ -7,7 +7,7 @@ import { classifyLayer, type LayerInfo } from "@/lib/board/layers";
 import { readPlacementFile, type PlacementRow } from "@/lib/board/centroid";
 import { findParts, markPlacement, type FoundMark, type FoundPart, type FoundParts } from "@/lib/board/find-parts";
 import { measureFab, readFab } from "@/lib/board/fab-measure";
-import { BOARD_EDGE, boardEdge, edgeFacts, reframeFace, type BoardEdge } from "@/lib/board/board-edge";
+import { BOARD_EDGE, boardEdge, edgeFacts, reframeFace, withEdgeRoles, type BoardEdge } from "@/lib/board/board-edge";
 import type { PanelFacts } from "@/lib/board/panel";
 import { alignPlacements } from "@/server/placement-align";
 import { NOT_MANUAL } from "@/lib/board/manual-snap";
@@ -30,7 +30,8 @@ export type BoardArtwork = {
   top: string | null;
   bottom: string | null;
   /** `head`: the start of a large drawing, kept when `svg` is only its address (src/server/board-art.ts). */
-  layers: { key: string; type: LayerInfo["type"]; side: LayerInfo["side"]; index?: number; svg: string; head?: string }[];
+  /** `edge`: what an outline layer is for (profile, keep-out, mechanical), so a later measure takes the profile alone. */
+  layers: { key: string; type: LayerInfo["type"]; side: LayerInfo["side"]; index?: number; edge?: LayerInfo["edge"]; svg: string; head?: string }[];
   /** The board in mm (Gerber coordinates): its closed edge (src/lib/board/board-edge.ts), else the drawing's extent. */
   box: Box | null;
   /** The frame the two faces were drawn in, when it is larger than the board (notes or rails drawn outside it). */
@@ -69,7 +70,7 @@ export async function renderGerbers(
   const render = toSvg.render ?? toSvg.default!.render;
   const layers = stack.layers.map((l, i) => {
     const info = classified.find((c) => c.name === l.filename)!.info;
-    return { key: `${info.type}-${info.side}-${info.index ?? i}`, type: info.type, side: info.side, index: info.index, svg: render(l.converter, `layer-${i}`) };
+    return { key: `${info.type}-${info.side}-${info.index ?? i}`, type: info.type, side: info.side, index: info.index, ...(info.edge ? { edge: info.edge } : {}), svg: render(l.converter, `layer-${i}`) };
   });
   const vb = stack.top.viewBox as number[] | undefined;
   const scale = stack.top.units === "in" ? 25.4 : 1;
@@ -239,12 +240,13 @@ export async function measureEdgeAgain(db: Db, which: { revisionId: string } | {
     if (!head || head.source !== "gerber" || edgeIsCurrent(head.fab)) return false;
     const drawings =
       "revisionId" in which
-        ? await db.boardModel.findUnique({ where: { revisionId: which.revisionId }, select: { artwork: true } })
-        : await db.boardPreview.findUnique({ where: { id: which.previewId }, select: { artwork: true } });
+        ? await db.boardModel.findUnique({ where: { revisionId: which.revisionId }, select: { artwork: true, files: true } })
+        : await db.boardPreview.findUnique({ where: { id: which.previewId }, select: { artwork: true, files: true } });
     const row = { ...head, artwork: drawings?.artwork ?? null };
     const art = row.artwork as BoardArtwork | null;
     if (!art?.layers?.length) return false;
-    const edge = boardEdge(art.layers, art.drawn ?? art.box);
+    // Each outline layer's role, kept with it or read off its file's name: the profile alone where there is one.
+    const edge = boardEdge(withEdgeRoles(art.layers, drawings?.files), art.drawn ?? art.box);
     if (!edge) return false;
     const next = onEdge(art, edge);
     const kept = readFab(row.fab);

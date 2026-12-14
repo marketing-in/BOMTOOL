@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { sectionHref } from "@/lib/bom/workflow";
-import { Banknote, Box, CircleAlert, Clock, Package, SlidersHorizontal, Truck, Wrench } from "lucide-react";
+import { BadgeCheck, Banknote, Box, CircleAlert, Clock, Package, SlidersHorizontal, Truck, Wrench } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { getDisplayCurrency, getWorkWeek } from "@/lib/prefs";
@@ -12,6 +12,10 @@ import { QuantitiesForm, RatesForm } from "@/components/build/build-forms";
 import { BuildQtyPicker } from "@/components/bom/build-qty-picker";
 import { moneyIn, qtyLabel } from "@/components/build/format";
 import { coverageLabel, saidShown, shownPrices } from "@/lib/costing/components";
+import { isAssumed } from "@/lib/board/stackup";
+import { estimateConfidence } from "@/lib/costing/confidence";
+import { RiskDot } from "@/components/data/badges";
+import { cn } from "@/lib/utils";
 import { deliveryText, materialTile, notKnownText, shortSaid } from "@/lib/costing/lead";
 import { Fold } from "@/components/viz/fold";
 import { IPC_CLASSES, SOLDER_PROCESSES } from "@/knowledge/process-class";
@@ -29,6 +33,11 @@ import { Kpi } from "@/components/viz/kpi";
  * lines and the wait for material are two tiles, never one number, and the wait names the part that drives it. A floor
  * is cut in the currency it is shown in; a wait not checked (a line with no part, a board with no source) is said,
  * never read as "in stock".
+ *
+ * How firm it is, at the top of the card (Phase 87, P2·14; src/lib/costing/confidence.ts): the lines priced, and what
+ * the bare board's price is — a fab's quote, our stock, our estimate, a sample fab's made-up price. The lot is shown
+ * as a quote only when every line is priced and the bare board is quoted or in stock; else it keeps its figure, in
+ * amber or red, with "Not a quote" and why.
  */
 export default async function EstimateSection({ id, searchParams }: { id: string; searchParams: { qty?: string } }) {
   const user = await requireUser();
@@ -49,6 +58,15 @@ export default async function EstimateSection({ id, searchParams }: { id: string
   const price = shownPrices(q, f.build.rates.gstPct, cov, currency);
   const tile = materialTile(mat);
   const partial = !!cov?.unpriced;
+  // How firm the estimate is (Phase 87, P2·14): the lines priced and what the bare board's price is, said at the top of
+  // the card. The lot is a quote only with every line priced and the bare board at a fab's own quote or from our stock.
+  const conf = estimateConfidence({ coverage: cov, board: f.build.board });
+  const facts = f.build.board.facts;
+  const stackAssumed = [
+    isAssumed(facts.said?.thicknessMm) ? `${facts.thicknessMm} mm` : null,
+    isAssumed(facts.said?.copperOz) ? `${facts.copperOz} oz copper` : null,
+    isAssumed(facts.said?.finish) ? facts.finish : null,
+  ].filter((x): x is string => !!x);
   // What the BoM's process, IPC class and manual operations put in this price, row by row (fix workbook RC-12): every
   // step the job added to the route — coating asked for as a manual operation brings its wash and its coating — and
   // what leaded paste costs over lead-free. The rows are the quote's own, so they add up to what the job changed.
@@ -69,13 +87,40 @@ export default async function EstimateSection({ id, searchParams }: { id: string
         </Link>
       </div>
 
+      <section aria-label="How firm the estimate is" className="-mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className={cn("inline-flex h-8 items-center gap-1.5 rounded-md px-3 font-semibold", PILL[conf.firm ? "green" : conf.level])}>
+          {conf.firm ? <BadgeCheck className="size-4 shrink-0 text-risk-green" aria-hidden /> : <CircleAlert className={cn("size-4 shrink-0", conf.level === "red" ? "text-risk-red" : "text-risk-amber")} aria-hidden />}
+          {conf.firm ? "Firm price" : "Estimate, not a quote"}
+        </span>
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-3" title="Lines that need a price in this step, and how many have one for their whole need.">
+          <RiskDot level={conf.lines.level} />
+          <span className="num">{cov ? coverageLabel(cov) : "lines priced not known"}</span>
+        </span>
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-3" title={conf.board.means}>
+          <RiskDot level={conf.board.level} />
+          Bare board: {conf.board.label}
+        </span>
+        {stackAssumed.length ? (
+          // The bare board's price rests on its build; figures no file or BoM gave are the usual board's (Phase 87, P0·4).
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-dashed border-risk-amber/60 bg-card px-3" title="No file or BoM line gives these: the usual board's figures were used for the fab price. Set them on the Bare board step.">
+            <RiskDot level="amber" />
+            Assumed: {stackAssumed.join(", ")}
+          </span>
+        ) : null}
+        {conf.board.level !== "green" && edit ? (
+          <Link href={sectionHref(id, "board")} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
+            {conf.board.basis === "none" ? "Add a fab" : "Type in a fab's quote"}
+          </Link>
+        ) : null}
+      </section>
+
       <section aria-label="Price and time" className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 xl:grid-cols-5">
         <Kpi
           className="rounded-none border-0"
           icon={Banknote}
           label="Price a board"
           value={saidShown(price, "unit", { unit: true })}
-          tone={partial ? "amber" : "plain"}
+          tone={partial || !conf.firm ? "amber" : "plain"}
           note={cov ? `${coverageLabel(cov)} · ex-GST` : "ex-GST"}
           info={
             cov ? (
@@ -86,7 +131,16 @@ export default async function EstimateSection({ id, searchParams }: { id: string
             ) : undefined
           }
         />
-        <Kpi className="rounded-none border-0" icon={Package} label={`Lot of ${qtyLabel(f.qty)}`} value={saidShown(price, "lot")} tone={partial ? "amber" : "plain"} note={`${saidShown(price, "total")} with GST`} />
+        {/* The lot is the figure taken for a quote: not one until every line is priced and a fab has quoted (Phase 87, P2·14). */}
+        <Kpi
+          className="rounded-none border-0"
+          icon={Package}
+          label={`Lot of ${qtyLabel(f.qty)}`}
+          value={saidShown(price, "lot")}
+          tone={conf.firm ? (partial ? "amber" : "plain") : conf.level === "red" ? "red" : "amber"}
+          note={conf.firm ? `${saidShown(price, "total")} with GST` : `Not a quote · ${conf.why}`}
+          info={conf.firm ? undefined : <p>{saidShown(price, "total")} with GST. An estimate until every line has a price and a fab has quoted the bare board: {conf.why}.</p>}
+        />
         <Kpi className="rounded-none border-0" icon={Wrench} label="One-off (NRE)" value={saidShown(price, "nre")} />
         {/* Two times, never one number: the days the lot is on our lines, and the wait for its material. */}
         <Kpi className="rounded-none border-0" icon={Clock} label="On the line" value={days} unit={`working day${days === 1 ? "" : "s"}`} note={`${n1(cap.totalShifts)} shifts`} />
@@ -193,3 +247,6 @@ export default async function EstimateSection({ id, searchParams }: { id: string
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The estimate's verdict chip, in its risk colour. */
+const PILL = { green: "bg-risk-green-soft text-foreground", amber: "bg-risk-amber-soft text-foreground", red: "bg-risk-red-soft text-foreground" } as const;

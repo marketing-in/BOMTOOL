@@ -130,7 +130,7 @@ const WRITE: Record<ToolName, Wrote> = {
     const p = d.pinsAndJoints;
     return [
       `${d.whatItIs ? `**${d.whatItIs.title}.** ` : ""}The board is ${d.board.widthMm} × ${d.board.heightMm} mm, ${plural(d.board.layers, "layer")}, ${d.board.finish} finish (${d.board.technology}). Outline from ${d.board.outlineFrom}; placements from ${d.board.placementsFrom}.`,
-      `**${plural(p.placements, "placement")} and ${plural(p.solderJoints, "solder joint")}** — ${p.smtTop.placements} SMT on top, ${p.smtBottom.placements} on the bottom, ${plural(p.throughHole.parts, "through-hole part")}${p.finestPitchMm ? `; finest pitch ${p.finestPitchMm} mm` : ""}${p.hiddenJoints.parts ? `; ${plural(p.hiddenJoints.parts, "part")} with hidden joints need X-ray` : ""}.`,
+      `**${plural(p.smtPlacements, "SMT placement")} and ${plural(p.solderJoints, "solder joint")}**${p.jointsArePlacedOnly ? ` (${p.bomDesignatorsPlaced}: the rest are not in these figures)` : ""} —${p.smtTop.placements} SMT on top, ${p.smtBottom.placements} on the bottom, ${plural(p.throughHole.parts, "through-hole part")}${p.finestPitchMm ? `; finest pitch ${p.finestPitchMm} mm` : ""}${p.hiddenJoints.parts ? `; ${plural(p.hiddenJoints.parts, "part")} with hidden joints need X-ray` : ""}.`,
       "Pins by package:",
       ...p.byPackage.slice(0, 6).map((k) => `- ${k.package} — ${plural(k.parts, "part")} × ${plural(k.pinsEach, "pin")} (${k.refs})`),
       p.note,

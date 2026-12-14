@@ -32,7 +32,8 @@ export function isBareBoardLine(text: string | null | undefined, refDes: string 
 const FINISHES: [RegExp, string][] = [
   [/\bENEPIG\b/i, "ENEPIG"],
   [/\bENIG\b|immersion\s+gold|\bIm(m)?\.?\s?Au\b/i, "ENIG"],
-  [/lead[\s-]*free\s+HA(S)?L|\bLF[\s-]*HA(S)?L|HA(S)?L[\s-]*LF|\bPb[\s-]*free\s+HA(S)?L/i, "LF-HASL"],
+  // Either order: "lead-free HASL", "HASL lead free", "HASL (Pb-free)" — as a fab note writes it.
+  [/lead[\s-]*free\s+HA(S)?L|\bLF[\s-]*HA(S)?L|HA(S)?L[\s-]*LF|\bPb[\s-]*free\s+HA(S)?L|HA(S)?L[\s(,-]*(?:lead|Pb)[\s-]*free/i, "LF-HASL"],
   [/\bHA(S)?L\b/i, "HASL"],
   [/\bOSP\b/i, "OSP"],
   [/immersion\s+silver|\bIm(m)?\.?\s?Ag\b/i, "ImmAg"],

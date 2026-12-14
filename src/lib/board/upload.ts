@@ -1,5 +1,5 @@
 import { unzipSync } from "fflate";
-import { classifyLayer } from "./layers";
+import { classifyLayer, fileFunctionFor, fromX2, looksExcellon, looksGerber, readLayerReport, type LayerInfo, type LayerReport } from "./layers";
 import { normaliseBoardSet } from "./normalise";
 import { mapCentroidHeader, placementsCsv, plainPlacementFile, readPlacementFile, type PlacementRow } from "./centroid";
 import { readSheets } from "@/lib/bom/parse";
@@ -128,6 +128,58 @@ export function unzipDeep(files: UploadFile[], limits = LIMITS, budget = { expan
   return out;
 }
 
+/**
+ * A report a CAD tool writes beside its Gerbers — Altium's layer report (.EXTREP), Gerber and drill reports (.REP,
+ * .DRR), layer pairs (.LDP), aperture lists (.APR, .APR_LIB), "Status Report.Txt", a design-rule check — or a document
+ * (.html, .pdf, .log). Never a placement file and never a layer, whatever words it holds ("Top Designator" in a layer
+ * report is a layer's name, not a column of designators). The layer report is read for the layers' roles.
+ */
+const REPORT_NAME = /\.(extrep|rep|drr|ldp|apr|apr_lib|drc|html?|pdf|log|lst|rul|out)$/i;
+const REPORT_TEXT = /Gerber File Extension Report|NCDrill File Report|Layer Pairs Export File|^\s*Output\s*:.*\n(?:.*\n)*?\s*Files Generated\s*:|^\s*Generating\s*:.*\n\s*File\s*:|AutoAperture\s*=|Design Rule (?:Check|Verification) Report/im;
+export function isCamReport(name: string, text: string): boolean {
+  const head = text.slice(0, 3000);
+  if (looksGerber(head) || looksExcellon(head)) return false;
+  return REPORT_NAME.test(name) || REPORT_TEXT.test(head);
+}
+
+/** An X2 field holds no comma, star or percent sign. */
+const field = (s: string) => s.replace(/[*%,]+/g, " ").replace(/\s+/g, " ").trim();
+/** A profile layer that draws something: an empty one does not outrank the layers that do draw the edge. */
+const draws = (text: string) => /D0?1\*|G36\*/.test(text);
+
+/**
+ * The set's layers with their roles settled (Phase 87, P1·5), written into each file as its Gerber X2 file function so
+ * every reader after the upload — the drawing, the part reader, a later measurement — reads them the same:
+ *   1. what the CAD tool's layer report says a file is (Altium's .EXTREP: ".GM Profile", ".GM2 Mechanical 2") wins over
+ *      its extension;
+ *   2. where the set has a profile that draws (Gerber X2 `Profile`, KiCad Edge.Cuts, Altium .GM), it alone is the
+ *      board's edge: a keep-out or mechanical layer beside it — the same edge plus keep-out lines, dimensions, a frame —
+ *      is a drawing, named and kept out of the board.
+ * A file whose own file function the reader understands is left as it is; one with a function it does not (X2
+ * `Other,…`) gets the settled one written before it, which both readers take. Pure.
+ */
+export function layerRoles<T extends { name: string; text: string }>(files: T[], report: LayerReport | null): { files: T[]; note: string | null } {
+  const infos = files.map((f) => classifyLayer(f.name, f.text, report ?? undefined));
+  const profile = infos.some((i, k) => i.type === "outline" && i.edge === "profile" && draws(files[k].text));
+  const copperLayers = infos.filter((i) => i.type === "copper").length;
+  const demoted: string[] = [];
+  const out = files.map((f, k) => {
+    let info: LayerInfo = infos[k];
+    if (profile && info.type === "outline" && info.edge !== "profile") {
+      info = { type: "drawing", side: "all", label: info.edge === "keep-out" ? "Keep-out layer" : info.edge === "mechanical" ? "Mechanical layer" : "Outline drawing" };
+      demoted.push(f.name);
+    }
+    if (fromX2(f.text.slice(0, 4000)) || !looksGerber(f.text)) return f;
+    const plain = classifyLayer(f.name, f.text);
+    const same = plain.type === info.type && plain.side === info.side && plain.edge === info.edge && plain.label === info.label;
+    if (same) return f;
+    const fn = info.type === "drawing" ? `OtherDrawing,${field(info.label ?? "Drawing")}` : fileFunctionFor(info, copperLayers);
+    return fn ? { ...f, text: `%TF.FileFunction,${fn}*%\n${f.text}` } : f;
+  });
+  const note = demoted.length ? `The board's edge is the profile layer; ${demoted.join(", ")} ${demoted.length === 1 ? "is a keep-out or mechanical layer and was" : "are keep-out or mechanical layers and were"} not used for the board's size.` : null;
+  return { files: out, note };
+}
+
 /** The folder a file came from ("" at the top of the archive). */
 const folderOf = (f: { path?: string }) => (f.path?.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "");
 
@@ -213,18 +265,34 @@ export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles
   const out: BoardFiles = { gerbers: [], centroid: null, skipped: [], panel: null, notes: [] };
   const layerFiles: { name: string; text: string; folder: string }[] = [];
   const placementFiles: UploadFile[] = [];
-  for (const f of flat) {
-    const text = decoder.decode(f.bytes.subarray(0, Math.min(f.bytes.length, limits.entry)));
+  const read = flat.map((f) => ({ f, text: decoder.decode(f.bytes.subarray(0, Math.min(f.bytes.length, limits.entry))) }));
+  // The CAD tool's layer report, when it wrote one: it says what each layer file is (layerRoles).
+  const report = read.map(({ f, text }) => (/\.extrep$|report/i.test(f.name) || /Gerber File Extension Report/i.test(text.slice(0, 2000)) ? readLayerReport(f.name, text) : null)).find((r) => r) ?? null;
+  /** Fab notes (a read-me with the board's thickness, finish, copper): kept with the set, read for its build. */
+  const fabNotes: { name: string; text: string }[] = [];
+  for (const { f, text } of read) {
     const head = text.slice(0, 2000);
+    // A CAD tool's report or a document: neither placements nor a layer, whatever words it holds.
+    if (isCamReport(f.name, text)) {
+      out.skipped.push(f.name);
+      continue;
+    }
     // By its name (Eagle's .mnt / .mnb mount files among them) or by what its first lines hold.
     const looksCentroid = /pick|place|centroid|\.pos$|\.mn[tb]$|xy|position|(^|[-_ .])cpl([-_ .]|$)/i.test(f.name) || /designator|refdes|mid x|posx/i.test(head);
-    if ((looksCentroid || holdsPlacements(f)) && !/%FS|M48/.test(text.slice(0, 500))) placementFiles.push(f);
-    else if (classifyLayer(f.name, text).type !== "unknown") layerFiles.push({ name: f.name, text, folder: folderOf(f) });
+    if ((looksCentroid || holdsPlacements(f)) && !/%FS|M48/.test(text.slice(0, 500))) {
+      placementFiles.push(f);
+      continue;
+    }
+    const layer = classifyLayer(f.name, text, report ?? undefined);
+    if (layer.stack) fabNotes.push({ name: f.name, text });
+    else if (layer.type !== "unknown") layerFiles.push({ name: f.name, text, folder: folderOf(f) });
     else out.skipped.push(f.name);
   }
   const set = pickLayerSet(layerFiles);
-  out.gerbers = set.files.map(({ name, text }) => ({ name, text }));
+  const roles = layerRoles(set.files.map(({ name, text }) => ({ name, text })), report);
+  out.gerbers = roles.files;
   if (set.note) out.notes.push(set.note);
+  if (roles.note) out.notes.push(roles.note);
   // One plain file is used as it is. Several (one a side, as KiCad and Eagle write them), or one in a format of its
   // own (UTF-16 from EasyEDA, a table lined up with spaces from Altium, Eagle's mount files), are read here and
   // handed on as one plain table — so both sides arrive, whatever wrote them.
@@ -252,5 +320,9 @@ export function sortBoardFiles(files: UploadFile[], limits = LIMITS): BoardFiles
     out.panel = set.panel;
     out.notes = [...out.notes, ...set.notes];
   }
+  // A fab note goes with a set of layers (it is kept in the board's file list, read for the board's build — see
+  // src/lib/board/stackup.ts); without layers there is no board for it to describe.
+  if (out.gerbers.some((g) => classifyLayer(g.name, g.text).type !== "drawing")) out.gerbers.push(...fabNotes);
+  else out.skipped.push(...fabNotes.map((n) => n.name));
   return out;
 }

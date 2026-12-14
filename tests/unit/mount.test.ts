@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mountFromText, resolveMount } from "@/lib/board/mount";
+import { mountFromCopper, mountFromText, resolveMount } from "@/lib/board/mount";
 
 describe("what a part's own words say about its mount", () => {
   it("reads through-hole from a distributor's description", () => {
@@ -45,6 +45,50 @@ describe("the mount the route plans with", () => {
     expect(resolveMount({ catalogue: "SMD", text: ["CONN HEADER 4POS 4.2MM VERT GOLD"], pads: "THT" })).toBe("THT");
     expect(resolveMount({ catalogue: "SMD", text: ["1:100 Current Sense Transformer"], shape: "ct-transformer" })).toBe("THT");
     expect(resolveMount({ catalogue: null, footprint: "THT" })).toBe("THT");
+  });
+
+  it("reads the land a part was placed on: drilled is through-hole, surface pads are surface-mount, a hole or one pad says nothing", () => {
+    expect(mountFromCopper("2×10 through-hole, 2.54 mm")).toBe("THT");
+    expect(mountFromCopper("3 through-hole pads, 5.08 mm")).toBe("THT");
+    expect(mountFromCopper("DIP-8 2.54 mm")).toBe("THT");
+    expect(mountFromCopper("0805")).toBe("SMD");
+    expect(mountFromCopper("TSSOP-16 0.65 mm")).toBe("SMD");
+    expect(mountFromCopper("QFN-24 + EP 0.5 mm")).toBe("SMD");
+    expect(mountFromCopper("2 pads 9.4 × 1.3 mm")).toBe("SMD");
+    expect(mountFromCopper("mounting hole")).toBeNull();
+    expect(mountFromCopper("1 pad")).toBeNull();
+    expect(mountFromCopper(null)).toBeNull();
+    expect(mountFromCopper("  ")).toBeNull();
+  });
+
+  // Phase 87, P1·8: a board read off its Gerbers alone, with a BoM whose lines named another variant or the wrong
+  // designators, split its joints wrongly between reflow and the wave. Made-up lines; the land decides.
+  it("goes by the land over the line's words when there is no placement file", () => {
+    // A resistor network on a line written for the through-hole SIP, standing on a TSSOP land: placed and reflowed.
+    expect(resolveMount({ catalogue: null, text: ["Resistor array 4k7 x8, SIP-9"], pads: mountFromCopper("TSSOP-16 0.65 mm") })).toBe("SMD");
+    // A line that says TO-220, on chip pads; an 8-pin DIP opto-isolator line, on an SOIC land.
+    expect(resolveMount({ catalogue: "SMD", text: ["N-channel FET 60 V, TO220"], pads: mountFromCopper("0805") })).toBe("SMD");
+    expect(resolveMount({ catalogue: null, text: ["Opto-isolator, DIP 8 pin"], pads: mountFromCopper("SOIC-8 1.27 mm") })).toBe("SMD");
+    // A catalogue match to the through-hole variant of a part the board has as surface-mount.
+    expect(resolveMount({ catalogue: "THT", text: ["Dual op-amp"], pads: "SMD" })).toBe("SMD");
+    // And the other way: a line that says SMD over a drilled row of pins is through-hole.
+    expect(resolveMount({ catalogue: null, text: ["Comparator x4, SOP-14"], pads: mountFromCopper("1×5 through-hole, 3.75 mm") })).toBe("THT");
+    expect(resolveMount({ catalogue: null, text: ["Resistor 2k2 1% 0805"], pads: mountFromCopper("1×9 through-hole, 2.54 mm") })).toBe("THT");
+  });
+
+  it("keeps a hybrid on drilled pads with the mounter, press-fit as press-fit, and hardware as hardware", () => {
+    expect(resolveMount({ catalogue: null, text: ["Micro-USB receptacle, SMT/THT"], pads: "THT" })).toBe("SMD");
+    expect(resolveMount({ catalogue: null, text: ["Power jack, pin-in-paste"], pads: "THT" })).toBe("SMD");
+    expect(resolveMount({ catalogue: "PRESS_FIT", pads: "THT" })).toBe("PRESS_FIT");
+    expect(resolveMount({ catalogue: "CHASSIS", pads: "SMD" })).toBe("CHASSIS");
+    expect(resolveMount({ catalogue: "CABLE", pads: "THT" })).toBe("CABLE");
+    // A placement file's own column still comes first: it is this designator on this board.
+    expect(resolveMount({ catalogue: null, text: ["Timer, DIP-8"], pads: "SMD", file: "THT" })).toBe("THT");
+  });
+
+  it("falls back to the words where the copper says nothing", () => {
+    expect(resolveMount({ catalogue: "SMD", text: ["Diode 40 V 15A Through Hole TO-220AC"], pads: mountFromCopper("mounting hole") })).toBe("THT");
+    expect(resolveMount({ catalogue: null, text: ["Resistor array, SIP-9"], pads: mountFromCopper("1 pad") })).toBe("THT");
   });
 
   it("leaves a surface-mount part surface-mount", () => {

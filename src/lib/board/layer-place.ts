@@ -39,29 +39,36 @@ const COPPER = "c27c3e";
  * laminate between them, the bottom mask. `layers` are the drawings on file; copper layers without one are still
  * there as plain sheets, from the layer count.
  */
-export function buildSheets(input: { layerCount: number; thicknessMm: number; maskColor: string; finish: string; layers: LayerMeta[] }): Sheet[] {
+/**
+ * `copperOz`: the copper weight (1 oz unless said). `assumed`: the figures nobody said (src/lib/board/stackup.ts) —
+ * their notes say so, so a drawn stack never passes an assumed thickness, finish or copper off as read.
+ */
+export function buildSheets(input: { layerCount: number; thicknessMm: number; maskColor: string; finish: string; layers: LayerMeta[]; copperOz?: number; assumed?: { thickness?: boolean; finish?: boolean; copper?: boolean; mask?: boolean } }): Sheet[] {
   const { layers } = input;
+  const a = input.assumed ?? {};
+  const tag = (on: boolean | undefined) => (on ? " · assumed" : "");
   const find = (type: string, side: string) => layers.find((l) => l.type === type && l.side === side)?.key ?? null;
   const inner = layers.filter((l) => l.type === "copper" && l.side === "inner").sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
   const innerCount = Math.max(inner.length, Math.max(0, input.layerCount - 2));
   const total = innerCount + 2;
   const diel = (input.thicknessMm * 0.8) / Math.max(1, innerCount + 1);
   const mm = (v: number) => `${v >= 1 ? v.toFixed(1) : v.toFixed(2)} mm`;
-  const copper = (key: string, label: string, layer: string | null): Sheet => ({ key, label, note: "35 µm foil", kind: "copper", draw: layer ? [{ layer, color: COPPER }] : [], face: null, thick: 0.35 });
+  const foil = `${Math.round((input.copperOz ?? 1) * 35)} µm foil${tag(a.copper)}`;
+  const copper = (key: string, label: string, layer: string | null): Sheet => ({ key, label, note: foil, kind: "copper", draw: layer ? [{ layer, color: COPPER }] : [], face: null, thick: 0.35 });
   const out: Sheet[] = [];
   const maskTop = find("soldermask", "top");
   const silkTop = find("silkscreen", "top");
-  out.push({ key: "mask-top", label: silkTop ? "Solder mask & silkscreen" : "Solder mask", note: `${input.maskColor}, ${input.finish} pads`, kind: "mask", draw: [...(maskTop ? [{ layer: maskTop, color: "d4af37" }] : []), ...(silkTop ? [{ layer: silkTop, color: "f5f5f5" }] : [])], face: "top", thick: 0.3 });
+  out.push({ key: "mask-top", label: silkTop ? "Solder mask & silkscreen" : "Solder mask", note: `${input.maskColor}, ${input.finish} pads${tag(a.finish || a.mask)}`, kind: "mask", draw: [...(maskTop ? [{ layer: maskTop, color: "d4af37" }] : []), ...(silkTop ? [{ layer: silkTop, color: "f5f5f5" }] : [])], face: "top", thick: 0.3 });
   out.push(copper("cu-top", `Top copper · L1`, find("copper", "top")));
   for (let k = 0; k < innerCount; k++) {
     // Outer pairs are bonded with prepreg; the middle of the stack is the core.
     const core = innerCount > 1 && k % 2 === 1;
-    out.push({ key: `diel-${k}`, label: core ? "Core" : "Prepreg", note: mm(diel), kind: "dielectric", draw: [], face: null, thick: core ? 2.2 : 1.2 });
+    out.push({ key: `diel-${k}`, label: core ? "Core" : "Prepreg", note: `${mm(diel)}${tag(a.thickness)}`, kind: "dielectric", draw: [], face: null, thick: core ? 2.2 : 1.2 });
     out.push(copper(`cu-in-${k}`, `Inner copper · L${k + 2}`, inner[k]?.key ?? null));
   }
-  out.push({ key: "diel-last", label: innerCount ? "Prepreg" : "Core", note: mm(diel), kind: "dielectric", draw: [], face: null, thick: innerCount ? 1.2 : 2.2 });
+  out.push({ key: "diel-last", label: innerCount ? "Prepreg" : "Core", note: `${mm(diel)}${tag(a.thickness)}`, kind: "dielectric", draw: [], face: null, thick: innerCount ? 1.2 : 2.2 });
   out.push(copper("cu-bot", `Bottom copper · L${total}`, find("copper", "bottom")));
   const maskBot = find("soldermask", "bottom");
-  out.push({ key: "mask-bot", label: "Bottom solder mask", note: input.maskColor, kind: "mask", draw: maskBot ? [{ layer: maskBot, color: "d4af37" }] : [], face: "bottom", thick: 0.3 });
+  out.push({ key: "mask-bot", label: "Bottom solder mask", note: `${input.maskColor}${tag(a.mask)}`, kind: "mask", draw: maskBot ? [{ layer: maskBot, color: "d4af37" }] : [], face: "bottom", thick: 0.3 });
   return out;
 }
