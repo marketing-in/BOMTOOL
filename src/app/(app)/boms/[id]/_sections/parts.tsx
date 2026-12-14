@@ -254,7 +254,7 @@ async function LineDetail({
         </div>
       ) : (
         <div className="p-2">
-          <LineOnBoard data={b.viewer} stamp={viewerStamp(b.viewer)} lineId={sel.id} />
+          <LineOnBoard data={b.viewer} stamp={viewerStamp(b.viewer)} lineId={sel.id} lineHref={href({ line: "LINE_ID" })} />
         </div>
       )}
       {b.viewer.approximateLayout ? <p className="px-4 pb-2.5 text-xs text-risk-amber">Approximate layout — no pick-and-place file.</p> : null}

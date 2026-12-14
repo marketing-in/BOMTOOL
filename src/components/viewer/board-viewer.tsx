@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, Environment, Html, Lightformer, Line, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { AlertTriangle, BookOpen, Box, CircuitBoard, Cpu, FileText, Hand, Layers, Maximize, Minimize, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, ArrowRight, BookOpen, Box, CircuitBoard, Cpu, FileText, Hand, Layers, Maximize, Minimize, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { PartPhoto } from "@/components/data/part-photo";
 import { formatMoney, type Currency } from "@/lib/currency";
 import { scoreToRisk, type RiskLevel } from "@/lib/risk";
@@ -539,6 +539,8 @@ export default function BoardViewer({
   initialLine = null,
   focusLine = null,
   stageOnly = false,
+  flyToPick = false,
+  lineHref,
   compact = false,
   modes,
 }: {
@@ -555,6 +557,13 @@ export default function BoardViewer({
   focusLine?: string | null;
   /** The board alone, at the size of a card: no panels beside or under it (the page around it says the rest). */
   stageOnly?: boolean;
+  /**
+   * A part clicked in 3D: the camera flies to it, cinematically, and a small card names it; another line picked out
+   * flies back to the whole board.
+   */
+  flyToPick?: boolean;
+  /** The address of a BoM line's own page, with LINE_ID for the line: the clicked part's card links to its line. */
+  lineHref?: string;
   /**
    * Inside another page's flow: the view takes the page's full width, its panels sit under it, and the BoM list and
    * the process route are left out (the page shows its own).
@@ -592,12 +601,25 @@ export default function BoardViewer({
     else if (view === "bottom") setView("iso");
   };
   const [selected, setSelected] = useState<string | null>(() => (initialLine ? (data.parts.find((p) => p.lineId === initialLine)?.refDes ?? null) : null));
-  // Another line picked out: drop the old step and part, and turn to the side the new line's parts are on.
+  // A part clicked in 3D, flown to (flyToPick); `home` sends the camera back to the whole board.
+  const [zoom, setZoom] = useState<{ ref: string; n: number } | null>(null);
+  const [home, setHome] = useState<{ n: number } | null>(null);
+  const flyTo = (ref: string) => setZoom((z) => ({ ref, n: (z?.n ?? 0) + 1 }));
+  const flyHome = () => {
+    setZoom(null);
+    setHome((h) => ({ n: (h?.n ?? 0) + 1 }));
+  };
+  // Another line picked out: drop the old step and part, and turn to the side the new line's parts are on — from the
+  // whole board, when the camera had flown to a part.
   const [shownLine, setShownLine] = useState(focusLine);
   if (focusLine !== shownLine) {
     setShownLine(focusLine);
     setStep(null);
     setSelected(null);
+    if (zoom) {
+      setZoom(null);
+      setHome((h) => ({ n: (h?.n ?? 0) + 1 }));
+    }
     const side = lineSide(data.parts, focusLine);
     if (side === "BOTTOM") setView("bottom");
     else if (side === "TOP" && view === "bottom") setView("iso");
@@ -712,8 +734,15 @@ export default function BoardViewer({
                 tint={tint}
                 focus={focusRefs}
                 bottom={view === "bottom"}
-                onSelect={(p) => setSelected(p?.ref ?? null)}
+                onSelect={(p) => {
+                  setSelected(p?.ref ?? null);
+                  if (flyToPick && p && studioMode === "3D") flyTo(p.ref);
+                }}
+                zoomTo={flyToPick ? zoom : null}
+                home={flyToPick ? home : null}
                 renderTip={(p) => {
+                  // In a card the clicked part already has its own card: no second one under the pointer.
+                  if (stageOnly && p.ref === selected) return null;
                   const vp = data.parts.find((x) => x.refDes === p.ref);
                   return vp ? <HoverCard part={vp} quick={!data.revisionId} className="w-56" /> : null;
                 }}
@@ -848,6 +877,37 @@ export default function BoardViewer({
           ))}
         </div>
         )}
+
+        {/* The part clicked in the card: what it is, its line, and the way back to the whole board. */}
+        {stageOnly && sel && usesStudio ? (
+          <div className="absolute top-3 left-3 w-64 max-w-[calc(100%-6rem)] rounded-lg border bg-card/95 p-3 shadow-[0_4px_16px_rgb(0_0_0/0.12)] backdrop-blur" aria-live="polite">
+            <div className="num text-xs text-muted-foreground">
+              {sel.refDes} · {sel.side === "TOP" ? "top" : "bottom"}
+              {sel.lineNo ? ` · line ${sel.lineNo}` : ""}
+            </div>
+            <div className="num truncate text-sm font-semibold">{sel.mpn ?? (sel.mark ? markName(sel.mark) : (sel.value ?? sel.pkg ?? "Not matched"))}</div>
+            {sel.description ? <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{sel.description}</p> : null}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {lineHref && sel.lineId && sel.lineId !== focusLine ? (
+                <Link href={lineHref.replace("LINE_ID", encodeURIComponent(sel.lineId))} className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring">
+                  Open line {sel.lineNo ?? ""} <ArrowRight className="size-3.5" aria-hidden />
+                </Link>
+              ) : sel.lineId && sel.lineId === focusLine ? (
+                <span className="inline-flex h-8 items-center rounded-md bg-[#f7c61b]/25 px-2.5 text-xs font-medium">On this line</span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelected(null);
+                  flyHome();
+                }}
+                className="inline-flex h-8 items-center rounded-md border bg-card px-2.5 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Whole board
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* In a card the page says these itself: the board is left clear. */}
         {stageOnly ? null : data.approximateLayout && mode !== "pcb" ? (

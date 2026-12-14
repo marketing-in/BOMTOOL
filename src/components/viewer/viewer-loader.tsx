@@ -36,11 +36,24 @@ export function ViewerLoader({
 
 /**
  * The assembled board in 3D at the size of a card, one BoM line picked out among all the components (the Components
- * step). Moving from line to line sends the board's data again; `stamp` says whether it changed, so the same board is
- * not drawn again from the start — only the picked-out line moves.
+ * step). A part clicked in it is flown to, cinematically, and named in a small card. Moving from line to line sends
+ * the board's data again; `stamp` says whether it changed, so the same board is not drawn again from the start — only
+ * the picked-out line moves.
  */
-export function LineOnBoard({ data, stamp, lineId }: { data: ViewerData; /** Changes when the board's data does. */ stamp: string; lineId: string }) {
+export function LineOnBoard({
+  data,
+  stamp,
+  lineId,
+  lineHref,
+}: {
+  data: ViewerData;
+  /** Changes when the board's data does. */
+  stamp: string;
+  lineId: string;
+  /** A BoM line's address with LINE_ID for the line: a clicked part of another line links to it. */
+  lineHref?: string;
+}) {
   const [kept, setKept] = useState({ stamp, data });
   if (kept.stamp !== stamp) setKept({ stamp, data });
-  return <CardViewer data={kept.stamp === stamp ? kept.data : data} initialMode="pcba" modes={["pcba"]} focusLine={lineId} stageOnly compact />;
+  return <CardViewer data={kept.stamp === stamp ? kept.data : data} initialMode="pcba" modes={["pcba"]} focusLine={lineId} lineHref={lineHref} flyToPick stageOnly compact />;
 }

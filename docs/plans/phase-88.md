@@ -61,3 +61,18 @@ of its own and adds no figure: every number is the one its step shows.
 - Local copy on port 3100, built into its own folder (`.next-check`, deleted after) so the copy on port 3000 was not
   touched: the Overview, the Components card on a top-side line, on a bottom-side line and on a line of two tall
   capacitors; no browser errors.
+
+## Added — a clicked part, flown to (same day)
+
+The user asked: "in the component, if the user clicks the component in the 3D, show the part in the cinematic way".
+
+- In the Components card a click on a part flies the camera to it — the studio's own crane move (out a little, then
+  in, ~2 s; at once with reduced motion), the board turning over for a part underneath.
+- A small card names it: designator, side, line, part number and description, with **Open line N** when it belongs to
+  another BoM line (the same page, that line picked out) and **Whole board** to fly back. The hover tip is not shown
+  for the clicked part, so the two do not repeat each other.
+- Picking another line in the list flies back out to the whole board, then picks the new line out.
+- The 3D studio got the way back: `home {n}` (src/vendor/circuitflow/studio/Board.jsx), a glide of the camera and
+  its target to the overview — not a jump.
+- Checked in the local copy (port 3100, own build folder): a click on a power transistor, mid-flight and landed;
+  Whole board; a second click, then another line in the list — back to the whole board with the new line's tags.

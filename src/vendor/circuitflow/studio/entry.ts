@@ -144,6 +144,8 @@ export type BoardStudioProps = {
   hints?: { x: number; y: number; d: number }[] | null;
   /** Fly the camera to this part, cinematically (a new `n` flies again); the board turns to show its side. */
   zoomTo?: { ref: string; n: number } | null;
+  /** Back to the whole board (a new `n` goes again): the side `bottom` asks for, the camera on the overview. */
+  home?: { n: number } | null;
 };
 
 export const BoardStudio = BoardImpl as (props: BoardStudioProps) => ReactElement;

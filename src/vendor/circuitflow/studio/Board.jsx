@@ -228,7 +228,7 @@ const segBtn=on=>'inline-flex h-9 items-center justify-center rounded-[5px] px-3
  * result outlines on the board, onIntro('start'|'end'), onFail() when WebGL cannot start or its context is lost, and
  * clearTools frames the board beside the tool column on narrow stages (phones) instead of under it.
  */
-export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false,picking=false,onPick,hints=null,zoomTo=null}){
+export default function Board({board,parts,mode='3D',selected=null,related=null,tint=null,focus=null,bottom=false,onSelect,onHover,renderTip,onToggleFull,full:fullProp,intro=null,marks=null,onIntro,onFail,clearTools=false,picking=false,onPick,hints=null,zoomTo=null,home=null}){
  const host=useRef(),wrap=useRef(),tip=useRef(),tools=useRef(),sceneRef=useRef(),cb=useRef({});cb.current={onSelect,onHover,onIntro,onFail};
  const partsRef=useRef(parts);partsRef.current=parts;
  // Marking by hand (the app's mechanical parts): while `picking`, a click on the board says where, not which part.
@@ -387,7 +387,11 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
    const r=f.s0.radius+f.dr*d+Math.sin(Math.PI*t)*f.arc*(1-t);
    const o=new THREE.Vector3().setFromSphericalCoords(r,f.s0.phi+f.dphi*e,f.s0.theta+f.dth*e);camera.position.copy(controls.target).add(o);
    if(t>=1)flight=null;return true};
-  sceneRef.current={fresh:true,fly,hintMeshes,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
+  // The same crane move back out to the whole board: the target glides to the board's middle, the camera to the overview.
+  const flyHome=()=>{const fromT=controls.target.clone(),s0=new THREE.Spherical().setFromVector3(camera.position.clone().sub(fromT)),s1=new THREE.Spherical().setFromVector3(far(CAMERAS.overview));
+   let dth=s1.theta-s0.theta;while(dth>Math.PI)dth-=Math.PI*2;while(dth<-Math.PI)dth+=Math.PI*2;
+   desired=null;flight={t0:performance.now(),dur:reduce?0:1600,fromT,toT:new THREE.Vector3(),s0,dr:s1.radius-s0.radius,dphi:s1.phi-s0.phi,dth,arc:0};invalidate()};
+  sceneRef.current={fresh:true,fly,flyHome,hintMeshes,camera,controls,clickable,group,setExplode,setHidden,addGerberLayers,restyleAll,invalidate,goTo,zoom:f=>{camera.position.multiplyScalar(f);invalidate()},layersFor:null};
   // The footprint check (intro / marks): once the board is well in view every part drops in from just above the top of
   // the picture and lands on its pads, then shows its result — a match glows green on the board for a moment, a
   // mismatch blinks red (steady with reduced motion). Bodies are never faded: before their turn they are not there yet.
@@ -463,6 +467,9 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
  const zoomN=zoomTo?.n??0;
  useEffect(()=>{if(!zoomTo?.ref||mode==='2D')return;const sc=sceneRef.current;const part=partsRef.current.find(p=>p.ref===zoomTo.ref);if(!sc?.fly||!part)return;
   const bottomSide=part.side==='bottom';setExploded(false);setFlipped(bottomSide);sc.group.rotation.x=bottomSide?Math.PI:0;setView('');sc.fly(part.ref,bottomSide)},[zoomN,mode]);
+ // Back to the whole board, asked for by the host (home {n}; a new n goes again): the side `bottom` asks for, the overview.
+ const homeN=home?.n??0;
+ useEffect(()=>{if(!homeN||mode==='2D')return;const sc=sceneRef.current;if(!sc)return;setExploded(false);setFlipped(!!bottom);sc.group.rotation.x=bottom?Math.PI:0;setView('overview');if(sc.flyHome)sc.flyHome();else sc.goTo(CAMERAS.overview)},[homeN]);
  useEffect(()=>{setExploded(false);setHiddenLayers([])},[board.id]);
  useEffect(()=>{const sc=sceneRef.current;if(!sc?.setExplode)return;if(exploded&&flipped)setFlipped(false);sc.setExplode(exploded,{instant:sc.fresh});sc.fresh=false;sc.setHidden(hiddenLayers)},[exploded,mode,board,geomKey]);
  useEffect(()=>{sceneRef.current?.setHidden?.(hiddenLayers)},[hiddenLayers]);
