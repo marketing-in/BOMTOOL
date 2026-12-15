@@ -235,15 +235,15 @@ async function LineDetail({
   const onBoard = lineDesignators(b.viewer.parts, sel.id);
   const where = (
     <section aria-label="Where it sits on the board" className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5">
-        <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+      <div className="flex items-center justify-between gap-4 border-b px-4 py-2.5">
+        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold">
           <span className="size-2.5 shrink-0 rounded-full bg-[#f7c61b] ring-2 ring-[#f7c61b]/30" aria-hidden />
-          On the board
-          <span className="num truncate text-sm font-normal text-muted-foreground">
+          <span className="shrink-0 whitespace-nowrap">On the board</span>
+          <span className="num min-w-0 truncate text-sm font-normal text-muted-foreground" title={onBoard.join(", ")}>
             {onBoard.length ? `${compressRefs(onBoard)}${onBoard.length < sel.qtyPerBoard ? ` · ${onBoard.length} of ${sel.qtyPerBoard} placed` : ""}` : "not placed — no position in the files"}
           </span>
         </h3>
-        <span className="flex gap-3 text-xs">
+        <span className="flex shrink-0 gap-3 text-xs whitespace-nowrap">
           {flatMap ? <Link href={href({ view: "3d" })} className="font-medium underline decoration-border hover:decoration-foreground">3D</Link> : <Link href={href({ view: "flat" })} className="text-muted-foreground hover:text-foreground">Flat map</Link>}
           <Link href={`/boms/${b.revisionId}/viewer`} className="text-muted-foreground hover:text-foreground">3D viewer</Link>
         </span>

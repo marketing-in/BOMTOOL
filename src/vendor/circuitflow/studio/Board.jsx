@@ -15,11 +15,12 @@ import {partPads,displayName,LIMITS} from '../blueprint.js';
 
 export const TYPE_COLORS={chip:0x242a2b,module:0x2b3436,transistor:0x2a2f30,diode:0x3b3432,led:0xd9e8e2,capacitor:0xb9a17b,resistor:0x34393d,inductor:0x55595b,connector:0xc7ccca,crystal:0xb5bbb7,switch:0x8f9699,fuse:0xd2cfb4,other:0x5d6764};
 const hex=n=>'#'+n.toString(16).padStart(6,'0');
-const HIGHLIGHT=0xf7c61b,SELECT_GLOW=0x2c1748,LINE_GLOW=0x1e1030,HOVER_GLOW=0x2a2a2a,FOCUS_GLOW=0x3d2e00;
-// Picked-out parts (focus) get a tag with their designator above them while there are few enough to read (a BoM line,
-// not a whole process step): drawn over everything, so a small part behind a tall one is still found. TAG_H in scene
-// units (the board is about 10 wide).
-const TAG_MAX=40,TAG_H=.3;
+const HIGHLIGHT=0xf7c61b,SELECT_GLOW=0x2c1748,LINE_GLOW=0x1e1030,HOVER_GLOW=0x2a2a2a,FOCUS_GLOW=0x3d2e00,FOCUS_ONE_GLOW=0x6e5200;
+// Picked-out parts (focus) are marked over everything, so a small part behind a tall one is still found: a tag with
+// the designator while there are few enough to read (a BoM line, a clicked part), else a small dot over each (a long
+// line, a process step). Both keep one size on screen, as a map's labels do — readable over the whole board, small
+// beside a part the camera has flown to. TAG_H and DOT: their height at one scene unit from the camera.
+const TAG_MAX=40,DOT_MAX=800,TAG_H=.034,DOT=.017;
 function tagSprite(ref){
  if(typeof document==='undefined')return null;const px=48,c=document.createElement('canvas'),g=c.getContext('2d');if(!g)return null;
  const font=`600 ${px}px system-ui, -apple-system, "Segoe UI", sans-serif`;g.font=font;const text=String(ref);
@@ -27,8 +28,15 @@ function tagSprite(ref){
  const r=c.height/2;g.fillStyle='#f7c61b';g.beginPath();g.moveTo(r,0);g.lineTo(c.width-r,0);g.arc(c.width-r,r,r,-Math.PI/2,Math.PI/2);g.lineTo(r,c.height);g.arc(r,r,r,Math.PI/2,Math.PI*1.5);g.fill();
  g.fillStyle='#1a1a18';g.textAlign='center';g.textBaseline='middle';g.fillText(text,c.width/2,c.height/2+2);
  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
- const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,transparent:true}));
- sp.center.set(.5,0);sp.scale.set(TAG_H*c.width/c.height,TAG_H,1);sp.renderOrder=20;return sp;
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,transparent:true,sizeAttenuation:false}));
+ sp.center.set(.5,-.2);sp.scale.set(TAG_H*c.width/c.height,TAG_H,1);sp.renderOrder=20;return sp;
+}
+/** The one picture every dot of a scene shares: a yellow disc with a dark rim. */
+function dotMaterial(){
+ if(typeof document==='undefined')return null;const c=document.createElement('canvas');c.width=c.height=48;const g=c.getContext('2d');if(!g)return null;
+ g.fillStyle='#1a1a18';g.beginPath();g.arc(24,24,23,0,Math.PI*2);g.fill();g.fillStyle='#f7c61b';g.beginPath();g.arc(24,24,17,0,Math.PI*2);g.fill();
+ const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
+ return new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,transparent:true,sizeAttenuation:false});
 }
 // What the board is made of; the app passes its own mask, finish and silk colours in board.look.
 const LOOK={mask:'#137a36',edge:'#0d4f24',trace:'#2f9468',traceBottom:'#2a8a5f',pad:'#c9b578',silk:'#f4f4ee',core:'#c9b27a'};
@@ -293,19 +301,22 @@ export default function Board({board,parts,mode='3D',selected=null,related=null,
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.09}));ground.rotation.x=-Math.PI/2;ground.position.y=-.3;ground.receiveShadow=true;scene.add(ground);
   // Each body's own colours, so tint, focus and highlight can be laid on and taken off again.
   for(const m of clickable){const list=[];m.traverse(o=>{if(o===m.userData.outline||!o.material||o.isLineSegments)return;for(const x of [].concat(o.material))if(x.color&&!list.some(e=>e.m===x))list.push({m:x,c:x.color.clone(),e:x.emissive?.clone(),own:o===m})});m.userData.mats=list}
-  let hovered=null;
+  let hovered=null,dotMat=null;
   const restyle=m=>{const st=style.current,p=m.userData.part,ref=p.ref;
    const on=ref===st.selected,line=st.related.has(ref),inFocus=st.focus?.has(ref),dim=!!st.focus&&!inFocus&&!on,t=st.tint[ref];
    // fx: a mismatch's red on the body (footprint check), laid over whatever else it shows. There a picked part is
    // outlined white without the violet glow (on a red blink it reads magenta, its yellow box ochre), and a blinking
    // part keeps its red under the pointer (calm).
-   const fx=m.userData.fx;const glow=m===hovered?(m.userData.calm?null:HOVER_GLOW):on?(check?null:SELECT_GLOW):line?LINE_GLOW:inFocus&&!check?FOCUS_GLOW:null;
+   const fx=m.userData.fx;const glow=m===hovered?(m.userData.calm?null:HOVER_GLOW):on?(check?null:SELECT_GLOW):line?LINE_GLOW:inFocus&&!check?(st.focus.size===1?FOCUS_ONE_GLOW:FOCUS_GLOW):null;
    for(const e of m.userData.mats||[]){e.m.color.copy(t&&e.own?new THREE.Color(t):e.c);if(dim)e.m.color.multiplyScalar(.45);if(e.m.emissive){if(glow===null)e.m.emissive.copy(e.e);else e.m.emissive.setHex(glow);if(fx&&fx.k>0)e.m.emissive.lerp(fx.c,fx.k)}}
    const o=m.userData.outline;if(o){o.visible=on||!!inFocus||(line&&!!st.selected);o.material.color.setHex(on||inFocus?(check?0xffffff:HIGHLIGHT):0x9a6fd0)}
    // The designator tag: made the first time the part is picked out, then only shown or hidden.
-   const tagged=!!inFocus&&!check&&st.focus.size<=TAG_MAX;
-   if(tagged&&!m.userData.tag){const sp=tagSprite(ref);if(sp){sp.position.set(0,(m.userData.h||0)/2+.05,0);m.add(sp);m.userData.tag=sp}}
-   if(m.userData.tag)m.userData.tag.visible=tagged};
+   // Its mark: made the first time the part is picked out, then only shown or hidden.
+   const n=st.focus?.size||0,mark=inFocus&&!check?(n<=TAG_MAX?'tag':n<=DOT_MAX?'dot':null):null,top=(m.userData.h||0)/2+.05;
+   if(mark==='tag'&&!m.userData.tag){const sp=tagSprite(ref);if(sp){sp.position.set(0,top,0);m.add(sp);m.userData.tag=sp}}
+   if(mark==='dot'&&!m.userData.dot){dotMat=dotMat||dotMaterial();if(dotMat){const sp=new THREE.Sprite(dotMat);sp.scale.set(DOT,DOT,1);sp.renderOrder=20;sp.position.set(0,top,0);m.add(sp);m.userData.dot=sp}}
+   if(m.userData.tag)m.userData.tag.visible=mark==='tag';
+   if(m.userData.dot)m.userData.dot.visible=mark==='dot'};
   const restyleAll=()=>{for(const m of clickable)restyle(m);invalidate()};restyleAll();
   const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let start=null,dragging=false,raf=0,lastEvent=null,desired=null;
   const cast=e=>{const b=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(clickable,false).find(h=>h.object.visible);return hit?hit.object:null};

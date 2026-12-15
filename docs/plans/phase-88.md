@@ -76,3 +76,18 @@ The user asked: "in the component, if the user clicks the component in the 3D, s
   its target to the overview — not a jump.
 - Checked in the local copy (port 3100, own build folder): a click on a power transistor, mid-flight and landed;
   Whole board; a second click, then another line in the list — back to the whole board with the new line's tags.
+
+## Fixed — the clicked part singled out, long lines marked (15 Dec)
+
+Tried on a 934-placement board at the user's request ("if I click in the 3D view, highlight it and zoom it in a
+cinematic way"):
+
+- The clicked part was not singled out: it had the same yellow outline as the other 92 parts of its line. Now, in
+  the card, a click makes it the one part picked out — everything else darkened, a stronger glow, its tag over it —
+  while the camera flies to it. Whole board, a click on the empty board, or another line puts the line back.
+- A line of more than 40 parts had no marks at all and could not be seen on the whole board; it now gets a small
+  yellow dot over each part (up to 800, so a process step on the 3D view page gets them too).
+- Tags and dots keep one size on screen, as a map's labels do: readable over the whole board, small beside a part
+  the camera has flown to (the old tag covered the chip).
+- The card's title wrapped to three lines ("On / the / board") beside a long list of designators: the title stays on
+  one line and the list ends in "…" (the whole list on hover).

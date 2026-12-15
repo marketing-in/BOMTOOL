@@ -705,7 +705,10 @@ export default function BoardViewer({
     return out;
   }, [data.parts, overlay]);
   const related = useMemo(() => (sel?.lineId ? data.parts.filter((p) => p.lineId === sel.lineId).map((p) => p.refDes) : null), [data.parts, sel?.lineId]);
-  const focusRefs = useMemo(() => (focus ? [...focus] : null), [focus]);
+  // In a card a clicked part is the one picked out (flyToPick): everything else darkened, its tag over it, until the
+  // camera goes back to the whole board.
+  const picked = flyToPick ? selected : null;
+  const focusRefs = useMemo(() => (picked ? [picked] : focus ? [...focus] : null), [picked, focus]);
   const counts = useMemo(() => {
     const c = { green: 0, amber: 0, red: 0, grey: 0 } as Record<RiskLevel, number>;
     for (const p of data.parts) c[p.partId ? scoreToRisk(p.worst) : p.dnp ? "grey" : "red"]++;
@@ -729,14 +732,17 @@ export default function BoardViewer({
                 board={studio.board}
                 parts={studio.parts}
                 mode={studioMode}
-                selected={selected}
-                related={related}
+                selected={flyToPick ? null : selected}
+                related={flyToPick ? null : related}
                 tint={tint}
                 focus={focusRefs}
                 bottom={view === "bottom"}
                 onSelect={(p) => {
                   setSelected(p?.ref ?? null);
-                  if (flyToPick && p && studioMode === "3D") flyTo(p.ref);
+                  if (!flyToPick) return;
+                  // A part: fly to it. Empty board after a flight: back out to the whole board.
+                  if (p && studioMode === "3D") flyTo(p.ref);
+                  else if (!p && zoom) flyHome();
                 }}
                 zoomTo={flyToPick ? zoom : null}
                 home={flyToPick ? home : null}
