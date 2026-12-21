@@ -318,6 +318,9 @@ Go through the lines yourself as an EMS engineer; for each, does the report catc
   gaps, look-alikes (DO1 / D01).
 - Makers: spellings resolve to one maker; "Maker / Brand" resolves to the maker.
 - Distributor PNs: missing, not that distributor's shape, another maker's prefix, an ordering ending the MPN lacks.
+- A line with no price: first ask whether the distributor lists the part under another number (DigiKey's `OtherNames`,
+  read by `pickPart` in src/server/sourcing/index.ts), then whether it is discontinued or not sold there. Lines matched
+  before a matching fix need their look-up run again (Validation, "Look up").
 - Matching: a part named by the customer is never swapped for another — equivalents are suggestions only.
 - Board: every designator on its own pads (step 2); big parts drawn big; on the board and not in the BoM.
 - The issue of the design: BoM title and file name against the Gerber archive's name and the silkscreen.
