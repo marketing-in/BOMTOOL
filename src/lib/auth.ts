@@ -9,6 +9,7 @@ import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { can, type Permission } from "@/lib/rbac";
 import { sessionStillValid } from "@/lib/users";
+import { SIGN_IN_UNAVAILABLE } from "@/lib/sign-in-error";
 
 const credentialsSchema = z.object({
   // An email address or a plain user name (src/lib/users.ts loginNameSchema); looked up as typed, lower-cased.
@@ -29,16 +30,22 @@ export const authOptions: NextAuthOptions = {
       async authorize(raw) {
         const parsed = credentialsSchema.safeParse(raw);
         if (!parsed.success) return null;
-        const user = await db.user.findUnique({
-          where: { email: parsed.data.email.toLowerCase() },
-        });
-        if (!user || !user.active) return null;
-        const ok = await compare(parsed.data.password, user.passwordHash);
-        if (!ok) return null;
-        await db.auditLog.create({
-          data: { userId: user.id, action: "auth.login", entity: "User", entityId: user.id },
-        });
-        return { id: user.id, email: user.email, name: user.name, role: user.role };
+        try {
+          const user = await db.user.findUnique({
+            where: { email: parsed.data.email.toLowerCase() },
+          });
+          if (!user || !user.active) return null;
+          const ok = await compare(parsed.data.password, user.passwordHash);
+          if (!ok) return null;
+          await db.auditLog.create({
+            data: { userId: user.id, action: "auth.login", entity: "User", entityId: user.id },
+          });
+          return { id: user.id, email: user.email, name: user.name, role: user.role };
+        } catch (e) {
+          // next-auth sends a thrown message to the browser: the reason stays in the server's log.
+          console.error("[auth] sign-in failed on our side:", e);
+          throw new Error(SIGN_IN_UNAVAILABLE);
+        }
       },
     }),
   ],

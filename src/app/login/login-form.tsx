@@ -1,5 +1,6 @@
 "use client";
 
+import { signInMessage } from "@/lib/sign-in-error";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
@@ -30,7 +31,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
         router.refresh();
       } else {
         setPending(false);
-        setError("Email or password is incorrect.");
+        setError(signInMessage(res));
       }
     } catch {
       setPending(false);
