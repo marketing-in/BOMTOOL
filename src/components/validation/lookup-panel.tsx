@@ -14,7 +14,7 @@ export type LookupView = {
 
 /**
  * The BoM's part numbers looked up at the distributors (Phase 47): what the last look-up found, the part numbers no
- * distributor knows, and a button for the lines still waiting. While a look-up runs, the page refreshes itself.
+ * distributor knows, and a button for the lines still waiting. While a look-up runs, the page refreshes itself (not in a tab nobody is looking at).
  */
 export function LookupPanel({ revisionId, view, canRun }: { revisionId: string; view: LookupView; canRun: boolean }) {
   const router = useRouter();
@@ -24,7 +24,7 @@ export function LookupPanel({ revisionId, view, canRun }: { revisionId: string; 
 
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => router.refresh(), 4000);
+    const t = setInterval(() => !document.hidden && router.refresh(), 4000);
     return () => clearInterval(t);
   }, [running, router]);
 

@@ -1,3 +1,4 @@
+import { CUT_OFF_MESSAGE, isCutOff } from "@/lib/job-alive";
 import "server-only";
 import { cache } from "react";
 import { db } from "@/lib/db";
@@ -218,10 +219,12 @@ export async function lookupStatus(revisionId: string) {
     db.jobRun.findFirst({ where: { kind: "bom.lookup", stats: { path: ["revisionId"], equals: revisionId } }, orderBy: { startedAt: "desc" }, select: { status: true, startedAt: true, finishedAt: true, stats: true, error: true } }),
   ]);
   const s = (run?.stats ?? {}) as Partial<LookupStats>;
+  const cut = !!run && isCutOff(run, new Date());
   return {
     pending,
     live: activeAdapters().filter((a) => a.kind !== "mock" && a.dailyLimit > 0).map((a) => a.label),
-    run: run ? { status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, lines: s.lines ?? 0, found: s.found ?? 0, notFound: s.notFound ?? 0, errors: s.errors ?? 0, by: s.by ?? {}, missing: s.missing ?? [], simulated: !!s.simulated, error: run.error } : null,
+    // One cut off half way is shown as such: shown as running, its page would ask again every few seconds for ever.
+    run: run ? { status: cut ? "FAILED" : run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, lines: s.lines ?? 0, found: s.found ?? 0, notFound: s.notFound ?? 0, errors: s.errors ?? 0, by: s.by ?? {}, missing: s.missing ?? [], simulated: !!s.simulated, error: cut ? CUT_OFF_MESSAGE : run.error } : null,
   };
 }
 

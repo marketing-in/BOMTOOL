@@ -3,7 +3,7 @@ import { runJob, type JobKind } from "./index";
 
 /**
  * In-process scheduler for machines without Redis (JOBS_MODE=inline). Checks once a minute what is due,
- * based on the last JobRun of each kind, so restarts don't double-run or skip a day.
+ * never on Vercel (src/lib/job-alive.ts); based on the last JobRun of each kind, so restarts don't double-run or skip a day.
  *   fx.refresh    every 12 h
  *   refresh.hot   every REFRESH_HOT_HOURS (default 4 h)
  *   refresh.full  daily at 02:00 IST (and any time after, if the 02:00 run was missed)

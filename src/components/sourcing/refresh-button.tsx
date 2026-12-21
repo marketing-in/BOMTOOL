@@ -20,11 +20,23 @@ export function RefreshButton({ scope, label = "Refresh prices", variant = "outl
   useEffect(() => {
     if (!jobId) return;
     let stop = false;
+    let missed = 0;
     const poll = async () => {
       while (!stop) {
         await new Promise((r) => setTimeout(r, 1500));
+        // Nobody is looking at this tab: don't keep the database awake for it.
+        if (document.hidden) continue;
         const res = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" }).catch(() => null);
-        if (!res?.ok) continue;
+        if (!res?.ok) {
+          // Signed out, or the server is away: give up after half a minute instead of asking for ever.
+          if (++missed < 20 || stop) continue;
+          stop = true;
+          setJobId(null);
+          setProgress(null);
+          toast.error("Lost touch with the refresh. Reload the page to see how far it got.");
+          continue;
+        }
+        missed = 0;
         const run = (await res.json()) as Run;
         const s = run.stats ?? {};
         if (run.status === "RUNNING") {
