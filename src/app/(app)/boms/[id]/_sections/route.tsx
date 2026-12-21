@@ -13,7 +13,9 @@ import { Figures } from "@/components/bom/figures";
 import { ProcessFlow, type FlowNode } from "@/components/viz/process-flow";
 import { stepIcon } from "@/components/viz/step-icon";
 import { cn } from "@/lib/utils";
-
+import { isAssumed, type Said } from "@/lib/board/stackup";
+import { pasteForStep } from "@/components/feasibility/paste-step";
+import { mg, n0 } from "@/components/feasibility/format";
 
 const NODE: Record<Level, string> = {
   green: "border-risk-green/50 bg-risk-green-soft text-risk-green",
@@ -44,6 +46,26 @@ export default async function RouteSection({ id }: { id: string }) {
     const c = checked.get(key)?.level ?? "green";
     return c === "green" && hasWatch ? "amber" : c;
   };
+  // The paste each side takes and the board it goes on (Phase 89): the build's own figures, as "Paste & joints" and the
+  // bare board step show them. Paste worked out from the parts is of the placed ones only, and says so.
+  const partial = (data.placedOfBom?.notPlaced ?? 0) > 0;
+  const pasteOn = new Map(steps.map((s) => [s.key, pasteForStep(s.key, build?.paste, partial)]));
+  const placedOn = (side: "TOP" | "BOTTOM") => steps.find((s) => s.key === `place-${side.toLowerCase()}`)?.refs.length ?? 0;
+  const b = data.board;
+  const sides = (["TOP", "BOTTOM"] as const).filter((s) => placedOn(s) > 0);
+  const sideWord = { TOP: "top", BOTTOM: "bottom" } as const;
+  const pasteSides = build?.paste.sides ?? [];
+  const boardFacts: { label: string; value: string; note?: string; said?: Said }[] = [
+    { label: "Board size", value: `${Number(b.width.toFixed(1))} × ${Number(b.height.toFixed(1))} mm` },
+    { label: "Layers", value: String(b.layerCount), said: b.said?.layers },
+    { label: "Thickness", value: `${b.thickness} mm`, said: b.said?.thicknessMm },
+    { label: "Copper", value: `${b.copperOz ?? 1} oz`, said: b.said?.copperOz },
+    { label: "Finish", value: b.finish, said: b.said?.finish },
+    ...(sides.length ? [{ label: "SMT parts", value: n0(sides.reduce((n, s) => n + placedOn(s), 0)), note: sides.map((s) => `${n0(placedOn(s))} ${sideWord[s]}`).join(" · ") }] : []),
+    ...(build && pasteSides.length
+      ? [{ label: "Solder paste a board", value: mg(build.paste.gramsPerBoard), note: `${pasteSides.map((s) => `${mg(s.grams)} ${sideWord[s.side]}`).join(" · ")}${partial && pasteSides.some((s) => s.source === "packages") ? " · placed parts only" : ""}` }]
+      : []),
+  ];
   const nodes: FlowNode[] = steps.map((s) => {
     const c = checked.get(s.key);
     return {
@@ -56,6 +78,8 @@ export default async function RouteSection({ id }: { id: string }) {
       note: s.watch ?? c?.note ?? null,
       masking: s.masking ?? null,
       href: `#${s.key}`,
+      value: pasteOn.get(s.key)?.short ?? (s.key.startsWith("place-") ? `${n0(s.refs.length)} parts` : null),
+      facts: pasteOn.get(s.key)?.facts,
     };
   });
 
@@ -102,6 +126,18 @@ export default async function RouteSection({ id }: { id: string }) {
       />
 
       <div className="mb-8 rounded-xl border bg-card p-5">
+        <dl aria-label="The board on this route" className="mb-5 flex flex-wrap gap-x-8 gap-y-3 border-b pb-4">
+          {boardFacts.map((f) => (
+            <div key={f.label}>
+              <dt className="text-xs text-muted-foreground">{f.label}</dt>
+              <dd className="num text-sm font-semibold">
+                {f.value}
+                {isAssumed(f.said) ? <span className="ml-1.5 text-xs font-normal text-risk-amber">assumed</span> : null}
+              </dd>
+              {f.note ? <dd className="num text-xs text-muted-foreground">{f.note}</dd> : null}
+            </div>
+          ))}
+        </dl>
         <ProcessFlow nodes={nodes} />
       </div>
 
@@ -114,6 +150,7 @@ export default async function RouteSection({ id }: { id: string }) {
                 .filter((s) => s.stage === stage)
                 .map((s) => {
                   const Icon = stepIcon(s.key);
+                  const paste = pasteOn.get(s.key);
                   return (
                     <li key={s.key} id={s.key} className="scroll-mt-24 rounded-xl target:ring-2 target:ring-primary/50">
                       <details open={!!s.watch} className="group rounded-xl border bg-card">
@@ -123,6 +160,7 @@ export default async function RouteSection({ id }: { id: string }) {
                             <Icon className="size-[18px]" aria-hidden />
                           </span>
                           <h4 className="min-w-0 flex-1 truncate text-sm font-medium">{s.title}</h4>
+                          {paste ? <span className="num shrink-0 text-sm font-semibold">{paste.short}</span> : null}
                           {s.masking?.needed ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-risk-amber/40 bg-risk-amber-soft px-2 py-0.5 text-[11px] font-medium">
                               <ShieldHalf className="size-3 text-risk-amber" aria-hidden /> Masking
@@ -137,6 +175,21 @@ export default async function RouteSection({ id }: { id: string }) {
                         </summary>
                         <div className="space-y-2 border-t px-4 py-3 sm:pl-[5.5rem]">
                           <p className="max-w-prose text-sm">{s.why}</p>
+                          {paste ? (
+                            <div>
+                              <dl className="flex flex-wrap gap-x-6 gap-y-2">
+                                {paste.facts.map(([k, v]) => (
+                                  <div key={k}>
+                                    <dt className="text-xs text-muted-foreground">{k}</dt>
+                                    <dd className="num text-sm font-medium">{v}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              <p className="mt-1.5 text-xs text-muted-foreground">
+                                Paste {paste.note} · <Link href={`/boms/${id}/paste`} className="underline decoration-border hover:text-foreground">Paste &amp; joints</Link>
+                              </p>
+                            </div>
+                          ) : null}
                           {s.watch ? (
                             <p className="flex max-w-prose items-start gap-1.5 text-sm text-risk-amber">
                               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {s.watch}

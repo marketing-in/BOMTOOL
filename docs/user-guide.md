@@ -44,7 +44,8 @@ Every BoM has a numbered strip on top and *Back* / *Next* at the foot of each pa
    - **The figures**: joints, solder paste, shifts, cost, the SMT line, consumables and spend against charge —
      each a folded bar with its headline number. Tap a bar to open its tables.
 5. **Bare board** · 6. **Components** · 7. **Box** · 8. **Quote** — Build & quote, below.
-9. **Process route** — the same chain of icons, then one row per step that opens to why this product needs it,
+9. **Process route** — the board's own data (size, layers, thickness, finish, parts and solder paste per side), the
+   same chain of icons with the paste each printing step puts down, then one row per step that opens to why this product needs it,
    its parts, its checks and *Show in 3D*.
 10. **SMT line** — the board running through the line.
 

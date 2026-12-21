@@ -18,6 +18,10 @@ export type FlowNode = {
   note?: string | null;
   masking?: { needed: boolean; what: string } | null;
   href?: string;
+  /** The step's own figure, under its name: the paste it prints, the parts it places. */
+  value?: string | null;
+  /** More of the step's figures, in its tip. */
+  facts?: [string, string][];
 };
 
 const TONE: Record<Level, string> = {
@@ -75,6 +79,16 @@ export function ProcessFlow({ nodes, className }: { nodes: FlowNode[]; className
                                   {n.where.length > 4 ? <li className="text-muted-foreground">and {n.where.length - 4} more</li> : null}
                                 </ul>
                               ) : null}
+                              {n.facts?.length ? (
+                                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                                  {n.facts.map(([k, v]) => (
+                                    <div key={k} className="contents">
+                                      <dt className="text-muted-foreground">{k}</dt>
+                                      <dd className="num text-right font-medium">{v}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              ) : null}
                               {n.note && (n.level !== "green" || !n.where.length) ? <p className={cn("text-xs", n.level === "red" ? "text-risk-red" : n.level === "amber" ? "text-foreground" : "text-muted-foreground")}>{n.note}</p> : null}
                               {n.masking ? (
                                 <p className="flex items-start gap-1.5 text-xs">
@@ -101,6 +115,7 @@ export function ProcessFlow({ nodes, className }: { nodes: FlowNode[]; className
                           </span>
                         </Tip>
                         <span className="mt-1 px-0.5 text-center text-[11px] leading-tight text-muted-foreground" aria-hidden>{short}</span>
+                        {n.value ? <span className="num mt-0.5 px-0.5 text-center text-[11px] leading-tight font-semibold">{n.value}</span> : null}
                       </li>
                     );
                   })}
