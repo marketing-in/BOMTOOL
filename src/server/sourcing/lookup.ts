@@ -8,7 +8,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { normaliseMpn } from "@/lib/normalise";
 import { samePart } from "@/lib/validation/checks";
-import { activeAdapters, callAdapter, pickPart } from "@/server/sourcing";
+import { activeAdapters, callAdapter, isOtherName, pickPart } from "@/server/sourcing";
 import { SupplierResolver, applyAdapterPart, applyLifecycle, upsertPartFromAdapter } from "@/server/sourcing/refresh";
 import { loadAliasIndex, scoreRevision } from "@/server/bom-pipeline";
 import { linePartNumber, revisionHeader } from "@/lib/bom/mpn-options";
@@ -97,7 +97,7 @@ export async function lookUpRevision(db: PrismaClient, revisionId: string, opts:
     const mpn = l.mpn.trim();
     // Added to the catalogue since the BoM was matched (by another BoM, or a buyer)?
     let partId = (await db.part.findFirst({ where: { mpnNormalised: normaliseMpn(mpn) }, select: { id: true } }))?.id ?? null;
-    let how: { label: string; literal: boolean; variant: boolean } | null = partId ? { label: "our catalogue", literal: true, variant: false } : null;
+    let how: { label: string; literal: boolean; variant: boolean; listedAs?: string } | null = partId ? { label: "our catalogue", literal: true, variant: false } : null;
     if (!partId) {
       const hits: { adapter: AdapterKey; label: string; part: AdapterPart }[] = [];
       for (const a of adapters) {
@@ -120,7 +120,7 @@ export async function lookUpRevision(db: PrismaClient, revisionId: string, opts:
           hits.map((h) => ({ source: h.adapter, lifecycle: h.part.lifecycle ?? null })),
         );
         const key = normaliseMpn(mpn);
-        how = { label: first.label, literal: first.part.mpn.trim().toUpperCase() === mpn.toUpperCase(), variant: normaliseMpn(first.part.mpn) !== key };
+        how = { label: first.label, literal: first.part.mpn.trim().toUpperCase() === mpn.toUpperCase(), variant: normaliseMpn(first.part.mpn) !== key, ...(isOtherName(first.part, mpn) ? { listedAs: first.part.mpn } : {}) };
         stats.by[first.label] = (stats.by[first.label] ?? 0) + 1;
       }
     }
@@ -128,9 +128,11 @@ export async function lookUpRevision(db: PrismaClient, revisionId: string, opts:
       stats.notFound++;
       stats.missing.push(mpn);
     } else {
-      const method = how.variant ? "FUZZY" : how.literal ? "EXACT" : "NORMALISED";
-      const confidence = how.variant ? 90 : how.literal ? 100 : 98;
-      const reason = how.variant ? `Found at ${how.label} under its full ordering code` : `Found at ${how.label}`;
+      // The distributor's own word that it is the same product, of the maker the BoM names: nothing left to confirm.
+      const review = how.variant && !(how.listedAs && l.rawManufacturer?.trim());
+      const method = review ? "FUZZY" : how.literal ? "EXACT" : "NORMALISED";
+      const confidence = review ? 90 : how.literal ? 100 : 98;
+      const reason = how.listedAs ? `Found at ${how.label}, which lists ${mpn} as ${how.listedAs}` : how.variant ? `Found at ${how.label} under its full ordering code` : `Found at ${how.label}`;
       await db.$transaction([
         db.bomLineMatch.updateMany({ where: { bomLineId: l.id }, data: { selected: false } }),
         db.bomLineMatch.upsert({
@@ -138,7 +140,7 @@ export async function lookUpRevision(db: PrismaClient, revisionId: string, opts:
           create: { bomLineId: l.id, partId, method, confidence, reason, selected: true },
           update: { selected: true, method, confidence, reason },
         }),
-        db.bomLine.update({ where: { id: l.id }, data: { partId, needsReview: how.variant } }),
+        db.bomLine.update({ where: { id: l.id }, data: { partId, needsReview: review } }),
       ]);
       stats.found++;
     }

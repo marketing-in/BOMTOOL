@@ -1,3 +1,4 @@
+import { noPriceReason } from "@/lib/no-price";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, Box as BoxIcon, ExternalLink, FileText, Layers } from "lucide-react";
@@ -443,7 +444,7 @@ async function LineDetail({
     return {
       key: o.id,
       name: o.supplier.name,
-      detail: `${o.packaging ?? ""} · MOQ ${o.moq} · SPQ ${o.spq}`,
+      detail: `${o.packaging ?? ""} · MOQ ${o.moq} · SPQ ${o.spq}${breaks.length ? "" : " · no price listed for this packing"}`,
       qty: o.stock,
       unit: native === null ? null : convert(native, o.currency, "INR"),
       landed: landedInr(native, o.currency, q, o.supplier.country, Number(o.supplier.freightPct)),
@@ -528,6 +529,7 @@ async function LineDetail({
     ? await db.part.findMany({ where: { id: { in: alts.map((a) => a.altPartId) } }, select: { id: true, inventoryLots: { select: { qty: true, reservedQty: true } }, offers: { select: { supplierId: true, currency: true, stock: true, moq: true, priceBreaks: true } } } })
     : [];
   const altInfo = new Map(altData.map((a) => [a.id, { stock: a.inventoryLots.reduce((s, l) => s + Math.max(0, l.qty - l.reservedQty), 0) + a.offers.reduce((s, o) => s + o.stock, 0), unit: bestOffer(a.offers, need, "INR")?.unit ?? null }]));
+  const noPrice = noPriceReason(part);
   const photo = webUrl(part.imageUrl);
   const datasheet = webUrl(part.datasheetUrl);
   const [rohsText, rohsLevel] = ROHS[part.rohs];
@@ -583,6 +585,7 @@ async function LineDetail({
             <div><dd className="text-2xl leading-none font-semibold tracking-tight tabular-nums">{sel.required.toLocaleString("en-IN")}</dd><dt className="mt-1.5 text-xs text-muted-foreground" title="Including attrition">Need at {qtyLabel(b.refQty)}</dt></div>
             <div><dd className="flex items-center gap-2 text-2xl leading-none font-semibold tracking-tight tabular-nums">{sel.risk ? <><RiskDot level={sel.risk.level} />{sel.risk.score}</> : "—"}</dd><dt className="mt-1.5 text-xs text-muted-foreground">Risk / 100</dt></div>
           </dl>
+          {!sel.cost.priced && !sel.dnp && !sel.excluded && noPrice ? <p className="mt-3 text-sm text-risk-red">{noPrice}</p> : null}
         </div>
       </section>
       {where}

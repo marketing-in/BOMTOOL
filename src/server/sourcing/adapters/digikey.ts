@@ -38,6 +38,8 @@ export type DkProduct = {
     HtsusCode?: string | null;
   } | null;
   ProductVariations?: DkVariation[] | null;
+  /** Numbers DigiKey knows the product by besides its own: 0430450400 is also 43045-0400 and 430450400. */
+  OtherNames?: string[] | null;
 };
 export type DkSearchResponse = { Products?: DkProduct[] | null; ExactMatches?: DkProduct[] | null; SearchLocaleUsed?: { Currency?: string } | null };
 
@@ -47,6 +49,7 @@ export function parseDigikeyProduct(p: DkProduct, currency: string): AdapterPart
   const lead = parseLeadWeeks(p.ManufacturerLeadWeeks ?? null);
   return {
     mpn,
+    otherNames: (p.OtherNames ?? []).filter((n) => typeof n === "string" && n.trim().length >= 4).map((n) => n.trim()),
     manufacturer: p.Manufacturer?.Name ?? "Unknown",
     description: p.Description?.DetailedDescription || p.Description?.ProductDescription || null,
     category: p.Category?.Name ?? null,

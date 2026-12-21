@@ -93,15 +93,31 @@ async function cachedCall(a: SupplierAdapter, key: string, run: () => Promise<Ad
   }
 }
 
-/** Picks the result for this MPN (and maker, when known) from an adapter answer. */
+/** The two maker names share their first word ("Molex" and "Molex, LLC"). */
+const makerAgrees = (ours: string, theirs: string) => {
+  const [a, b] = [ours.toLowerCase(), theirs.toLowerCase()];
+  return b.includes(a.split(" ")[0]) || a.includes(b.split(" ")[0]);
+};
+
+/** The distributor gives this number as another name of the product. */
+export const isOtherName = (p: AdapterPart, mpn: string) => normaliseMpn(p.mpn) !== normaliseMpn(mpn) && !!p.otherNames?.some((n) => normaliseMpn(n) === normaliseMpn(mpn));
+
+/** With no maker to go by, only a number no two makers would share is trusted: letters and digits, six or more. */
+const distinctive = (key: string) => key.length >= 6 && /[A-Z]/.test(key) && /\d/.test(key);
+
+/**
+ * Picks the result for this MPN (and maker, when known) from an adapter answer. Listed twice, the listing with a
+ * price is taken. When no listing has the number itself, the one product the distributor says is also known by it is
+ * the part (Molex 430450400 is sold as 0430450400) — of the same maker, and only when there is just one.
+ */
 export function pickPart(parts: AdapterPart[], mpn: string, manufacturer?: string | null): AdapterPart | null {
   const key = normaliseMpn(mpn);
+  const best = (list: AdapterPart[]) => list.find((p) => p.offers.some((o) => o.priceBreaks.length)) ?? list[0];
   const same = parts.filter((p) => normaliseMpn(p.mpn) === key);
-  if (!same.length) return null;
-  if (manufacturer) {
-    const m = manufacturer.toLowerCase();
-    const byMaker = same.find((p) => p.manufacturer.toLowerCase().includes(m.split(" ")[0]) || m.includes(p.manufacturer.toLowerCase().split(" ")[0]));
-    if (byMaker) return byMaker;
+  if (same.length) {
+    const byMaker = manufacturer ? same.filter((p) => makerAgrees(manufacturer, p.manufacturer)) : [];
+    return best(byMaker.length ? byMaker : same);
   }
-  return same[0];
+  const renamed = parts.filter((p) => (manufacturer ? makerAgrees(manufacturer, p.manufacturer) : distinctive(key)) && isOtherName(p, mpn));
+  return new Set(renamed.map((p) => normaliseMpn(p.mpn))).size === 1 ? best(renamed) : null;
 }

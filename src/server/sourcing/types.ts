@@ -23,6 +23,8 @@ export type AdapterOffer = {
 
 export type AdapterPart = {
   mpn: string;
+  /** Other numbers the distributor itself gives this same product: old, renamed or written differently. */
+  otherNames?: string[];
   manufacturer: string;
   description: string | null;
   category?: string | null;

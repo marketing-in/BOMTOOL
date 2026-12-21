@@ -72,13 +72,14 @@ export async function searchDistributorsForLine(lineId: string): Promise<Result>
       const { partId, created } = await upsertPartFromAdapter(ap, a.key);
       await applyAdapterPart(partId, a.key, ap, suppliers);
       await applyLifecycle(partId, [{ source: a.key, lifecycle: ap.lifecycle }]);
+      const other = normaliseMpn(ap.mpn) !== normaliseMpn(mpn) ? `, which lists ${mpn} as ${ap.mpn}` : "";
       const literal = ap.mpn.toUpperCase() === mpn.trim().toUpperCase();
       await db.$transaction([
         db.bomLineMatch.updateMany({ where: { bomLineId: lineId }, data: { selected: false } }),
         db.bomLineMatch.upsert({
           where: { bomLineId_partId: { bomLineId: lineId, partId } },
-          create: { bomLineId: lineId, partId, method: literal ? "EXACT" : "NORMALISED", confidence: literal ? 100 : 98, reason: `Found at ${a.label}`, selected: true },
-          update: { selected: true, reason: `Found at ${a.label}` },
+          create: { bomLineId: lineId, partId, method: literal ? "EXACT" : "NORMALISED", confidence: literal ? 100 : 98, reason: `Found at ${a.label}${other}`, selected: true },
+          update: { selected: true, reason: `Found at ${a.label}${other}` },
         }),
         db.bomLine.update({ where: { id: lineId }, data: { partId, needsReview: false } }),
       ]);

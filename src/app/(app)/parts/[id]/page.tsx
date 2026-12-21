@@ -1,3 +1,4 @@
+import { noPriceReason } from "@/lib/no-price";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
@@ -147,7 +148,7 @@ export default async function PartPage({ params }: { params: Promise<{ id: strin
         tier: SUPPLIER_TIER[o.supplier.kind],
         kind: o.supplier.kind,
         name: o.supplier.name,
-        detail: `${o.packaging ?? ""} · MOQ ${o.moq} · SPQ ${o.spq}`,
+        detail: `${o.packaging ?? ""} · MOQ ${o.moq} · SPQ ${o.spq}${breaks.length ? "" : " · no price listed for this packing"}`,
         qty: o.stock,
         unit: at1k ? convert(at1k.price, o.currency, currency) : null,
         dateCode: o.dateCode,
@@ -470,7 +471,7 @@ export default async function PartPage({ params }: { params: Promise<{ id: strin
                   </tbody>
                 </table>
               ) : (
-                <p className="px-4 pb-3 text-sm text-muted-foreground">None yet{buyer ? " — Refresh offers" : ""}.</p>
+                <p className="px-4 pb-3 text-sm text-muted-foreground">{noPriceReason(part) ?? "None yet."}{buyer && part.lifecycle !== "OBSOLETE" && part.lifecycle !== "EOL" ? " Refresh offers to ask again." : ""}</p>
               )}
             </Tier>
 
